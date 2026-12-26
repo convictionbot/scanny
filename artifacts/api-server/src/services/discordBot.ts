@@ -4,6 +4,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   Client,
+  ComponentType,
   Partials,
   GatewayIntentBits,
   EmbedBuilder,
@@ -1260,12 +1261,12 @@ export async function executeDiscordCommand(
       };
     }
 
-    const [marketCapHistory, observedPeakMarketCapRows] = await Promise.all([
+    const [{ marketCapHistory, chartReceivedMs }, observedPeakMarketCapRows] = await Promise.all([
       getPnlMarketCapCandles(
         selectedMint,
         trackedAt.toISOString(),
         scan.bondingCurvePool,
-      ),
+      ).then(marketCapHistory => ({ marketCapHistory, chartReceivedMs: Date.now() })),
       call
         ? db
             .select({ marketCapUsd: tokenScansTable.marketCapUsd })
@@ -1308,7 +1309,14 @@ export async function executeDiscordCommand(
         ? Math.max(currentMarketCapMultiplier, peakMarketCapUsd / entryMarketCapUsd)
         : pnl.athMultiplier;
     const marketCapReturnPct = (currentMarketCapMultiplier - 1) * 100;
-    if (call) {
+    // The card can show lifetime performance. Only evidence received within
+    // (calledAt, calledAt + 24h] may change official peaks or caller standing.
+    const scanMs = Date.parse(scan.fetchedAt);
+    const cutoffMs = trackedAt.getTime() + LIVE_ATH_REFRESH_WINDOW_MS;
+    if (call && scanMs > trackedAt.getTime() && scanMs <= cutoffMs) {
+      // The chart may have arrived after the scan crossed the deadline.
+      const scoredChartPeak = marketCapHistory && chartReceivedMs <= cutoffMs &&
+        marketCapHistory.endTimeSec * 1000 <= cutoffMs ? historicalPeakMarketCapUsd ?? 0 : 0;
       await db
         .update(callsTable)
         .set({
@@ -1319,7 +1327,7 @@ export async function executeDiscordCommand(
           // promote a past scan after verifying its entry and pool.
           athMultiplier: sql`greatest(${callsTable.athMultiplier}, ${pnl.athMultiplier})`,
           athPriceUsd: sql`greatest(${callsTable.athPriceUsd}, ${scan.priceUsd})`,
-          athMarketCapUsd: sql`greatest(${callsTable.athMarketCapUsd}, ${historicalPeakMarketCapUsd ?? 0}, ${scan.marketCapUsd})`,
+          athMarketCapUsd: sql`greatest(${callsTable.athMarketCapUsd}, ${scoredChartPeak}, ${scan.marketCapUsd})`,
           netReturnPct: pnl.netReturnPct,
           lastUpdatedAt: new Date(),
         })
@@ -2377,6 +2385,23 @@ async function handleSlashInteraction(
   }
 }
 
+// The thesis button identifies this exact call, even if the same mint was called again.
+function scanCardCallId(message: ButtonInteraction["message"]): number | undefined {
+  for (const component of message.components) {
+    const item = component.toJSON();
+    const rows = item.type === ComponentType.Container ? item.components : [item];
+    for (const row of rows) {
+      if (row.type !== ComponentType.ActionRow) continue;
+      for (const button of row.components) {
+        if (button.type !== ComponentType.Button || !("custom_id" in button)) continue;
+        const match = /^call:thesis:([1-9]\d*)$/.exec(button.custom_id);
+        if (match && Number.isSafeInteger(Number(match[1]))) return Number(match[1]);
+      }
+    }
+  }
+  return undefined;
+}
+
 async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
   const [namespace, action, resourceId, scanHistoryIdText, callIdText] =
     interaction.customId.split(":");
@@ -2542,31 +2567,23 @@ async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
       const refreshGuildId =
         interaction.guildId ?? `discord-dm:${interaction.user.id}`;
       const ephemeral = interaction.message.flags.has(MessageFlags.Ephemeral);
-      const result = await recordLiveScanAndCall({
-        mint,
-        ctx: {
-          ephemeral,
-          discordUserId: interaction.user.id,
-          username: interaction.user.username,
-          displayName: interaction.user.displayName,
-          avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
-          channelId: interaction.channelId,
-          guildId: refreshGuildId,
-        },
+      const result = await refreshLiveScanCard(mint, {
+        ephemeral,
+        discordUserId: interaction.user.id,
+        username: interaction.user.username,
+        displayName: interaction.user.displayName,
+        avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
+        channelId: interaction.channelId,
+        guildId: refreshGuildId,
       });
-      const replyMessage = await interaction.followUp(
-        await buildScanCardMessage({
-          payload: result.embed,
-          scan: result.scan,
-          callId: result.call.id,
-          guildId: refreshGuildId,
-          ephemeral,
-        }),
-      );
-      await db
-        .update(callsTable)
-        .set({ messageId: replyMessage.id })
-        .where(eq(callsTable.id, result.call.id));
+      const { components } = await buildScanCardMessage({
+        payload: renderScanCardDiscordEmbed(result.scanCard),
+        scan: result.scan,
+        callId: scanCardCallId(interaction.message),
+        guildId: refreshGuildId,
+      });
+      // After deferUpdate, edit the original message. Visibility and call.messageId stay intact.
+      await interaction.editReply({ components, flags: SCAN_CARD_FLAGS, content: null, embeds: [] });
     } catch (err) {
       logger.warn({ err, mint }, "Discord scan refresh failed");
       await interaction.followUp({
