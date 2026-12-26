@@ -158,6 +158,29 @@ describe("quote cooldowns and in-flight sharing", () => {
     expect(times).toEqual([0, wait]);
   });
 
+  it.each(["Jupiter", "Gecko"] as const)("honors zero Retry-After for %s and never shortens an existing pause", async provider => {
+    const { quoteCooldown } = await import("../services/quoteCooldown");
+    const service = quoteCooldown(provider);
+    let release!: (response: Response) => void;
+    const delayed = new Promise<Response>(resolve => { release = resolve; });
+    let count = 0;
+    const feed: typeof fetch = async () => {
+      count++;
+      if (count === 1) return limited("0");
+      if (count === 2) return delayed;
+      return limited("5");
+    };
+    const send = () => service.request(feed, "https://example.invalid", {});
+    await send();
+    expect(service.remaining(feed)).toBe(0);
+    const old = send();
+    await send();
+    expect(service.remaining(feed)).toBe(5000);
+    release(limited("0"));
+    await old;
+    expect(service.remaining(feed)).toBe(5000);
+  });
+
   it("preserves the good pool and cools the provider when the migration lookup returns 429", async () => {
     const { quotesFor } = await import("../services/marketData");
     const good = marketFixture(mint, 1, 1000);

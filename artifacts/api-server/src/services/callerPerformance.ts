@@ -136,6 +136,34 @@ export function buildPerformance(callers: Caller[], standings: Map<number, Rewar
   };
 }
 
+// Rotate the bounded fan-out across snapshots. Do not cache a stale standing
+// or infer that an unchecked caller is active. Prioritize least-recently
+// attempted IDs, including callers that joined since the last snapshot.
+export function createStandingLoader(load = loadRewardStanding, clock = Date.now) {
+  const attempted = new Map<number, number>();
+  let sequence = 0;
+  return async (ids: number[]) => {
+    const unique = [...new Set(ids)];
+    const active = new Set(unique);
+    for (const id of attempted.keys()) if (!active.has(id)) attempted.delete(id);
+    const queue = unique.sort((a, b) => (attempted.get(a) ?? 0) - (attempted.get(b) ?? 0) || a - b);
+    const standings = new Map<number, RewardStanding | null>();
+    const deadline = clock() + 4_000;
+    async function worker() {
+      while (queue.length && clock() < deadline) {
+        const id = queue.shift()!;
+        attempted.set(id, ++sequence);
+        try { standings.set(id, await load(id)); }
+        catch { standings.set(id, null); }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(5, unique.length) }, worker));
+    return standings;
+  };
+}
+
+const loadStandings = createStandingLoader();
+
 async function snapshot() {
   const rows = await db.select({
     callerId: callersTable.id, username: callersTable.username, displayName: callersTable.displayName,
@@ -153,18 +181,9 @@ async function snapshot() {
     users.set(callerId, user);
   }
   const callers = [...users.values()];
-  const standings = new Map<number, RewardStanding | null>();
-  const queue = [...users.keys()];
-  const deadline = Date.now() + 4_000;
-  async function worker() {
-    while (queue.length && Date.now() < deadline) {
-      const id = queue.shift()!;
-      standings.set(id, await loadRewardStanding(id));
-    }
-  }
-  const [pilot] = await Promise.all([
+  const [pilot, standings] = await Promise.all([
     callers.length ? loadPilotExport() : null,
-    ...Array.from({ length: Math.min(5, callers.length) }, worker),
+    loadStandings([...users.keys()]),
   ]);
   return buildPerformance(callers, standings, pilot);
 }

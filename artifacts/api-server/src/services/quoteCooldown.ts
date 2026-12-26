@@ -5,7 +5,7 @@ function retryAt(header: string | null, now: number) {
   const until = /^\d+(?:\.\d+)?$/.test(value)
     ? now + Math.ceil(Number(value) * 1000)
     : Date.parse(value);
-  return Number.isSafeInteger(until) && until > now ? until : now + 60_000;
+  return Number.isSafeInteger(until) && until >= now ? until : now + 60_000;
 }
 
 export function quoteCooldown(provider: string) {

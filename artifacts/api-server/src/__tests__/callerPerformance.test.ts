@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildPerformance, loadPilotExport } from "../services/callerPerformance";
+import { buildPerformance, createStandingLoader, loadPilotExport } from "../services/callerPerformance";
 
 vi.mock("@workspace/db", () => ({ db: {} }));
 const now = Date.now();
@@ -54,5 +54,44 @@ describe("caller performance", () => {
     }
     expect(remote).toHaveBeenCalledTimes(1);
     expect(await loadPilotExport(env, async () => Response.json({}))).toBeNull();
+  });
+});
+
+
+describe("bounded caller standing lookup fairness", () => {
+  it("checks callers skipped under the previous deadline and does not reuse stale standings", async () => {
+    vi.useFakeTimers();
+    try {
+      const requests: number[] = [];
+      const load = createStandingLoader(async id => {
+        requests.push(id);
+        await new Promise(resolve => setTimeout(resolve, 2100));
+        return { state: "ledger", points: 0, suspended: false };
+      });
+      const ids = Array.from({ length: 11 }, (_, i) => i + 1);
+      const first = load(ids);
+      await vi.advanceTimersByTimeAsync(4200);
+      expect((await first).size).toBe(10);
+      expect(requests).not.toContain(11);
+      requests.length = 0;
+      const second = load(ids);
+      await vi.advanceTimersByTimeAsync(4200);
+      const standings = await second;
+      expect(requests[0]).toBe(11);
+      expect(standings.has(11)).toBe(true);
+      expect(standings.size).toBe(10);
+      expect(standings.has(10)).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("prioritizes new IDs and reports lookup failure as unavailable", async () => {
+    const load = createStandingLoader(async id => {
+      if (id === 4) throw new Error("unavailable");
+      return { state: "paper" };
+    });
+    await load([1, 2, 3]);
+    const standings = await load([1, 2, 3, 4]);
+    expect([...standings.keys()][0]).toBe(4);
+    expect(standings.get(4)).toBeNull();
   });
 });
