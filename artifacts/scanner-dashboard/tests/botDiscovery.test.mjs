@@ -13,6 +13,19 @@ test("both public invite pairs install the intended bots and explain missing men
   t.after(() => vite.close());
   const { default: LandingPage } = await vite.ssrLoadModule("/src/LandingPage.tsx");
   const home = renderToStaticMarkup(createElement(LandingPage));
+  const { default: LoginPage } = await vite.ssrLoadModule("/src/LoginPage.tsx");
+  const login = renderToStaticMarkup(createElement(LoginPage, {
+    onWalletSignIn() {}, onBackToSite() {}, busy: false, isLoading: false,
+    sessionError: false, error: null,
+  }));
+  assert.match(home, />Dashboard<\/a>/);
+  assert.doesNotMatch(home, /Dashboard · Soon/);
+  assert.match(login, /href="https:\/\/t\.me\/Scannydotbot\?start=help"/);
+  assert.match(login, /Telegram commands/);
+  assert.match(login, /Positions → Link Telegram/);
+  assert.match(login, /Communities → Connect Telegram/);
+  assert.match(login, /href="\/api\/admin\/auth\/discord"/);
+  assert.doesNotMatch(login, /Continue with Telegram/);
   const docs = await readFile(new URL("../public/docs.html", import.meta.url), "utf8");
   for (const page of [home, docs]) {
     assert.match(page, /@Scanny help/);
