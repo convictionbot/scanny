@@ -45,6 +45,8 @@ The existing pre-deploy command runs these changes together, in order.
 
 Check the release in a test community with mocked providers and private signal delivery disabled. A pasted address should show a preview and no recorded call. Only its sender may submit. Confirm that a refresh adds no call and that a retry returns the previous result without a second event. Test across two groups and a verified Discord/Telegram link. Use the PostgreSQL suite for the exact 119-second rejection and 120-second acceptance boundaries.
 
+The entry and cooldown use the stored submission time. A private v1 signal uses the selected provider's original request time for `calledAt` and the cutoff for prior observations. A missing request time or a quote older than 10 seconds at enqueue leaves the confirmed call and snapshot intact without a signal. A pre-click, invalid or future timestamp fails entry validation. The locked group profile must still be certified with a grant time at or before the quote for `certifiedAtCall` to be true. Retries preserve the decision timestamp, certification and call ID. A new transport signature cannot extend the execution window. Keep the receiver's independent age and eligibility checks enabled.
+
 Keep the trader, payout settings and worker credentials unchanged. If an application rollback is needed, leave the additive schema and original observations in place. Older clients and bot code may resume automatic call recording, so verify the active bot version before reopening intake. Never replay previews as historical calls.
 
 ## Launch configuration and access

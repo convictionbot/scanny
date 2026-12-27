@@ -126,7 +126,10 @@ export function buildPrivateTraderSignal(input: {
       },
     },
     thesisText: input.thesisText,
-    caller: { certifiedAtCall: caller.certificationStatus === "certified", ...stats },
+    // Current certification cannot retroactively qualify a quote requested
+    // before a promotion or reinstatement. Never infer a missing grant time.
+    caller: { ...stats, certifiedAtCall: caller.certificationStatus === "certified" &&
+      caller.certifiedAt != null && caller.certifiedAt.getTime() <= call.calledAt.getTime() },
     smartMoney: input.smartMoney ?? { walletsInMint5m: null, walletsInMint1h: null, netSol1h: null },
   };
 }
@@ -158,25 +161,47 @@ export async function postPrivateTraderSignal(signal: ReturnType<typeof buildPri
   } catch { return false; }
 }
 
+// v1 consumers measure execution age from calledAt. Anchor that field and
+// all prior features to the selected provider request, not response completion,
+// the end of a lock wait, or the time of a delivery retry.
+const SIGNAL_WINDOW_MS = 10_000;
+function freshQuote(requestedAtMs: number): boolean {
+  const age = Date.now() - requestedAtMs;
+  return age >= 0 && age <= SIGNAL_WINDOW_MS;
+}
+
 // Prepare and persist exactly one event alongside the submitted call. Never
 // issue a network request until the transaction has successfully committed.
 export async function enqueuePrivateTraderSignal(
-  tx: Pick<typeof db, "insert" | "select">,
+  tx: Pick<typeof db, "insert" | "select" | "delete">,
   call: Call,
   caller: GroupCaller,
   scan: LiveTokenAnalytics,
 ): Promise<boolean> {
   if (!process.env["PRIVATE_TRADER_WEBHOOK_URL"]) return false;
+  const requested = scan.quoteRequestedAtMs;
+  if (requested === undefined || !Number.isSafeInteger(requested) ||
+      requested > call.calledAt.getTime() || !freshQuote(requested)) return false;
+  // Preserve the durable call and cooldown timestamps, even for slow quotes.
+  const decision = { ...call, calledAt: new Date(requested) };
   const [stats, theses, smartMoney] = await Promise.all([
-    loadPriorCallerStats(call, tx),
+    loadPriorCallerStats(decision, tx),
     tx.select({ thesis: callThesesTable.thesis }).from(callThesesTable)
-      .where(and(eq(callThesesTable.callId, call.id), lte(callThesesTable.createdAt, call.calledAt))).limit(1),
-    getConfiguredSmartMoneyWallets().length ? getSmartMoneyConfluence(call.mint, call.calledAt, tx) : Promise.resolve(undefined),
+      .where(and(eq(callThesesTable.callId, call.id), lte(callThesesTable.createdAt, decision.calledAt))).limit(1),
+    getConfiguredSmartMoneyWallets().length ? getSmartMoneyConfluence(call.mint, decision.calledAt, tx) : Promise.resolve(undefined),
   ]);
-  const payload = buildPrivateTraderSignal({ call, caller, scan, stats,
+  const payload = buildPrivateTraderSignal({ call: decision, caller, scan, stats,
     thesisText: theses[0]?.thesis ?? null, smartMoney });
-  await tx.insert(privateTraderSignalOutboxTable).values({ callId: call.id, payload })
-    .onConflictDoNothing();
+  if (!freshQuote(requested)) return false;
+  const [inserted] = await tx.insert(privateTraderSignalOutboxTable).values({ callId: call.id, payload })
+    .onConflictDoNothing().returning({ callId: privateTraderSignalOutboxTable.callId });
+  if (!inserted) return false;
+  // INSERT itself can block. Undo only our still-uncommitted insert, never
+  // a conflicting event or the caller's durable submission.
+  if (!freshQuote(requested)) {
+    await tx.delete(privateTraderSignalOutboxTable).where(eq(privateTraderSignalOutboxTable.callId, inserted.callId));
+    return false;
+  }
   return true;
 }
 

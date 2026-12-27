@@ -992,7 +992,7 @@ export async function confirmScan(
     saveSnapshot: (scan, tx, callId, pasted, submittedAt) =>
       saveTokenScanSnapshot(scan, ctx, pasted ? "chat-ca" : "scan", tx, callId, submittedAt),
   });
-  if (result.status === "submitted") {
+  if (result.status === "submitted" && result.caller) {
     const { call, scan, caller } = result;
     // A notification failure cannot undo an already committed confirmation.
     try {

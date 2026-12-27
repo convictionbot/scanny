@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { setTimeout as delay } from "node:timers/promises";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveTokenAnalytics } from "../services/solanaScanner";
 import type { submitCall } from "../services/callSubmission";
@@ -10,7 +11,7 @@ const guilds: string[] = [];
 const wallet = randomUUID();
 const quote = (mint: string, priceUsd: number): LiveTokenAnalytics => ({
   mint, priceUsd, marketCapUsd: priceUsd * 1000, name: "Fixture", symbol: "TST",
-  riskFlags: [], dataSources: ["jupiter"], fetchedAt: new Date().toISOString(),
+  riskFlags: [], dataSources: ["jupiter"], fetchedAt: new Date().toISOString(), quoteRequestedAtMs: Date.now(),
   pairAddress: null, dexId: null, liquidityUsd: 500, fdvUsd: null,
   volume5mUsd: 0, volume1hUsd: 0, volume6hUsd: 0, volume24hUsd: 0,
   priceChange5m: 0, priceChange1h: 0, priceChange6h: 0, priceChange24h: 0,
@@ -56,10 +57,12 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
     const [caller] = await pg.db.insert(pg.callersTable).values({
       discordUserId: senderId, username: "fixture", displayName: "fixture", guildId,
     }).onConflictDoUpdate({ target: pg.callersTable.discordUserId, set: { username: "fixture" } }).returning();
+    const { getOrCreateCallerGroupProfile } = await import("../services/callerGroupService");
+    const profile = await getOrCreateCallerGroupProfile(caller!, guildId);
     const preview = await svc.createCallPreview(source);
     const args: Parameters<typeof submitCall>[0] = {
       ...source, previewId: preview.id, messageId: randomUUID(),
-      getCaller: vi.fn(async () => ({ ...caller!, guildId, callerId: caller!.id })),
+      getCaller: vi.fn(async () => profile),
       loadScan: vi.fn(async (value: string) => quote(value, 2)),
       saveSnapshot: async (scan, tx, callId, _chat, scannedAt) => {
         const [row] = await tx.insert(pg.tokenScansTable).values({
@@ -72,7 +75,38 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
       },
     };
     const calls = () => pg.db.select().from(pg.callsTable).where(eq(pg.callsTable.guildId, guildId));
-    return { args, source, preview, calls };
+    return { args, source, preview, calls, profile };
+  }
+
+  async function certifiedFixture() {
+    vi.stubEnv("PRIVATE_TRADER_WEBHOOK_URL", "https://trader.invalid/test");
+    vi.stubEnv("PRIVATE_TRADER_WEBHOOK_SECRET", "unit-test-only".repeat(3));
+    const item = await fixture(randomUUID(), randomUUID(), "A".repeat(44));
+    const [certified] = await pg.db.update(pg.callerGroupProfilesTable)
+      .set({ certificationStatus: "certified", certifiedAt: new Date(Date.now() - 3600_000) })
+      .where(eq(pg.callerGroupProfilesTable.id, item.profile.id)).returning();
+    // Capture the initial read separately from the row locked at enqueue.
+    item.args.getCaller = vi.fn(async () => ({ ...item.profile, ...certified! }));
+    return item;
+  }
+
+  function outbox(callId: number) {
+    return pg.db.select().from(pg.privateTraderSignalOutboxTable)
+      .where(eq(pg.privateTraderSignalOutboxTable.callId, callId));
+  }
+
+  async function waitForBlockedSubmission(admin: Pick<typeof pg.db, "execute">) {
+    // Poll on real timers: vi.waitFor can advance the fake quote clock.
+    const deadline = performance.now() + 3000;
+    for (;;) {
+      const result = await admin.execute<{ waiting: boolean }>(sql`
+        select exists (select 1 from pg_locks
+          where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))) as waiting
+      `);
+      if (result.rows[0]?.waiting) break;
+      if (performance.now() > deadline) throw Error("Submission did not wait on the test lock");
+      await delay(10);
+    }
   }
 
   it.each(["discord", "telegram"])("authorizes only the original %s sender and channel before any write or quote", async platform => {
@@ -145,9 +179,7 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
   });
 
   it("serializes a retried callback and enqueues one event at submission price", async () => {
-    const { args, calls } = await fixture();
-    vi.stubEnv("PRIVATE_TRADER_WEBHOOK_URL", "https://trader.invalid/test");
-    vi.stubEnv("PRIVATE_TRADER_WEBHOOK_SECRET", "unit-test-only".repeat(3));
+    const { args, calls } = await certifiedFixture();
     const results = await Promise.all(Array.from({ length: 5 }, () => svc.submitCall(args)));
     expect(results.filter(r => r.status === "submitted")).toHaveLength(1);
     expect(results.filter(r => r.status === "duplicate")).toHaveLength(4);
@@ -159,9 +191,171 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
     const signal = await import("../services/privateTraderSignal");
     await Promise.all([signal.deliverPrivateTraderOutboxCall(entries[0]!.id), signal.deliverPrivateTraderOutboxCall(entries[0]!.id)]);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    const rows = await pg.db.select().from(pg.privateTraderSignalOutboxTable)
-      .where(eq(pg.privateTraderSignalOutboxTable.callId, entries[0]!.id));
-    expect(rows).toMatchObject([{ payload: { callId: entries[0]!.id, scan: { priceUsd: 2 } } }]);
+    expect(await outbox(entries[0]!.id)).toMatchObject([{ payload: {
+      callId: entries[0]!.id, scan: { priceUsd: 2 }, caller: { certifiedAtCall: true },
+    } }]);
+  });
+
+  it.each(["missing timestamp", "slow provider"])("persists the call without queuing on %s", async reason => {
+    const { args, calls } = await certifiedFixture();
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now - 300_000);
+    const loadScan = vi.fn(async (mint: string) => {
+      const scan = quote(mint, 2);
+      if (reason === "missing timestamp") delete scan.quoteRequestedAtMs;
+      else vi.setSystemTime(now);
+      return { ...scan, fetchedAt: new Date().toISOString() };
+    });
+    const request = { ...args, loadScan };
+    expect(await svc.submitCall(request)).toMatchObject({ status: "submitted", queued: false });
+    const [call] = await calls();
+    expect(await svc.submitCall(request)).toMatchObject({
+      status: "duplicate", callId: call!.id, scan: { priceUsd: 2 },
+    });
+    expect(loadScan).toHaveBeenCalledOnce();
+    expect(await calls()).toHaveLength(1);
+    expect(await outbox(call!.id)).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([10_000, 10_001])("uses the provider clock at the signal boundary after %i ms", async age => {
+    const { args, calls, profile } = await certifiedFixture();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const requested = Date.now();
+    const result = await svc.submitCall({ ...args, loadScan: async mint => {
+      const scan = quote(mint, 2);
+      vi.setSystemTime(requested + age);
+      return { ...scan, fetchedAt: new Date().toISOString() };
+    } });
+    expect(result).toMatchObject({ status: "submitted", queued: age === 10_000 });
+    const [call] = await calls();
+    expect(call!.calledAt.getTime()).toBe(requested + age);
+    const rows = await outbox(call!.id);
+    if (age > 10_000) {
+      expect(rows).toHaveLength(0);
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]?.body));
+    expect(body).toEqual(rows[0]?.payload);
+    expect(body).toMatchObject({
+      version: 1, callId: call!.id, calledAt: new Date(requested).toISOString(),
+      isFirstCall: true, mint: call!.mint, source: { callerId: profile.callerId, guildId: args.guildId },
+      caller: { certifiedAtCall: true }, smartMoney: expect.any(Object),
+      scan: { priceUsd: 2, marketCapUsd: 2000, liquidityUsd: 500, webacy: expect.any(Object) },
+    });
+  });
+
+  it("keeps only the durable call if the outbox insert itself waits past expiry", async () => {
+    const { args, calls } = await certifiedFixture();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const requested = Date.now();
+    const { pending } = await pg.db.transaction(async admin => {
+      await admin.execute(sql`lock table private_trader_signal_outbox in share mode`);
+      const pending = svc.submitCall(args);
+      await waitForBlockedSubmission(admin);
+      vi.setSystemTime(requested + 10_001);
+      return { pending };
+    });
+    expect(await pending).toMatchObject({ status: "submitted", queued: false });
+    const [call] = await calls();
+    expect(await outbox(call!.id)).toHaveLength(0);
+    expect(await svc.submitCall(args)).toMatchObject({ status: "duplicate", callId: call!.id });
+    expect(await calls()).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not authorize a removed profile from the stale registration", async () => {
+    const { args, profile, calls } = await certifiedFixture();
+    await pg.db.delete(pg.callerGroupProfilesTable).where(eq(pg.callerGroupProfilesTable.id, profile.id));
+    expect(await svc.submitCall(args)).toMatchObject({ status: "submitted", caller: null, queued: false });
+    const [call] = await calls();
+    expect(await outbox(call!.id)).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not backdate a certification granted while the provider was quoting", async () => {
+    const { args, profile, calls } = await certifiedFixture();
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now - 500);
+    const result = await svc.submitCall({ ...args, loadScan: async mint => {
+      const scan = quote(mint, 2);
+      await pg.db.update(pg.callerGroupProfilesTable).set({ certifiedAt: new Date(now) })
+        .where(eq(pg.callerGroupProfilesTable.id, profile.id));
+      vi.useRealTimers();
+      return scan;
+    } });
+    expect(result).toMatchObject({ status: "submitted", queued: true, caller: { certificationStatus: "certified" } });
+    const [call] = await calls();
+    expect(await outbox(call!.id)).toMatchObject([{ payload: { caller: { certifiedAtCall: false } } }]);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  });
+
+  it("retries the same decision without refreshing its age or certification", async () => {
+    const { args, profile } = await certifiedFixture();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const result = await svc.submitCall(args);
+    if (result.status !== "submitted") throw Error("Expected a submitted call");
+    const id = result.call.id;
+    await vi.waitFor(async () => expect(await outbox(id)).toMatchObject([{ status: "pending", attempts: 1 }]));
+    await pg.db.update(pg.callerGroupProfilesTable).set({ certificationStatus: "revoked" })
+      .where(eq(pg.callerGroupProfilesTable.id, profile.id));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 31_000);
+    const signal = await import("../services/privateTraderSignal");
+    expect(await signal.deliverPrivateTraderOutboxCall(id)).toBe(true);
+    const [first, retry] = vi.mocked(fetch).mock.calls;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(retry![1]!.body).toBe(first![1]!.body);
+    const payload = JSON.parse(String(retry![1]!.body));
+    expect(payload).toMatchObject({ callId: id, caller: { certifiedAtCall: true } });
+    expect(Date.now() - Date.parse(payload.calledAt)).toBeGreaterThan(10_000);
+    expect(await outbox(id)).toMatchObject([{ status: "sent", attempts: 2 }]);
+  });
+
+  it.each([false, true])("reads a concurrent revocation under lock and rechecks freshness (expired: %s)", async expired => {
+    const { args, profile, calls } = await certifiedFixture();
+    const now = Date.now();
+    const requested = now - (expired ? 300_000 : 100);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(requested);
+    args.loadScan = vi.fn(async (mint: string) => {
+      const scan = quote(mint, 2);
+      vi.setSystemTime(requested + 50);
+      return { ...scan, fetchedAt: new Date().toISOString() };
+    });
+    const { pending } = await pg.db.transaction(async admin => {
+      await admin.update(pg.callerGroupProfilesTable).set({ certificationStatus: "revoked", certifiedAt: null })
+        .where(eq(pg.callerGroupProfilesTable.id, profile.id));
+      const pending = svc.submitCall(args);
+      await waitForBlockedSubmission(admin);
+      // Resume wall time before commit so delivery can claim the DB's now() lease.
+      vi.useRealTimers();
+      return { pending };
+    });
+    expect(await pending).toMatchObject({
+      status: "submitted", queued: !expired, caller: { certificationStatus: "revoked" },
+    });
+    const [call] = await calls();
+    expect(call!.calledAt).toEqual(new Date(requested + 50));
+    const [preview] = await pg.db.select().from(pg.callPreviewsTable).where(eq(pg.callPreviewsTable.id, args.previewId));
+    expect(preview?.submittedAt).toEqual(call!.calledAt);
+    expect(await svc.submitCall(args)).toMatchObject({ status: "duplicate", callId: call!.id });
+    expect(args.loadScan).toHaveBeenCalledOnce();
+    expect(await calls()).toHaveLength(1);
+    if (expired) {
+      expect(await outbox(call!.id)).toHaveLength(0);
+      expect(fetch).not.toHaveBeenCalled();
+    } else {
+      const payload = { callId: call!.id, calledAt: new Date(requested).toISOString(),
+        caller: { certifiedAtCall: false }, scan: { priceUsd: 2 } };
+      expect(await outbox(call!.id)).toMatchObject([{ payload }]);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]?.body))).toMatchObject(payload);
+    }
   });
 
   it("uses the stored submission time across groups and verified platforms at 119s and 120s", async () => {
@@ -222,7 +416,8 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
   it("rejects stale and wrong-mint quote results without consuming the preview", async () => {
     const { args, source, calls } = await fixture();
     const stale = { ...source.scan, quoteRequestedAtMs: Date.now() - 1_000 };
-    for (const scan of [stale, quote(randomUUID(), 1)]) {
+    const future = { ...source.scan, quoteRequestedAtMs: Date.now() + 60_000 };
+    for (const scan of [stale, future, quote(randomUUID(), 1)]) {
       await expect(svc.submitCall({ ...args, loadScan: async () => scan })).rejects.toThrow("fresh price");
     }
     expect(await calls()).toHaveLength(0);

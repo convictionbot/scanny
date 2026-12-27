@@ -1,8 +1,9 @@
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
-import { callPreviewsTable as previews, callsTable, communityFeatureSettingsTable as settings, tokenScansTable as scans, userWalletLinksTable as links } from "@workspace/db/schema";
+import { callerGroupProfilesTable as profiles, callersTable, callPreviewsTable as previews, callsTable,
+  communityFeatureSettingsTable as settings, tokenScansTable as scans, userWalletLinksTable as links } from "@workspace/db/schema";
 import { isCommunityFeatureEnabled, normalizeCommunityFeatures } from "./communityDashboard";
-import type { GroupCaller } from "./callerGroupService";
+import { combineCallerAndProfile, type GroupCaller } from "./callerGroupService";
 import type { LiveTokenAnalytics } from "./solanaScanner";
 import { deliverPrivateTraderOutboxCall, enqueuePrivateTraderSignal } from "./privateTraderSignal";
 
@@ -163,11 +164,14 @@ export async function submitCall(input: Source & {
   const scan = await input.loadScan(preview.mint);
   if (scan.mint !== preview.mint || !Number.isFinite(scan.priceUsd) || scan.priceUsd <= 0 ||
       (scan.quoteRequestedAtMs !== undefined &&
-       (!Number.isFinite(scan.quoteRequestedAtMs) || scan.quoteRequestedAtMs < requestedAt))) {
+       (!Number.isSafeInteger(scan.quoteRequestedAtMs) || scan.quoteRequestedAtMs < requestedAt ||
+        scan.quoteRequestedAtMs > Date.now()))) {
     throw new Error("A fresh price for the original mint is required");
   }
-  const caller = await input.getCaller();
-  if (caller.guildId !== input.guildId) throw new Error("Caller profile belongs to another group");
+  const registration = await input.getCaller();
+  if (registration.guildId !== input.guildId || registration.discordUserId !== input.senderId) {
+    throw new Error("Caller profile does not match the submission");
+  }
 
   const result = await db.transaction(async tx => {
     const [current] = await tx.select(previewFields).from(previews).where(match).for("update");
@@ -197,7 +201,7 @@ export async function submitCall(input: Source & {
       .where(and(eq(callsTable.guildId, input.guildId), eq(callsTable.mint, scan.mint))).limit(1);
     const submittedAt = new Date();
     const [call] = await tx.insert(callsTable).values({
-      callerId: caller.callerId, guildId: input.guildId, channelId: input.channelId,
+      callerId: registration.callerId, guildId: input.guildId, channelId: input.channelId,
       messageId: input.messageId, mint: scan.mint, symbol: scan.symbol, name: scan.name,
       entryPriceUsd: scan.priceUsd, entryMarketCapUsd: scan.marketCapUsd,
       currentPriceUsd: scan.priceUsd, currentMarketCapUsd: scan.marketCapUsd,
@@ -207,7 +211,16 @@ export async function submitCall(input: Source & {
     if (!call) throw new Error("Call was not saved");
     const scanHistoryId = await input.saveSnapshot(scan, tx, call.id, current!.chatCaAttribution, submittedAt);
     await tx.update(previews).set({ submittedAt, callId: call.id }).where(match);
-    const queued = await enqueuePrivateTraderSignal(tx, call, caller, scan);
+    // The pre-transaction lookup only established identity. Wait for an
+    // in-flight revocation and hold the exact group standing through commit.
+    // A removed/replaced profile cannot authorize a signal or a later sync.
+    const [locked] = await tx.select({ profile: profiles, identity: callersTable })
+      .from(profiles).innerJoin(callersTable, eq(callersTable.id, profiles.callerId))
+      .where(and(eq(profiles.id, registration.id), eq(profiles.callerId, call.callerId),
+        eq(profiles.guildId, call.guildId), eq(callersTable.discordUserId, input.senderId)))
+      .for("share", { of: profiles });
+    const caller = locked ? combineCallerAndProfile(locked.identity, locked.profile) : null;
+    const queued = caller ? await enqueuePrivateTraderSignal(tx, call, caller, scan) : false;
     return { status: "submitted", call, scan, caller, scanHistoryId, queued } as const;
   });
   if (result.status === "duplicate") return replaySubmission(input, result);
