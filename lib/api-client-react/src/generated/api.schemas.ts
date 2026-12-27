@@ -11,7 +11,213 @@ export interface HealthStatus {
 
 export interface ErrorResponse {
   error: string;
+  linkRequired?: boolean;
 }
+
+export type CommunityPlatform = typeof CommunityPlatform[keyof typeof CommunityPlatform];
+
+
+export const CommunityPlatform = {
+  discord: 'discord',
+  telegram: 'telegram',
+} as const;
+
+export type CommunityAnalyticsRange = typeof CommunityAnalyticsRange[keyof typeof CommunityAnalyticsRange];
+
+
+export const CommunityAnalyticsRange = {
+  '7d': '7d',
+  '30d': '30d',
+  all: 'all',
+} as const;
+
+export type CommunityFeatureUpdates = {
+  scan?: boolean;
+  autoScan?: boolean;
+  pnl?: boolean;
+  callerStatus?: boolean;
+} & ({ scan: boolean; } | { autoScan: boolean; } | { pnl: boolean; } | { callerStatus: boolean; });
+
+export interface CommunityFeaturesRequest {
+  features: CommunityFeatureUpdates;
+}
+
+export interface CommunityFeatureFlags {
+  scan: boolean;
+  autoScan: boolean;
+  pnl: boolean;
+  callerStatus: boolean;
+}
+
+export interface DashboardCommunity {
+  id: string;
+  communityId: string;
+  platform: CommunityPlatform;
+  name: string;
+  /** @nullable */
+  iconUrl: string | null;
+  /** @nullable */
+  memberCount: number | null;
+  linked: boolean;
+  chatType?: string;
+  features: CommunityFeatureFlags;
+}
+
+export type DashboardCommunitiesTelegramBot = {
+  connected: boolean;
+  /** @nullable */
+  botTag: string | null;
+};
+
+export interface DashboardCommunities {
+  communities: DashboardCommunity[];
+  canLinkTelegram: boolean;
+  telegramBot: DashboardCommunitiesTelegramBot;
+}
+
+export type CommunityTradingAnalyticsSummary = {
+  calls: number;
+  positiveCalls: number;
+  hitRatePct: number;
+  averageAth: number;
+  bestAth: number;
+  averageReturnPct: number;
+};
+
+export type CommunityTradingAnalyticsDailyItem = {
+  day: string;
+  calls: number;
+  positiveCalls: number;
+};
+
+export type CommunityTradingAnalyticsRecentItem = {
+  id: number;
+  mint: string;
+  symbol: string;
+  name: string;
+  calledAt: string;
+  entryMarketCapUsd: number;
+  currentMarketCapUsd: number;
+  athMultiplier: number;
+  currentMultiplier: number;
+  netReturnPct: number;
+  /** @nullable */
+  callerName: string | null;
+  /** @nullable */
+  callerUsername: string | null;
+};
+
+export interface CommunityTradingAnalytics {
+  communityId: string;
+  range: CommunityAnalyticsRange;
+  summary: CommunityTradingAnalyticsSummary;
+  daily: CommunityTradingAnalyticsDailyItem[];
+  recent: CommunityTradingAnalyticsRecentItem[];
+}
+
+export interface UserWalletLinkChallengeRequest {
+  walletAddress: string;
+}
+
+export interface UserWalletLinkChallengeResponse {
+  nonce: string;
+  message: string;
+  expiresAt: string;
+}
+
+export interface UserWalletLinkVerifyRequest {
+  walletAddress: string;
+  nonce: string;
+  /**
+     * @minItems 64
+     * @maxItems 64
+     * @items.minimum 0
+     * @items.maximum 255
+     */
+  signature: number[];
+}
+
+export interface UserWalletLinkVerifyResponse {
+  linked: boolean;
+  walletAddress: string;
+}
+
+export interface TelegramPositionLinkCodeResponse {
+  code: string;
+  /** @nullable */
+  deepLink: string | null;
+  expiresAt: string;
+}
+
+export type UserPositionStatus = typeof UserPositionStatus[keyof typeof UserPositionStatus];
+
+
+export const UserPositionStatus = {
+  open: 'open',
+  closed: 'closed',
+} as const;
+
+export interface UserPosition {
+  walletAddress: string;
+  mint: string;
+  status: UserPositionStatus;
+  /** @nullable */
+  matchedCallId: number | null;
+  /** @nullable */
+  matchedScanId: number | null;
+  firstBuyAt: string;
+  lastTradeAt: string;
+  /** @nullable */
+  closedAt: string | null;
+  /** @nullable */
+  holdDurationSec: number | null;
+  /** @nullable */
+  entryLatencySec: number | null;
+  /** @nullable */
+  slippageVsCallPct: number | null;
+  numBuys: number;
+  numSells: number;
+  tokensBought: number;
+  tokensSold: number;
+  remainingTokens: number;
+  totalBuyQuoteUsd: number;
+  totalSellQuoteUsd: number;
+  totalBuySol: number;
+  totalSellSol: number;
+  totalFeeLamports: number;
+  /** @nullable */
+  avgEntryPriceUsd: number | null;
+  /** @nullable */
+  avgExitPriceUsd: number | null;
+  /** @nullable */
+  realizedPnlUsd: number | null;
+  /** @nullable */
+  realizedPnlSol: number | null;
+  /** @nullable */
+  realizedRoiPct: number | null;
+  /** @nullable */
+  realizedMultiple: number | null;
+  /** @nullable */
+  currentPriceUsd: number | null;
+  /** @nullable */
+  currentValueUsd: number | null;
+  /** @nullable */
+  unrealizedPnlUsd: number | null;
+  /** @nullable */
+  liquidityUsd: number | null;
+  dexPrograms: string[];
+}
+
+export interface UserPositionsResponse {
+  walletAddress: string;
+  /** @nullable */
+  lastSyncedAt: string | null;
+  positions: UserPosition[];
+}
+
+export type UserPositionRefreshResponse = UserPositionsResponse & {
+  recordedTrades: number;
+};
 
 export interface AdminChallengeRequest {
   walletAddress: string;
@@ -31,6 +237,24 @@ export interface AdminVerifyRequest {
      * @items.maximum 255
      */
   signature: number[];
+}
+
+/**
+ * @nullable
+ */
+export type AdminWalletAuthResultRole = typeof AdminWalletAuthResultRole[keyof typeof AdminWalletAuthResultRole] | null;
+
+
+export const AdminWalletAuthResultRole = {
+  viewer: 'viewer',
+} as const;
+
+export interface AdminWalletAuthResult {
+  authenticated: boolean;
+  /** @nullable */
+  walletAddress: string | null;
+  /** @nullable */
+  role: AdminWalletAuthResultRole;
 }
 
 /**
@@ -56,6 +280,7 @@ export interface AdminSessionResponse {
   /** @nullable */
   discordUsername: string | null;
   guildIds: string[];
+  memberGuildIds: string[];
 }
 
 export type CertifyCallerRequestAction = typeof CertifyCallerRequestAction[keyof typeof CertifyCallerRequestAction];
@@ -307,6 +532,50 @@ export interface AdminManualActionsResponse {
   entries: AdminManualAction[];
 }
 
+export type CallerPerformanceStatus = typeof CallerPerformanceStatus[keyof typeof CallerPerformanceStatus];
+
+
+export const CallerPerformanceStatus = {
+  monetized: 'monetized',
+  recovering: 'recovering',
+  suspended: 'suspended',
+  paper: 'paper',
+  unavailable: 'unavailable',
+} as const;
+
+export interface CallerTradeTotals {
+  open: number;
+  pending: number;
+  closed: number;
+  wins: number;
+  /** Net settled balance changes for completed round trips. */
+  realizedLamports: string;
+  /**
+     * Estimated open P&L only when every open position has a recent quote.
+     * @nullable
+     */
+  estimatedLamports: string | null;
+}
+
+export interface CallerPerformance {
+  callerId: number;
+  displayName: string;
+  username: string;
+  status: CallerPerformanceStatus;
+  /** @nullable */
+  points: number | null;
+  calls: number;
+  hits: number;
+  groups: number;
+  trades: CallerTradeTotals | null;
+}
+
+export interface AdminCallerPerformance {
+  checkedAt: string;
+  tradesAvailable: boolean;
+  callers: CallerPerformance[];
+}
+
 export type AdminOperationSystemId = typeof AdminOperationSystemId[keyof typeof AdminOperationSystemId];
 
 
@@ -437,6 +706,31 @@ export interface AdminCallerDetailsResponse {
   scans: AdminScanSnapshot[];
   auditLog: AdminCertificationAudit[];
 }
+
+export type UpdateDashboardCommunityFeatures200 = {
+  communityId: string;
+  platform: CommunityPlatform;
+  features: CommunityFeatureFlags;
+};
+
+export type CreateTelegramCommunityLinkCode200 = {
+  code: string;
+  command: string;
+  expiresAt: string;
+  /** @nullable */
+  botTag: string | null;
+};
+
+export type UnlinkTelegramCommunity200 = {
+  ok: boolean;
+  chatId: string;
+};
+
+export type GetCommunityTradingAnalyticsParams = {
+  platform: CommunityPlatform;
+  communityId: string;
+  range?: CommunityAnalyticsRange;
+};
 
 export type GetAdminManualActionsParams = {
   /** @minimum 1 */

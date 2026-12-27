@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -12,64 +13,152 @@ permissions:
 
 jobs:
   ci:
+    # This exact context is required by the main branch ruleset.
     name: Typecheck, Build & Unit Tests
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.pack.outputs.checksum }}
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_USER: scanny_ci
+          POSTGRES_PASSWORD: scanny_ci_local_only
+          POSTGRES_DB: scanny_ci
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -U scanny_ci -d scanny_ci" --health-interval 3s
+          --health-timeout 3s --health-retries 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1; reads packageManager
+      - name: Read runtime version from the production image
+        id: runtime
+        run: |
+          version=$(sed -nE 's/^FROM .*node:([0-9]+\.[0-9]+\.[0-9]+)-bookworm-slim@sha256:.*/\1/p' Dockerfile)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          version: 10.23.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
+          node-version: ${{ steps.runtime.outputs.version }}
           cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck workspace
-        run: pnpm run typecheck
-
-      - name: Build scanner dashboard
-        run: pnpm --filter @workspace/scanner-dashboard run build
-
-      - name: Build api server
-        run: pnpm --filter @workspace/api-server run build
-
-      - name: Run unit tests
-        run: pnpm --filter @workspace/api-server run test:ci
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            public-preview/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Regenerate contracts; fail on changed, missing or new output
+        run: |
+          pnpm --filter @workspace/api-spec run codegen
+          delta=$(git status --porcelain --untracked-files=all -- lib/api-client-react/src/generated lib/api-zod/src/generated)
+          if [[ -n "$delta" ]]; then printf '%s\n' "$delta"; exit 1; fi
+      - name: Typecheck, build, run all API and database suites
+        env:
+          DATABASE_URL: postgresql://scanny_ci:scanny_ci_local_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/scanny_ci
+        run: |
+          node --test scripts/ci/*.test.mjs
+          pnpm run typecheck
+          pnpm --filter @workspace/scanner-dashboard run build
+          pnpm --filter @workspace/scanner-dashboard test
+          pnpm --filter @workspace/api-server run build
+          pnpm --filter @workspace/db run push
+          node lib/db/scripts/roles-release.mjs verify "$RUNNER_TEMP/roles-schema.json"
+          pnpm --filter @workspace/api-server run test:ci
+      - name: Public preview (independent lockfile)
+        working-directory: public-preview
+        run: |
+          pnpm --ignore-workspace install --frozen-lockfile
+          pnpm test
+      - name: Package the exact tested revision
+        id: pack
+        run: |
+          bash scripts/ci/package-release.sh "$GITHUB_SHA" "$RUNNER_TEMP/roles-schema.json" "$RUNNER_TEMP/scanny-release.tgz"
+          echo "checksum=$(sha256sum "$RUNNER_TEMP/scanny-release.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Build and boot the packaged Railway image (no live workers)
+        run: bash scripts/ci/check-image.sh "$RUNNER_TEMP/scanny-release.tgz" "$GITHUB_SHA"
+      - name: Retain verified source for this main run only
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scanny-api-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/scanny-release.tgz
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
 
   deploy:
     name: Deploy to Railway (production)
     needs: ci
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     environment: production
     concurrency:
       group: railway-production
       cancel-in-progress: false
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download this run's tested artifact (no fresh checkout)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
+          artifact-ids: ${{ needs.ci.outputs.artifact || 'missing' }}
+          path: ${{ runner.temp }}/artifact
+          digest-mismatch: error
 
-      - name: Deploy api service
+      - name: Verify archive and extract to an empty directory
+        env:
+          EXPECTED: ${{ needs.ci.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/artifact/scanny-release.tgz"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED" "$file" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf "$file" --no-same-owner -C "$RUNNER_TEMP/release"
+          test "$(cat "$RUNNER_TEMP/release/artifacts/scanner-dashboard/public/release.txt")" = "$GITHUB_SHA"
+
+      - name: Install pinned Railway CLI outside the release tree
+        run: npm install --prefix "$RUNNER_TEMP/railway-cli" --no-audit --no-fund @railway/cli@5.91.2
+
+      - name: Check current main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+          if [[ "$latest" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping superseded commit $GITHUB_SHA"
+          fi
+
+      - name: Sync api service to the tested commit
+        id: sync
+        if: steps.head.outputs.current == 'true'
+        working-directory: ${{ runner.temp }}/release
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
-          if [ -z "$RAILWAY_TOKEN" ]; then
-            echo "::warning::RAILWAY_TOKEN environment secret is not configured — skipping Railway deploy. Add it to the 'production' environment via: gh secret set RAILWAY_TOKEN --env production --repo scanny-cash/scanny"
+          set -euo pipefail
+          : "${RAILWAY_TOKEN:?Missing production Railway token}"
+          railway="$RUNNER_TEMP/railway-cli/node_modules/.bin/railway"
+          target=(--project 411bdb77-88bf-4374-bf43-7fd2c9c42825 --service api --environment production)
+          # A native Railway deployment may already own this push.
+          latest=$("$railway" deployment list "${target[@]}" --limit 1 --json)
+          if jq -e --arg sha "$GITHUB_SHA" '
+            .[0] | (.meta.commitHash == $sha or .meta.message == ("main@" + $sha))
+            and (.status | IN("WAITING","QUEUED","INITIALIZING","BUILDING","DEPLOYING","SUCCESS"))
+          ' <<< "$latest" >/dev/null; then
+            echo "Railway already picked up $GITHUB_SHA"
             exit 0
           fi
-          npm install -g @railway/cli@5.91.2
-          railway up -c --service api --environment production
+          "$railway" up --ci "${target[@]}" --message "main@$GITHUB_SHA"
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the uploaded release on the live host
+        if: steps.sync.outputs.uploaded == 'true'
+        working-directory: ${{ runner.temp }}/release
+        run: node scripts/ci/smoke.mjs https://scanny.cash "$GITHUB_SHA"

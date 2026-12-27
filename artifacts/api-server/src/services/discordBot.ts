@@ -1,9 +1,11 @@
+import { syncDiscordCommandMenu } from "./discordCommandMenu";
 import { invalidEntry } from "./entryReview";
 import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   Client,
+  ComponentType,
   Partials,
   GatewayIntentBits,
   EmbedBuilder,
@@ -14,7 +16,6 @@ import {
   AttachmentBuilder,
   MessageFlags,
   REST,
-  Routes,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
   type ButtonInteraction,
@@ -24,6 +25,7 @@ import {
 } from "discord.js";
 import { SCAN_FIELDS, isScanFieldList } from "../../../../shared/scanDisplay.mjs";
 import { db } from "@workspace/db";
+import { isCommunityFeatureEnabled, type CommunityFeature } from "./communityDashboard";
 import { postMonetizedCallWebhook } from "./monetizationWebhook";
 import { sendNewCallPrivateSignal } from "./privateTraderSignal";
 import { createCardShareRedirectUrl } from "./cardShareLinks";
@@ -131,6 +133,23 @@ export interface BotCommandContext {
   channelId?: string;
   guildId?: string;
   ephemeral?: boolean;
+}
+
+export function communityFeatureForCommand(command: string): CommunityFeature | null {
+  switch (command.toLowerCase().replace(/^[/!]/, "")) {
+    case "scan":
+    case "dp": return "scan";
+    case "pnl": return "pnl";
+    case "status":
+    case "callstatus": return "callerStatus";
+    default: return null;
+  }
+}
+
+export function disabledCommunityFeatureMessage(feature: CommunityFeature): string {
+  if (feature === "pnl") return "PnL cards are disabled in this community.";
+  if (feature === "callerStatus") return "Caller status is disabled in this community.";
+  return "Scanning is disabled in this community.";
 }
 
 export interface BotCommandResult {
@@ -1011,6 +1030,10 @@ async function buildLiveScanCard(
 
 // Viewing an existing card must never create a call or trigger trading signals.
 export async function refreshLiveScanCard(mint: string, ctx: BotCommandContext) {
+  // Both platforms can refresh an old card without executing a slash command.
+  if (!await isCommunityFeatureEnabled(ctx.guildId, "scan")) {
+    throw new Error(disabledCommunityFeatureMessage("scan"));
+  }
   const { scan, initialScan } = await loadLiveScan(mint, resolveGroupId(ctx));
   if (initialScan) {
     await saveTokenScanSnapshot(scan, ctx, "refresh");
@@ -1108,6 +1131,9 @@ export async function executeDiscordCommand(
   if (!rawCmd.startsWith("/") && !rawCmd.startsWith("!")) {
     const addresses = extractSolanaAddresses(trimmed);
     if (addresses.length > 0) {
+      if (!await isCommunityFeatureEnabled(ctx.guildId, "autoScan")) {
+        return { command: "auto_scan", content: "Automatic address scans are disabled in this community." };
+      }
       const result = await recordLiveScanAndCall({
         mint: addresses[0]!,
         ctx,
@@ -1125,6 +1151,10 @@ export async function executeDiscordCommand(
   }
 
   const cmd = rawCmd.replace(/^[/!]/, "");
+  const feature = communityFeatureForCommand(cmd);
+  if (feature && !await isCommunityFeatureEnabled(ctx.guildId, feature)) {
+    return { command: cmd, content: disabledCommunityFeatureMessage(feature) };
+  }
 
   if (cmd === "scan" || cmd === "dp") {
     if (!arg1 || !isValidSolanaAddress(arg1)) {
@@ -1260,12 +1290,12 @@ export async function executeDiscordCommand(
       };
     }
 
-    const [marketCapHistory, observedPeakMarketCapRows] = await Promise.all([
+    const [{ marketCapHistory, chartReceivedMs }, observedPeakMarketCapRows] = await Promise.all([
       getPnlMarketCapCandles(
         selectedMint,
         trackedAt.toISOString(),
         scan.bondingCurvePool,
-      ),
+      ).then(marketCapHistory => ({ marketCapHistory, chartReceivedMs: Date.now() })),
       call
         ? db
             .select({ marketCapUsd: tokenScansTable.marketCapUsd })
@@ -1308,7 +1338,14 @@ export async function executeDiscordCommand(
         ? Math.max(currentMarketCapMultiplier, peakMarketCapUsd / entryMarketCapUsd)
         : pnl.athMultiplier;
     const marketCapReturnPct = (currentMarketCapMultiplier - 1) * 100;
-    if (call) {
+    // The card can show lifetime performance. Only evidence received within
+    // (calledAt, calledAt + 24h] may change official peaks or caller standing.
+    const scanMs = Date.parse(scan.fetchedAt);
+    const cutoffMs = trackedAt.getTime() + LIVE_ATH_REFRESH_WINDOW_MS;
+    if (call && scanMs > trackedAt.getTime() && scanMs <= cutoffMs) {
+      // The chart may have arrived after the scan crossed the deadline.
+      const scoredChartPeak = marketCapHistory && chartReceivedMs <= cutoffMs &&
+        marketCapHistory.endTimeSec * 1000 <= cutoffMs ? historicalPeakMarketCapUsd ?? 0 : 0;
       await db
         .update(callsTable)
         .set({
@@ -1319,7 +1356,7 @@ export async function executeDiscordCommand(
           // promote a past scan after verifying its entry and pool.
           athMultiplier: sql`greatest(${callsTable.athMultiplier}, ${pnl.athMultiplier})`,
           athPriceUsd: sql`greatest(${callsTable.athPriceUsd}, ${scan.priceUsd})`,
-          athMarketCapUsd: sql`greatest(${callsTable.athMarketCapUsd}, ${historicalPeakMarketCapUsd ?? 0}, ${scan.marketCapUsd})`,
+          athMarketCapUsd: sql`greatest(${callsTable.athMarketCapUsd}, ${scoredChartPeak}, ${scan.marketCapUsd})`,
           netReturnPct: pnl.netReturnPct,
           lastUpdatedAt: new Date(),
         })
@@ -2025,12 +2062,18 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
 
       try {
         const rest = new REST({ version: "10" }).setToken(token);
-        await rest.put(Routes.applicationCommands(readyClient.user.id), {
-          body: SLASH_COMMANDS.map((c) => c.toJSON()),
-        });
-        logger.info("Registered Discord slash commands");
-      } catch (err) {
-        logger.error({ err }, "Failed to register Discord slash commands");
+        const menu = await syncDiscordCommandMenu(
+          rest, readyClient.user.id, SLASH_COMMANDS.map((command) => command.toJSON()),
+        );
+        if (menu.missing.length) {
+          logger.warn(menu, "Discord slash command verification incomplete");
+          recordOperationSignal("discord", false, "Discord slash command verification incomplete.");
+        } else {
+          logger.info(menu, "Verified Discord slash commands");
+        }
+      } catch {
+        logger.error("Could not register and verify Discord slash commands");
+        recordOperationSignal("discord", false, "Discord slash command sync failed.");
       }
 
       // /ticket is per server: only where a ticket category exists.
@@ -2055,6 +2098,10 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
         lastError: "Discord connection was interrupted.",
       };
       recordOperationSignal("discord", false, "Discord connection was interrupted.");
+    });
+    client.on("guildUpdate", (before, after) => {
+      if (before.ownerId !== after.ownerId) void refreshInstalledGuilds(client).catch(err =>
+        logger.warn({ err }, "Could not refresh Discord server ownership"));
     });
     client.on("guildCreate", () => {
       void refreshInstalledGuilds(client).catch((err) =>
@@ -2101,8 +2148,25 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
 
     client.on("messageCreate", async (message) => {
       if (message.author.bot) return;
-      if (message.channel.isDMBased()) {
-        const input = message.content.trim();
+      const input = message.content.trim();
+      const dm = message.channel.isDMBased();
+      const mention = /^<@!?(\d+)>(?:\s+[!/]?(?:help|commands))?$/i.exec(input);
+      if ((mention && mention[1] === client.user?.id) || (dm && /^[!/]?(?:help|commands|start)$/i.test(input))) {
+        // A plain response needs no embed permissions. Never treat help as a
+        // token scan, and do not repeat the incoming text or ping the sender.
+        const content = [
+          `**${SCANNY_HELP_TITLE}**`,
+          ...buildHelpEmbedFields().map(field => `**${field.name}**\n${field.value}`),
+          "Missing slash commands? Ask a server admin to check Scanny under Integrations and your channel’s Use Application Commands permission.",
+        ].join("\n\n");
+        try {
+          await message.reply({ content, allowedMentions: { parse: [], repliedUser: false } });
+        } catch {
+          logger.warn("Could not send Discord command list");
+        }
+        return;
+      }
+      if (dm) {
         const requestsWallet = /^\/wallet(?:\s|$)/i.test(input);
         if (requestsWallet) {
           const walletAddress = parsePrivateWalletReply(input);
@@ -2377,6 +2441,23 @@ async function handleSlashInteraction(
   }
 }
 
+// The thesis button identifies this exact call, even if the same mint was called again.
+function scanCardCallId(message: ButtonInteraction["message"]): number | undefined {
+  for (const component of message.components) {
+    const item = component.toJSON();
+    const rows = item.type === ComponentType.Container ? item.components : [item];
+    for (const row of rows) {
+      if (row.type !== ComponentType.ActionRow) continue;
+      for (const button of row.components) {
+        if (button.type !== ComponentType.Button || !("custom_id" in button)) continue;
+        const match = /^call:thesis:([1-9]\d*)$/.exec(button.custom_id);
+        if (match && Number.isSafeInteger(Number(match[1]))) return Number(match[1]);
+      }
+    }
+  }
+  return undefined;
+}
+
 async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
   const [namespace, action, resourceId, scanHistoryIdText, callIdText] =
     interaction.customId.split(":");
@@ -2542,31 +2623,23 @@ async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
       const refreshGuildId =
         interaction.guildId ?? `discord-dm:${interaction.user.id}`;
       const ephemeral = interaction.message.flags.has(MessageFlags.Ephemeral);
-      const result = await recordLiveScanAndCall({
-        mint,
-        ctx: {
-          ephemeral,
-          discordUserId: interaction.user.id,
-          username: interaction.user.username,
-          displayName: interaction.user.displayName,
-          avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
-          channelId: interaction.channelId,
-          guildId: refreshGuildId,
-        },
+      const result = await refreshLiveScanCard(mint, {
+        ephemeral,
+        discordUserId: interaction.user.id,
+        username: interaction.user.username,
+        displayName: interaction.user.displayName,
+        avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
+        channelId: interaction.channelId,
+        guildId: refreshGuildId,
       });
-      const replyMessage = await interaction.followUp(
-        await buildScanCardMessage({
-          payload: result.embed,
-          scan: result.scan,
-          callId: result.call.id,
-          guildId: refreshGuildId,
-          ephemeral,
-        }),
-      );
-      await db
-        .update(callsTable)
-        .set({ messageId: replyMessage.id })
-        .where(eq(callsTable.id, result.call.id));
+      const { components } = await buildScanCardMessage({
+        payload: renderScanCardDiscordEmbed(result.scanCard),
+        scan: result.scan,
+        callId: scanCardCallId(interaction.message),
+        guildId: refreshGuildId,
+      });
+      // After deferUpdate, edit the original message. Visibility and call.messageId stay intact.
+      await interaction.editReply({ components, flags: SCAN_CARD_FLAGS, content: null, embeds: [] });
     } catch (err) {
       logger.warn({ err, mint }, "Discord scan refresh failed");
       await interaction.followUp({

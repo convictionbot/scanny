@@ -1,0 +1,5 @@
+.document-links { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1.1rem; }
+.document-links a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
+.document-links a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.document-footer { padding: .75rem 1rem; font-size: .875rem; }
+.document-footer .document-links { justify-content: center; }

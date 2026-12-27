@@ -80,3 +80,6 @@ export interface OverviewResponse {
   };
   topCallers: LeaderboardEntry[];
 }
+
+export type { CommunityTradingAnalytics, DashboardCommunity, UserPosition as UserPositionView } from "@workspace/api-client-react";
+export type CommunityFeatureKey = keyof import("@workspace/api-client-react").CommunityFeatureFlags;

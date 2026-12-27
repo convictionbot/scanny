@@ -1,3 +1,4 @@
+import { marketFixture } from "./marketFixture";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, it, expect, vi } from "vitest";
@@ -87,9 +88,16 @@ describe("M1: Live Solana Scanner & Discord Formatting", () => {
     expect(extracted).toEqual([bonkMint]);
   });
 
-  it("resolves live Solana token analytics and builds a Discord embed", async () => {
+  it("resolves Solana token analytics from provider responses and builds a Discord embed", async () => {
     const bonkMint = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
-    const scan = await scanSolanaTokenLive(bonkMint);
+    const quote = marketFixture(bonkMint, 0.000015, 80000);
+    Object.assign(quote.data[0]!.attributes, { name: "BONK", symbol: "BONK", fdv_usd: "120000" });
+    Object.assign(quote.included[0]!.attributes, { pool_created_at: new Date(Date.now() - 3600000).toISOString() });
+    const scan = await scanSolanaTokenLive(bonkMint, {
+      webacyApiKey: "",
+      fetchImpl: async (url) => String(url).includes("/tokens/multi/")
+        ? Response.json(quote) : Response.json({}, { status: 404 }),
+    });
 
     expect(scan.mint).toBe(bonkMint);
     expect(scan.symbol.toUpperCase()).toContain("BONK");

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DEFAULT_FIELDS, SCAN_FIELDS } from "../../../../shared/scanDisplay.mjs";
 import {
   SLASH_COMMANDS,
+  executeDiscordCommand,
   recordLiveScanAndCall,
   startDiscordBotIfConfigured,
 } from "../services/discordBot";
@@ -11,13 +12,17 @@ import { buildCanonicalScanCard, renderScanCardDiscordEmbed } from "../services/
 import { scanSolanaTokenLive, type LiveTokenAnalytics } from "../services/solanaScanner";
 
 // Exercise the bot's actual event listeners and SDK component builders offline.
-const { listeners, query } = vi.hoisted(() => ({
+const { listeners, query, eligibility, privateSignal, monetized } = vi.hoisted(() => ({
+  eligibility: vi.fn(async () => ({ caller: { certificationStatus: "certified" } })),
+  privateSignal: vi.fn(),
+  monetized: vi.fn(),
   listeners: new Map<string, (event: unknown) => Promise<void>>(),
   query: vi.fn<(sql: string, params: unknown[]) => Promise<{ rows: unknown[][] }>>(),
 }));
 vi.mock("discord.js", async (load) => ({
   ...await load<typeof import("discord.js")>(),
   Client: class {
+    user = { id: "222" };
     on(event: string, handler: (event: unknown) => Promise<void>) {
       listeners.set(event, handler);
     }
@@ -40,8 +45,11 @@ vi.mock("../services/callerGroupService", () => ({
 }));
 vi.mock("../services/certificationEngine", async (load) => ({
   ...await load<typeof import("../services/certificationEngine")>(),
-  syncCallerEligibility: async () => ({ caller: { certificationStatus: "unqualified" } }),
+  syncCallerEligibility: eligibility,
 }));
+
+vi.mock("../services/privateTraderSignal", () => ({ sendNewCallPrivateSignal: privateSignal }));
+vi.mock("../services/monetizationWebhook", () => ({ postMonetizedCallWebhook: monetized }));
 
 const scan: LiveTokenAnalytics = {
   mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
@@ -79,7 +87,7 @@ function interaction(kind: "slash" | "select" | "button") {
   return {
     user, guildId, channelId: "444", applicationId: bot.id, client: { application: bot, user: bot },
     message: {
-      author: bot, applicationId: bot.id, interactionMetadata: { user },
+      author: bot, applicationId: bot.id, interactionMetadata: { user }, components: [],
       flags: new MessageFlagsBitField(MessageFlags.Ephemeral),
     },
     isChatInputCommand: () => kind === "slash",
@@ -96,12 +104,13 @@ function interaction(kind: "slash" | "select" | "button") {
 
 beforeAll(async () => {
   vi.stubEnv("DISCORD_BOT_TOKEN", "offline-test");
-  vi.stubEnv("PRIVATE_TRADER_WEBHOOK_URL", "");
+  vi.stubEnv("PRIVATE_TRADER_WEBHOOK_URL", "https://trader.invalid");
   await startDiscordBotIfConfigured();
 });
 afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => {
   saved.clear();
+  for (const effect of [eligibility, privateSignal, monetized]) effect.mockClear();
   vi.mocked(scanSolanaTokenLive).mockReset().mockResolvedValue(scan);
   query.mockReset().mockImplementation(async (sql, params) => {
     if (sql.includes('"scan_display_preferences"')) {
@@ -171,6 +180,30 @@ describe("canonical scan display", () => {
   });
 });
 
+describe("Discord command discovery", () => {
+  it.each([
+    ["<@222> help", false], ["<@!222> commands", false], ["<@222>", false],
+    ["help", true], ["/commands", true], ["!help", true],
+  ])("lists commands without embeds or side effects for %s", async (content, dm) => {
+    const reply = vi.fn();
+    await listeners.get("messageCreate")!({ author: user, content, channel: { isDMBased: () => dm }, reply });
+    expect(reply).toHaveBeenCalledOnce();
+    const response = reply.mock.calls[0]![0];
+    expect(response.allowedMentions).toEqual({ parse: [], repliedUser: false });
+    expect(response.content).toContain("/scan");
+    expect(response.content).toContain("/commands");
+    expect(response.content.length).toBeLessThanOrEqual(2000);
+    expect(query).not.toHaveBeenCalled();
+    expect(scanSolanaTokenLive).not.toHaveBeenCalled();
+  });
+
+  it.each(["help", "<@999> help", "<@222> hello", "we need help"])("ignores unrelated guild text %s", async content => {
+    const reply = vi.fn();
+    await listeners.get("messageCreate")!({ author: user, content, channel: { isDMBased: () => false }, reply });
+    expect(reply).not.toHaveBeenCalled();
+  });
+});
+
 describe("Discord scan audiences", () => {
   it.each([guildId, null])("applies audience preferences to pasted mints in %s", async (guild) => {
     saved.set("discord:111", ["price"]);
@@ -203,10 +236,58 @@ describe("Discord scan audiences", () => {
       refresh.customId = `scan:refresh:${scan.mint}`;
       if (!privateReply) refresh.message.flags = new MessageFlagsBitField();
       await interact(refresh);
-      const card = refresh.followUp.mock.calls[0]?.[0];
+      expect(refresh.followUp).not.toHaveBeenCalled();
+      const card = refresh.editReply.mock.calls[0]?.[0];
       expect(JSON.stringify(card.components)).toContain(privateReply ? "Price:" : "Market cap:");
-      expect(Boolean(card.flags & MessageFlags.Ephemeral)).toBe(privateReply);
+      // Editing the original message leaves its existing visibility unchanged.
+      expect(card.flags).toBe(MessageFlags.IsComponentsV2);
     }
+  });
+
+  it("refreshes the same Discord card twice without crediting the viewer or publishing a call", async () => {
+    const slash = interaction("slash");
+    await interact({ ...slash, commandName: "scan", options: { getString: () => scan.mint } });
+    expect(query.mock.calls.filter(([sql]) => sql.startsWith('insert into "calls"'))).toHaveLength(1);
+    let components = slash.editReply.mock.calls[0]![0].components;
+    const controls = (card: typeof components) => card[0].toJSON().components.at(-1);
+    const original = controls(components);
+    expect(JSON.stringify(original)).toContain("call:thesis:1");
+    for (const effect of [eligibility, privateSignal, monetized]) expect(effect).toHaveBeenCalledTimes(1);
+
+    const defaultQuery = query.getMockImplementation()!;
+    const scannedAt = scan.fetchedAt.slice(0, -1); // PostgreSQL timestamp without time zone
+    query.mockClear().mockImplementation(async (sql, params) => {
+      if (sql.startsWith('select "fdv_usd", "scanned_at"')) return { rows: [[900000, scannedAt]] };
+      if (sql.includes("_botAttribution")) return { rows: [[824000, scannedAt, user.id, user.username, null]] };
+      return defaultQuery(sql, params);
+    });
+    saved.set("guild:333", ["price"]);
+    for (const priceUsd of [0.001, 0.002]) {
+      vi.mocked(scanSolanaTokenLive).mockResolvedValueOnce({ ...scan, priceUsd });
+      const refresh = interaction("button");
+      await interact({ ...refresh, customId: `scan:refresh:${scan.mint}`,
+        user: { ...user, id: "888", username: "viewer", displayName: "Viewer" },
+        message: { ...refresh.message, flags: new MessageFlagsBitField(), id: "555", components },
+      });
+      expect(refresh.deferUpdate).toHaveBeenCalledOnce();
+      expect(refresh.followUp).not.toHaveBeenCalled();
+      expect(refresh.editReply).toHaveBeenCalledOnce();
+      components = refresh.editReply.mock.calls[0]![0].components;
+      expect(controls(components)).toEqual(original);
+      expect(JSON.stringify(components)).toContain(`Price: **$${priceUsd}`);
+      expect(JSON.stringify(components)).toContain("@alice");
+      expect(JSON.stringify(components)).not.toContain("@viewer");
+    }
+    const writes = query.mock.calls.filter(([sql]) => /^(insert|update|delete)/i.test(sql));
+    expect(writes).toHaveLength(2);
+    for (const [sql, params] of writes) {
+      expect(sql).toContain('insert into "token_scans"');
+      expect(params).toContainEqual(expect.stringContaining('"observation":"refresh"'));
+      expect(params).not.toContain("888");
+      expect(JSON.stringify(params)).not.toContain("viewer");
+      expect(JSON.stringify(params)).not.toContain("entryCallId");
+    }
+    for (const effect of [eligibility, privateSignal, monetized]) expect(effect).toHaveBeenCalledTimes(1);
   });
 
   it("leaves Telegram on defaults without reading Discord preferences", async () => {
@@ -332,5 +413,56 @@ describe("Discord server /display", () => {
     await interact(change);
     expect(query).not.toHaveBeenCalled();
     expect(saved.size).toBe(0);
+  });
+});
+
+describe("PnL display and official call window", () => {
+  it.each([
+    { scanMs: -60_000, chartMs: -30_000, write: true, scoreChart: true },
+    { scanMs: 0, chartMs: 0, write: true, scoreChart: true },
+    { scanMs: -60_000, chartMs: 60_000, write: true, scoreChart: false },
+    { scanMs: 1, chartMs: 1, write: false, scoreChart: false },
+    { scanMs: 60_000, chartMs: 60_000, write: false, scoreChart: false },
+  ])("scan $scanMs ms and chart $chartMs ms relative to expiry", async ({ scanMs, chartMs, write, scoreChart }) => {
+    const calledAt = "2026-01-01 00:00:00.000";
+    const expiry = Date.parse("2026-01-02T00:00:00Z");
+    const high = 1_700_000;
+    const endTimeSec = Math.floor((expiry + chartMs) / 1000);
+    const profile = vi.spyOn(await import("../services/certificationEngine"), "syncCallerEligibility");
+    const chart = vi.spyOn(await import("../services/marketChart"), "getPnlMarketCapCandles").mockResolvedValue({
+      startTimeSec: expiry / 1000 - 86400, endTimeSec,
+      candles: [{ timeSec: endTimeSec, high, low: 500_000, open: 600_000, close: 700_000 }],
+    });
+    const image = vi.spyOn(await import("../services/pnlCard"), "generatePnlCardImage")
+      .mockRejectedValue(new Error("offline test"));
+    vi.mocked(scanSolanaTokenLive).mockResolvedValue({
+      ...scan, fetchedAt: new Date(expiry + scanMs).toISOString(),
+    });
+    query.mockImplementation(async sql => {
+      if (sql.includes('from "calls"')) return { rows: [[
+        1, 1, scan.mint, 0.001, 1_000_000, 0.001, false, 1, 1_000_000, calledAt,
+        guildId, "alice", "Alice", user.id, "https://example.com/avatar.png",
+      ]] };
+      if (sql.includes('from "callers"')) return { rows: [[1]] };
+      return { rows: sql.startsWith("insert") ? [[1]] : [] };
+    });
+    try {
+      vi.setSystemTime(expiry + chartMs);
+      profile.mockClear();
+      const result = await executeDiscordCommand("/pnl " + scan.mint, {
+        guildId, discordUserId: user.id, username: user.username, displayName: user.displayName,
+      });
+      expect(result.data?.peakMarketCapUsd).toBe(high); // display remains lifetime
+      const updates = query.mock.calls.filter(([sql]) => sql.startsWith('update "calls"'));
+      expect(updates).toHaveLength(Number(write));
+      if (write) expect(updates[0]![1].includes(high)).toBe(scoreChart);
+      expect(profile).toHaveBeenCalledTimes(Number(write));
+      expect(query.mock.calls.some(([sql]) => sql.startsWith('insert into "token_scans"'))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      profile.mockRestore();
+      chart.mockRestore();
+      image.mockRestore();
+    }
   });
 });

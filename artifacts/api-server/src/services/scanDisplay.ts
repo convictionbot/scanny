@@ -97,16 +97,12 @@ function previewCard(snapshot: Record<string, unknown> | null) {
   }
 }
 
-export type RecentScanSource = { guildId: string } | { discordUserId: string } | "team-guilds";
+export type RecentScanSource = { guildId: string } | { discordUserId: string };
 
 export async function getRecentScanCards(source: RecentScanSource) {
-  // Personal Discord scope is the signed scanner, including their DMs. A team
-  // wallet has no Discord identity, so its sample excludes DMs and Telegram.
-  const filter = source === "team-guilds"
-    ? sql`${scans.guildId} ~ '^[1-9][0-9]{0,19}$'`
-    : "guildId" in source
-      ? eq(scans.guildId, source.guildId)
-      : eq(scans.scannedByDiscordId, source.discordUserId);
+  const filter = "guildId" in source
+    ? eq(scans.guildId, source.guildId)
+    : eq(scans.scannedByDiscordId, source.discordUserId);
   const rows = await db.select({ id: scans.id, scannedAt: scans.scannedAt, rawSnapshot: scans.rawSnapshot })
     .from(scans).where(and(filter, isNotNull(scans.rawSnapshot)))
     .orderBy(desc(scans.scannedAt), desc(scans.id)).limit(10);

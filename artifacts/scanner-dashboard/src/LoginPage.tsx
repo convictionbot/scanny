@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, Moon, Sun, Wallet } from "lucide-react";
+import { DiscordIcon } from "./LandingPage";
+import DocumentLinks from "./DocumentLinks";
 import "./lander.css";
 
 export interface LoginPageProps {
@@ -66,10 +68,10 @@ export default function LoginPage({
             className="login-avatar"
           />
           <h1 id="login-title" className="login-title">
-            Vault Wallet Sign-In
+            Scanny dashboard
           </h1>
           <p className="login-subtitle">
-            Sign a one-time message with the vault wallet to open the Scanny dashboard. The private key stays in your wallet.
+            Sign in with Discord or a Solana wallet. Link your wallet and social account in Positions to see your swaps. Server owners can manage their communities; only the Scanny Discord team has admin access.
           </p>
 
           {(error || sessionError) && (
@@ -79,6 +81,9 @@ export default function LoginPage({
           )}
 
           <div className="login-actions">
+            <a className="invite invite-discord login-btn" href="/api/admin/auth/discord">
+              <DiscordIcon /> Continue with Discord
+            </a>
             <button
               type="button"
               className="invite invite-plain login-btn"
@@ -87,10 +92,11 @@ export default function LoginPage({
               data-testid="button-site-wallet-login"
             >
               <Wallet size={20} aria-hidden="true" />
-              {busy ? "Verifying wallet…" : "Sign in with vault wallet"}
+              {busy ? "Verifying wallet…" : "Continue with Solana wallet"}
             </button>
           </div>
         </main>
+        <footer className="document-footer"><DocumentLinks /></footer>
       </div>
     </div>
   );

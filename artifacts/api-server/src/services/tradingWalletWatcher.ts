@@ -37,7 +37,7 @@ const QUOTE_MINTS = new Set([WSOL_MINT, USDC_MINT, USDT_MINT]);
 const MIN_SOL_SWAP_DELTA = 0.0005; // Ignore rent / tiny dust movements
 const MIN_STABLE_SWAP_DELTA = 0.1;
 const DEFAULT_BACKFILL_SIGNATURES = 50;
-const MAX_NEW_SIGNATURES_PER_POLL = 100;
+const SIGNATURE_PAGE_SIZE = 100;
 const CALL_MATCH_LOOKBACK_MS = 24 * 60 * 60 * 1000; // Match calls up to 24h before buy
 const CLOSED_POSITION_DUST_RATIO = 0.005; // <=0.5% remaining tokens counts as closed
 
@@ -205,7 +205,7 @@ export async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   return payload.result;
 }
 
-async function getSolPriceUsd(): Promise<number | null> {
+export async function getSolPriceUsd(): Promise<number | null> {
   if (cachedSolPrice && Date.now() - cachedSolPrice.fetchedAt < 60_000) {
     return cachedSolPrice.priceUsd;
   }
@@ -709,18 +709,18 @@ async function matchTradeContext(
   };
 }
 
-async function fetchNewSignaturesForWallet(
+export async function fetchNewSignaturesForWallet(
   walletAddress: string,
   lastSignature: string | null,
   backfillCompleted: boolean,
+  maxSignatures = Infinity,
 ): Promise<{
   signatures: RpcSignature[];
   newestSignature: string | null;
 }> {
-  const limit = backfillCompleted
-    ? MAX_NEW_SIGNATURES_PER_POLL
-    : getBackfillLimit();
-  if (limit <= 0 && !backfillCompleted) {
+  // Manual refreshes must cover all pending signatures after initial backfill.
+  const limit = backfillCompleted ? maxSignatures : Math.min(getBackfillLimit(), maxSignatures);
+  if (limit === 0) {
     const head = await rpc<RpcSignature[]>("getSignaturesForAddress", [
       walletAddress,
       { limit: 1, commitment: "finalized" },
@@ -731,29 +731,33 @@ async function fetchNewSignaturesForWallet(
     };
   }
 
-  const params: Record<string, unknown> = {
-    limit: Math.min(limit, 100),
-    commitment: "finalized",
-  };
-  if (lastSignature) {
-    params["until"] = lastSignature;
+  const signatures: RpcSignature[] = [];
+  const cursors = new Set<string>();
+  let before: string | undefined;
+  while (signatures.length < limit) {
+    const pageSize = Math.min(SIGNATURE_PAGE_SIZE, limit - signatures.length);
+    const page = await rpc<RpcSignature[]>("getSignaturesForAddress", [
+      walletAddress,
+      {
+        limit: pageSize,
+        commitment: "finalized",
+        until: lastSignature ?? undefined,
+        before,
+      },
+    ]);
+    signatures.push(...page);
+    if (page.length < pageSize) break;
+
+    before = page.at(-1)?.signature;
+    if (!before || cursors.has(before)) {
+      throw new Error("Solana signature pagination did not advance");
+    }
+    cursors.add(before);
   }
 
-  const page = await rpc<RpcSignature[]>("getSignaturesForAddress", [
-    walletAddress,
-    params,
-  ]);
-
-  if (page.length === 0) {
-    return { signatures: [], newestSignature: lastSignature };
-  }
-
-  // Process oldest -> newest so buys are persisted before sells in the same batch.
-  const ordered = [...page].reverse();
-  return {
-    signatures: ordered,
-    newestSignature: page[0]?.signature ?? lastSignature,
-  };
+  // Reverse the entire batch so buys precede sells across page boundaries.
+  const newestSignature = signatures[0]?.signature ?? lastSignature;
+  return { signatures: signatures.reverse(), newestSignature };
 }
 
 async function pollSingleWallet(walletAddress: string): Promise<number> {
@@ -767,6 +771,7 @@ async function pollSingleWallet(walletAddress: string): Promise<number> {
     walletAddress,
     state?.lastSignature ?? null,
     state?.backfillCompleted ?? false,
+    SIGNATURE_PAGE_SIZE, // Keep the scheduled watcher's existing per-wallet budget.
   );
 
   let recordedCount = 0;

@@ -14,16 +14,17 @@ import type {
 
 export const ADMIN_SESSION_COOKIE = "scanny_admin_session";
 export const ADMIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+export const PUBLIC_DASHBOARD_ORIGIN = "https://scanny.cash";
 const ADMIN_SESSION_TTL_MS = 60 * 60 * 1000;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const BASE58_ALPHABET =
   "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 /**
- * team   - Scanny Discord team members and allowlisted wallets: full admin.
+ * team   - accepted Discord application-team members only: full admin.
  * owner  - Discord server owners whose server has the bot installed: manage
  *          their installs (which servers the bot is in, future feature flags).
- * viewer - any other wallet: read-only board.
+ * viewer - every wallet sign-in, and Discord users without a privileged role.
  */
 export type AdminRole = "team" | "owner" | "viewer";
 
@@ -32,9 +33,9 @@ export interface AdminSession {
   discordUserId: string | null;
   discordUsername: string | null;
   role: AdminRole;
-  /** Discord guild IDs the session user owns where the bot is installed. */
+  /** Discord guilds owned at sign-in, including candidates for installation. */
   guildIds: string[];
-  /** Discord guild IDs the session user is a member of where the bot is installed. */
+  /** Installed Discord guilds the session user belonged to at sign-in. */
   memberGuildIds: string[];
   expiresAt: number;
 }
@@ -75,7 +76,7 @@ export function createAdminChallenge(
 }
 
 export function isValidSolanaPublicKey(address: string): boolean {
-  if (address.length < 32 || address.length > 44) return false;
+  if (typeof address !== "string" || address.length < 32 || address.length > 44) return false;
   const decoded = decodeBase58(address);
   return decoded !== null && decoded.length === 32;
 }
@@ -94,14 +95,38 @@ export function isVaultOnlyMode(): boolean {
   return process.env["ADMIN_VAULT_ONLY"] === "true";
 }
 
+// One public identity boundary for all roles. Old environment entries must
+// not enable another callback, and an explicit allowlist may still deny access.
+export function isPublicDashboardOrigin(origin: string | null | undefined): boolean {
+  if (origin !== PUBLIC_DASHBOARD_ORIGIN) return false;
+  const configured = process.env["ADMIN_ALLOWED_ORIGINS"];
+  return configured ? configured.split(",").some(item => item.trim() === origin)
+    : !isVaultOnlyMode();
+}
+
+export function requiresVaultWallet(origin: string | null): boolean {
+  return isVaultOnlyMode() && !isPublicDashboardOrigin(origin);
+}
+
+function allowedIdentity(input: AdminSessionInput, origin: string | null) {
+  // Login methods prove separate principals. A linked wallet lives in the DB,
+  // never in a Discord session (including cookies from previous releases).
+  if (input.discordUserId) {
+    if (input.walletAddress) return false;
+    if (isPublicDashboardOrigin(origin)) return true;
+    return !isVaultOnlyMode();
+  }
+  return !!input.walletAddress && isValidSolanaPublicKey(input.walletAddress) &&
+    (!requiresVaultWallet(origin) || isVaultWallet(input.walletAddress));
+}
+
 export function isVaultWallet(address: string): boolean {
   return isVaultOnlyMode() && isValidSolanaPublicKey(address) &&
     address === process.env["VAULT_WALLET_ADDRESS"];
 }
 
 /** The role a wallet gets just for proving its key. */
-export function roleForWallet(address: string | null | undefined): AdminRole {
-  if (address && isAdminWalletAllowed(address)) return "team";
+export function roleForWallet(_address: string | null | undefined): AdminRole {
   return "viewer";
 }
 
@@ -142,27 +167,29 @@ export function verifyAdminWalletSignature(
 
 /**
  * Create a signed session token. Pass a wallet string for the wallet sign-in
- * path (role is derived from ADMIN_WALLET_ALLOWLIST) or a full session object
+ * path (always a viewer) or a server-resolved Discord session object
  * for Discord sign-in (which carries team/owner identity and no wallet).
  */
 export function createAdminSessionToken(
   session: string | AdminSessionInput,
   now = Date.now(),
+  origin: string | null = null,
 ): string | null {
   const secret = process.env["SESSION_SECRET"];
   if (!secret || secret.length < 32) return null;
   const input: AdminSessionInput =
     typeof session === "string" ? { walletAddress: session } : session;
-  if (isVaultOnlyMode() && (!input.walletAddress || !isVaultWallet(input.walletAddress))) return null;
+  if (!allowedIdentity(input, origin) || (origin && !isAllowedDashboardOrigin(origin))) return null;
   const payload = Buffer.from(
     JSON.stringify({
-      v: 2,
+      v: 3,
+      origin,
       walletAddress: input.walletAddress ?? null,
       discordUserId: input.discordUserId ?? null,
       discordUsername: input.discordUsername ?? null,
-      role: input.role ?? roleForWallet(input.walletAddress),
-      guildIds: input.guildIds ?? [],
-      memberGuildIds: input.memberGuildIds ?? [],
+      role: input.discordUserId ? input.role ?? "viewer" : "viewer",
+      guildIds: input.discordUserId ? input.guildIds ?? [] : [],
+      memberGuildIds: input.discordUserId ? input.memberGuildIds ?? [] : [],
       expiresAt: now + ADMIN_SESSION_TTL_MS,
     }),
   ).toString("base64url");
@@ -173,6 +200,7 @@ export function createAdminSessionToken(
 export function getAdminSessionFromToken(
   token: string | undefined,
   now = Date.now(),
+  requestOrigin?: string | null,
 ): AdminSession | null {
   if (!token) return null;
   const secret = process.env["SESSION_SECRET"];
@@ -194,6 +222,8 @@ export function getAdminSessionFromToken(
     const parsed = JSON.parse(
       Buffer.from(payload, "base64url").toString("utf8"),
     ) as {
+      v?: unknown;
+      origin?: unknown;
       walletAddress?: unknown;
       discordUserId?: unknown;
       discordUsername?: unknown;
@@ -208,7 +238,6 @@ export function getAdminSessionFromToken(
     const walletAddress =
       typeof parsed.walletAddress === "string" ? parsed.walletAddress : null;
     if (walletAddress && !isValidSolanaPublicKey(walletAddress)) return null;
-    if (isVaultOnlyMode() && (!walletAddress || !isVaultWallet(walletAddress))) return null;
     const discordUserId =
       typeof parsed.discordUserId === "string" ? parsed.discordUserId : null;
     const discordUsername =
@@ -218,11 +247,14 @@ export function getAdminSessionFromToken(
         ? parsed.role
         : "viewer";
     if (!walletAddress && !discordUserId) return null;
-    // An allowlisted wallet is always team, even on an older session token.
-    const role: AdminRole =
-      walletAddress && isAdminWalletAllowed(walletAddress)
-        ? "team"
-        : storedRole;
+    // Older Discord cookies considered guild administrators owners (and, for
+    // apps without a team, the app owner a team member). Resolve them afresh.
+    if (discordUserId && parsed.v !== 3) return null;
+    const role: AdminRole = discordUserId ? storedRole : "viewer";
+    const origin = parsed.v === 3 && typeof parsed.origin === "string" ? parsed.origin : null;
+    if (process.env["NODE_ENV"] === "production" && !isPublicDashboardOrigin(origin)) return null;
+    if (origin && (!isAllowedDashboardOrigin(origin) || (requestOrigin !== undefined && requestOrigin !== origin))) return null;
+    if (!allowedIdentity({ walletAddress, discordUserId, role }, origin)) return null;
     const stringList = (value: unknown): string[] =>
       Array.isArray(value)
         ? value.filter((entry): entry is string => typeof entry === "string")
@@ -232,8 +264,8 @@ export function getAdminSessionFromToken(
       discordUserId,
       discordUsername,
       role,
-      guildIds: stringList(parsed.guildIds),
-      memberGuildIds: stringList(parsed.memberGuildIds),
+      guildIds: discordUserId ? stringList(parsed.guildIds) : [],
+      memberGuildIds: discordUserId ? stringList(parsed.memberGuildIds) : [],
       expiresAt: parsed.expiresAt,
     };
   } catch {
@@ -250,7 +282,7 @@ export function getAdminWalletFromToken(
 
 export function getAdminSessionFromRequest(req: Request): AdminSession | null {
   const token = getCookie(req, ADMIN_SESSION_COOKIE);
-  return getAdminSessionFromToken(token);
+  return getAdminSessionFromToken(token, Date.now(), getRequestOrigin(req));
 }
 
 export function getAdminWalletFromRequest(req: Request): string | null {
@@ -264,7 +296,7 @@ export function getAdminActor(
   if (!session) return null;
   if (session.walletAddress) return session.walletAddress;
   if (session.discordUserId) {
-    return `discord:${session.discordUsername ?? session.discordUserId}`;
+    return `discord:${session.discordUserId}`;
   }
   return null;
 }
@@ -274,7 +306,9 @@ export function setAdminSessionCookie(
   req: Request,
   session: string | AdminSessionInput,
 ): boolean {
-  const token = createAdminSessionToken(session);
+  const origin = getRequestOrigin(req);
+  if (!origin) return false;
+  const token = createAdminSessionToken(session, Date.now(), origin);
   if (!token) return false;
   res.cookie(ADMIN_SESSION_COOKIE, token, {
     httpOnly: true,
@@ -323,13 +357,20 @@ export const requireAdminWallet: RequestHandler = (
   next();
 };
 
-/** Machine-only read access for the team dataset; never enables other admin routes. */
+const DATASET_READ_PATHS = new Set([
+  "/admin/trading/dataset", "/admin/trading/exit-quotes",
+  "/admin/trading/reward-positions", "/admin/trading/desk-context",
+]);
+
+/** Machine-only read access; check scope even for authenticated browser requests. */
 export function hasTradingDatasetBearer(req: Request): boolean {
-  return matchesMachineToken(req, process.env["TRADING_DATASET_EXPORT_TOKEN"]);
+  return req.method === "GET" && DATASET_READ_PATHS.has(req.path) &&
+    matchesMachineToken(req, process.env["TRADING_DATASET_EXPORT_TOKEN"]);
 }
 
 export function hasRewardRecipientBearer(req: Request): boolean {
-  return matchesMachineToken(req, process.env["REWARD_RECIPIENT_TOKEN"]);
+  return req.method === "GET" && req.path === "/admin/trading/reward-recipient" &&
+    matchesMachineToken(req, process.env["REWARD_RECIPIENT_TOKEN"]);
 }
 
 function matchesMachineToken(req: Request, configured: string | undefined): boolean {
@@ -355,7 +396,7 @@ export function requireAdminRole(...roles: AdminRole[]): RequestHandler {
 }
 
 export const requireSameOrigin: RequestHandler = (req, res, next) => {
-  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Cache-Control", "private, no-store");
   if (!getTrustedAdminOrigin(req)) {
     res.status(403).json({ error: "Request origin is not allowed" });
     return;
@@ -364,70 +405,35 @@ export const requireSameOrigin: RequestHandler = (req, res, next) => {
 };
 
 export function getTrustedAdminOrigin(req: Request): string | null {
-  const header = req.get("origin");
-  if (!header) return null;
-
-  let origin: URL;
-  try {
-    origin = new URL(header);
-  } catch {
-    return null;
-  }
-  if (origin.protocol !== "https:" && !isLoopbackHost(origin.hostname)) {
-    return null;
-  }
-
-  const configuredOrigins = process.env["ADMIN_ALLOWED_ORIGINS"];
-  if (configuredOrigins) {
-    const allowed = configuredOrigins.split(",").map((value) => value.trim()).filter(Boolean);
-    if (!allowed.includes(origin.origin) || req.get("host")?.toLowerCase() !== origin.host.toLowerCase()) {
-      return null;
-    }
-    return origin.origin;
-  }
-
-  const configuredHosts = [
-    req.get("host"),
-    process.env["REPLIT_DEV_DOMAIN"],
-    ...(process.env["REPLIT_DOMAINS"] ?? "").split(","),
-  ]
-    .flatMap((value) => (value ?? "").split(","))
-    .map((value) => {
-      const trimmed = value.trim();
-      if (!trimmed) return null;
-      try {
-        return new URL(
-          trimmed.includes("://") ? trimmed : `https://${trimmed}`,
-        ).host.toLowerCase();
-      } catch {
-        return null;
-      }
-    })
-    .filter((value): value is string => Boolean(value));
-
-  if (!configuredHosts.includes(origin.host.toLowerCase())) {
-    return null;
-  }
-  return origin.origin;
+  const origin = getRequestOrigin(req);
+  return origin && req.get("origin") === origin && isAllowedDashboardOrigin(origin) ? origin : null;
 }
 
-/** Public origin of the current request, used to build the Discord redirect URI. */
+export function isAllowedDashboardOrigin(origin: string): boolean {
+  if (origin === PUBLIC_DASHBOARD_ORIGIN) return isPublicDashboardOrigin(origin);
+  if (process.env["NODE_ENV"] === "production") return false;
+  const allowed = process.env["ADMIN_ALLOWED_ORIGINS"];
+  if (allowed && !allowed.split(",").some(item => item.trim() === origin)) return false;
+  try { return isLoopbackHost(new URL(origin).hostname); } catch { return false; }
+}
+
+/** Host-only cookies and both OAuth legs must use the actual requested host,
+ * not the proxy's primary alias. Reject malformed authorities, not just URLs. */
 export function getRequestOrigin(req: Request): string | null {
-  const forwardedProto = req
-    .get("x-forwarded-proto")
-    ?.split(",")[0]
-    ?.trim()
-    .toLowerCase();
-  const host = (req.get("x-forwarded-host") ?? req.get("host") ?? "")
-    .split(",")[0]
-    ?.trim()
-    .toLowerCase();
-  if (!host) return null;
-  const proto = forwardedProto || req.protocol.toLowerCase();
-  if (proto !== "https" && !isLoopbackHost(host.split(":")[0] ?? "")) {
-    return null;
-  }
-  return `${proto}://${host}`;
+  const host = req.get("host")?.toLowerCase();
+  const proto = req.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase() || req.protocol;
+  if (!host || !/^(?:[a-z0-9.-]+|\[::1\])(?::[0-9]{1,5})?$/.test(host) ||
+      (proto !== "https" && proto !== "http")) return null;
+  try {
+    const url = new URL(`${proto}://${host}`);
+    return proto === "https" || isLoopbackHost(url.hostname) ? url.origin : null;
+  } catch { return null; }
+}
+
+/** The OAuth owner claim and the installed bot's view must name the same owner. */
+export function canManageInstalledGuild(session: AdminSession, guild: { id: string; ownerId: string | null }): boolean {
+  return !!session.discordUserId && (session.role === "team" || (session.role === "owner" &&
+    session.guildIds.includes(guild.id) && guild.ownerId === session.discordUserId));
 }
 
 export function getAdminWalletFromLocals(res: Response): string | null {
@@ -446,7 +452,7 @@ function signSessionPayload(payload: string, secret: string): string {
   return createHmac("sha256", secret).update(payload).digest("base64url");
 }
 
-function getCookie(req: Request, name: string): string | undefined {
+export function getCookie(req: Request, name: string): string | undefined {
   const header = req.headers.cookie;
   if (!header) return undefined;
   for (const part of header.split(";")) {
@@ -482,5 +488,5 @@ export function decodeBase58(value: string): Buffer | null {
 }
 
 function isLoopbackHost(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }

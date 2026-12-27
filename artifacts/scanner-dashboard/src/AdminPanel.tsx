@@ -9,7 +9,6 @@ import {
   getGetAdminWalletSessionQueryKey,
   useCertifyCaller,
   useCreateAdminManualAction,
-  useCreateAdminWalletChallenge,
   useGetAdminCallerDetails,
   useGetAdminCallers,
   useGetAdminManualActions,
@@ -18,7 +17,6 @@ import {
   useGetAdminWalletSession,
   useLogoutAdminWalletSession,
   useSendManualPayoutCard,
-  useVerifyAdminWalletSignature,
 } from "@workspace/api-client-react";
 import {
   AlertTriangle,
@@ -27,17 +25,15 @@ import {
   Clock3,
   Coins,
   ExternalLink,
-  Fingerprint,
   KeyRound,
   LoaderCircle,
   LogOut,
   RefreshCw,
-  Shield,
   ShieldCheck,
   UserRound,
-  Wallet,
   X,
 } from "lucide-react";
+import { signedOutSession, workspaceAccess } from "./workspaceAccess";
 import CopyAddressButton from "./CopyAddressButton";
 import OperationsPanel from "./OperationsPanel";
 import MarketChartDialog from "./MarketChartDialog";
@@ -161,7 +157,6 @@ export default function AdminPanel() {
     kind: "success" | "warning";
     message: string;
   } | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
   const [manualPayoutAmount, setManualPayoutAmount] = useState("");
   const [manualPayoutConfirmed, setManualPayoutConfirmed] = useState(false);
   const [sendPayoutPrivate, setSendPayoutPrivate] = useState(true);
@@ -185,7 +180,7 @@ export default function AdminPanel() {
   const session = useGetAdminWalletSession({
     query: { queryKey: getGetAdminWalletSessionQueryKey(), retry: false },
   });
-  const isAuthenticated = session.data?.authenticated === true;
+  const isAuthenticated = workspaceAccess(session.data).isTeam;
   const callers = useGetAdminCallers({
     query: {
       enabled: isAuthenticated,
@@ -228,8 +223,6 @@ export default function AdminPanel() {
       retry: false,
     },
   });
-  const challenge = useCreateAdminWalletChallenge();
-  const verify = useVerifyAdminWalletSignature();
   const logout = useLogoutAdminWalletSession();
   const certify = useCertifyCaller();
   const manualPayoutCard = useSendManualPayoutCard();
@@ -243,10 +236,7 @@ export default function AdminPanel() {
 
   useEffect(() => {
     if (!accessExpired) return;
-    queryClient.setQueryData(getGetAdminWalletSessionQueryKey(), {
-      authenticated: false,
-      walletAddress: null,
-    });
+    queryClient.setQueryData(getGetAdminWalletSessionQueryKey(), signedOutSession);
     queryClient.removeQueries({
       predicate: (query) =>
         String(query.queryKey[0]).startsWith("/api/admin/callers") ||
@@ -270,53 +260,12 @@ export default function AdminPanel() {
     setManualActionFeedback(null);
   }, [activeId]);
 
-  async function signIn() {
-    setAuthError(null);
-    const provider = window.phantom?.solana ?? window.solana;
-    if (!provider) {
-      setAuthError("No injected Solana wallet found. Install or unlock a wallet extension, then retry.");
-      return;
-    }
-    setSigningIn(true);
-    try {
-      const connected = await provider.connect();
-      const walletAddress = connected.publicKey?.toString() ?? provider.publicKey?.toString();
-      if (!walletAddress) throw new Error("Wallet connection returned no public key.");
-      const challengeData = await challenge.mutateAsync({ data: { walletAddress } });
-      const signed = await provider.signMessage(
-        new TextEncoder().encode(challengeData.message),
-        "utf8",
-      );
-      await verify.mutateAsync({
-        data: {
-          walletAddress,
-          nonce: challengeData.nonce,
-          signature: Array.from(signed.signature),
-        },
-      });
-      await queryClient.invalidateQueries({
-        queryKey: getGetAdminWalletSessionQueryKey(),
-      });
-      const confirmed = await session.refetch();
-      if (!confirmed.data?.authenticated) {
-        throw new Error("The server did not confirm an authenticated admin session.");
-      }
-      setAuthError(null);
-    } catch (error) {
-      setAuthError(
-        error instanceof Error ? error.message : "Wallet sign-in could not be completed.",
-      );
-    } finally {
-      setSigningIn(false);
-    }
-  }
-
   async function signOut() {
     setAuthError(null);
     try {
-      const ended = await logout.mutateAsync();
+      await logout.mutateAsync();
       setSelectedId(null);
-      queryClient.setQueryData(getGetAdminWalletSessionQueryKey(), ended);
+      queryClient.setQueryData(getGetAdminWalletSessionQueryKey(), signedOutSession);
       queryClient.removeQueries({
         predicate: (query) =>
           String(query.queryKey[0]).startsWith("/api/admin/callers") ||
@@ -520,7 +469,7 @@ export default function AdminPanel() {
           <div>
             <h2 className="font-semibold text-scanny-text">Session check unavailable</h2>
             <p className="mt-1 text-sm text-scanny-muted">
-              Caller data stays concealed until the server confirms an allowlisted session.
+              Caller data stays concealed until the server confirms your Discord team session.
             </p>
             <button
               data-testid="button-retry-session"
@@ -536,76 +485,11 @@ export default function AdminPanel() {
   }
 
   if (!isAuthenticated || accessExpired) {
-    const providerAvailable = Boolean(window.phantom?.solana ?? window.solana);
-    return (
-      <section className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" data-testid="admin-signin">
-        <div className={`${panel} relative overflow-hidden p-6 sm:p-8`}>
-          <div className="absolute right-0 top-0 h-44 w-44 translate-x-1/3 -translate-y-1/3 rounded-full border border-scanny-cyan/10" />
-          <div className="absolute right-7 top-7 hidden h-24 w-24 rounded-full border border-scanny-border-strong/50 sm:block" />
-          <div className="relative max-w-xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-scanny-cyan/20 bg-scanny-cyan/10 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-scanny-cyan">
-              <Shield className="h-3 w-3" /> Restricted console
-            </div>
-            <h2 className="mt-6 text-3xl font-semibold tracking-tight text-scanny-text sm:text-4xl">
-              Caller operations
-              <span className="block font-mono text-scanny-cyan">admin / access</span>
-            </h2>
-            <p className="mt-4 max-w-lg text-sm leading-6 text-scanny-muted">
-              Review caller qualification, token-call outcomes, and certification history.
-              Access is granted only when the server confirms the connected wallet is allowlisted.
-            </p>
-            {authError && (
-              <div className="mt-5 rounded-lg border border-scanny-rose/30 bg-scanny-rose/10 p-3 text-xs text-scanny-rose" data-testid="admin-auth-error">
-                {authError}
-              </div>
-            )}
-            <button
-              data-testid="button-admin-wallet-login"
-              onClick={() => void signIn()}
-              disabled={signingIn}
-              className="mt-6 inline-flex min-h-11 items-center gap-2.5 rounded-lg border border-scanny-accent/30 bg-scanny-accent px-5 py-3 text-sm font-semibold text-scanny-bg transition hover:bg-scanny-accent-strong disabled:cursor-wait disabled:opacity-70"
-            >
-              {signingIn ? (
-                <LoaderCircle className="h-4 w-4 animate-spin" />
-              ) : (
-                <Wallet className="h-4 w-4" />
-              )}
-              {signingIn ? "Verifying wallet…" : "Connect admin wallet"}
-            </button>
-            <p className="mt-3 text-[11px] text-scanny-faint" data-testid="status-wallet-provider">
-              {providerAvailable
-                ? "Injected wallet detected · message signing required"
-                : "No injected wallet detected · install a compatible Solana wallet"}
-            </p>
-          </div>
-        </div>
-        <aside className={`${panel} flex flex-col justify-between p-5`}>
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-scanny-muted">
-              <Fingerprint className="h-4 w-4 text-scanny-cyan" /> Sign-in protocol
-            </div>
-            <ol className="mt-5 space-y-4">
-              {[
-                ["01", "Connect", "Read the public key from your injected wallet."],
-                ["02", "Challenge", "Request a one-time server message."],
-                ["03", "Verify", "Sign exact UTF-8 message bytes; server decides access."],
-              ].map(([step, title, text]) => (
-                <li key={step} className="flex gap-3" data-testid={`admin-auth-step-${step}`}>
-                  <span className="font-mono text-[11px] text-scanny-cyan">{step}</span>
-                  <span>
-                    <b className="block text-xs font-medium text-scanny-text">{title}</b>
-                    <span className="mt-1 block text-[11px] leading-5 text-scanny-faint">{text}</span>
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <div className="mt-6 border-t border-scanny-border pt-4 text-[10px] leading-5 text-scanny-faint">
-            Wallet addresses and private caller records are not shown before authenticated session confirmation.
-          </div>
-        </aside>
-      </section>
-    );
+    return <section className={`${panel} mt-6 p-6`} data-testid="admin-signin">
+      <h2 className="font-semibold text-scanny-text">Caller administration</h2>
+      <p className="mt-2 text-sm text-scanny-muted">Sign in with a Scanny Discord development-team account to continue.</p>
+      <a href="/api/admin/auth/discord" className="scanny-btn mt-4">Continue with Discord</a>
+    </section>;
   }
 
   const data = details.data;
@@ -624,7 +508,7 @@ export default function AdminPanel() {
             </div>
             <div className="mt-1 flex items-center gap-2">
               <p className="font-mono text-xs text-scanny-muted" data-testid="text-admin-wallet">
-                {short(session.data?.walletAddress, 12)}
+                {session.data?.discordUserId ? `Discord · @${session.data.discordUsername}` : short(session.data?.walletAddress, 12)}
               </p>
               {session.data?.walletAddress && (
                 <CopyAddressButton
@@ -1342,7 +1226,7 @@ export default function AdminPanel() {
                         {manualActionFeedback.message}
                       </p>
                     ) : (
-                      <span className="text-[10px] text-scanny-faint">Actor wallet and timestamp are recorded by the server.</span>
+                      <span className="text-[10px] text-scanny-faint">Actor and timestamp are recorded by the server.</span>
                     )}
                     <button
                       type="button"

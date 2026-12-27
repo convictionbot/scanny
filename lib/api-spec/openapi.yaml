@@ -11,7 +11,11 @@ tags:
   - name: health
     description: Health operations
   - name: admin
-    description: Wallet-authenticated caller administration
+    description: Discord-team administration and owner-scoped server management
+  - name: communities
+    description: Private community settings and call analytics
+  - name: positions
+    description: Private read-only user position monitoring
 paths:
   /healthz:
     get:
@@ -30,7 +34,7 @@ paths:
     post:
       operationId: createAdminWalletChallenge
       tags: [admin]
-      summary: Create a one-time admin wallet sign-in challenge
+      summary: Create a one-time Solana wallet sign-in challenge
       requestBody:
         required: true
         content:
@@ -39,7 +43,7 @@ paths:
               $ref: "#/components/schemas/AdminChallengeRequest"
       responses:
         "200":
-          description: Challenge to sign with the allowlisted admin wallet
+          description: Challenge for a valid wallet; wallet sign-in does not grant team-admin access
           content:
             application/json:
               schema:
@@ -51,7 +55,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Wallet or request origin is not allowed
+          description: Request origin is not allowed
           content:
             application/json:
               schema:
@@ -60,7 +64,7 @@ paths:
     post:
       operationId: verifyAdminWalletSignature
       tags: [admin]
-      summary: Verify a signed challenge and create an admin session
+      summary: Verify a signed wallet challenge and create a viewer session
       requestBody:
         required: true
         content:
@@ -69,7 +73,7 @@ paths:
               $ref: "#/components/schemas/AdminVerifyRequest"
       responses:
         "200":
-          description: Admin session created
+          description: Wallet viewer session created
           headers:
             Set-Cookie:
               schema:
@@ -77,7 +81,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AdminSessionResponse"
+                $ref: "#/components/schemas/AdminWalletAuthResult"
         "400":
           description: Invalid verification request
           content:
@@ -91,7 +95,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Wallet or request origin is not allowed
+          description: Request origin is not allowed
           content:
             application/json:
               schema:
@@ -100,7 +104,7 @@ paths:
     get:
       operationId: getAdminWalletSession
       tags: [admin]
-      summary: Check the current admin wallet session
+      summary: Check the current dashboard session
       responses:
         "200":
           description: Current session status
@@ -112,7 +116,7 @@ paths:
     post:
       operationId: logoutAdminWalletSession
       tags: [admin]
-      summary: End the current admin wallet session
+      summary: End the current dashboard session
       responses:
         "200":
           description: Session ended
@@ -123,7 +127,290 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AdminSessionResponse"
+                $ref: "#/components/schemas/AdminWalletAuthResult"
+  /dashboard/communities:
+    get:
+      operationId: getDashboardCommunities
+      tags: [communities]
+      summary: List manageable Discord servers and claimed Telegram communities
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: Communities visible to this principal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DashboardCommunities" }
+        "401": { description: Session required }
+  /dashboard/communities/{platform}/{communityId}/features:
+    put:
+      operationId: updateDashboardCommunityFeatures
+      tags: [communities]
+      summary: Change feature flags for a community the session can manage
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: platform, in: path, required: true, schema: { $ref: "#/components/schemas/CommunityPlatform" } }
+        - { name: communityId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommunityFeaturesRequest" }
+      responses:
+        "200":
+          description: Persisted feature flags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [communityId, platform, features]
+                properties:
+                  communityId: { type: string }
+                  platform: { $ref: "#/components/schemas/CommunityPlatform" }
+                  features: { $ref: "#/components/schemas/CommunityFeatureFlags" }
+        "400": { description: Invalid feature update }
+        "401": { description: Session required }
+        "403": { description: Not permitted }
+  /dashboard/telegram/link-code:
+    post:
+      operationId: createTelegramCommunityLinkCode
+      tags: [communities]
+      summary: Issue a one-time Telegram community claim command
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: Challenge to redeem in the target community
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, command, expiresAt, botTag]
+                properties:
+                  code: { type: string }
+                  command: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  botTag: { type: [string, "null"] }
+        "401": { description: Session required }
+        "403": { description: Not permitted }
+  /dashboard/telegram/{chatId}:
+    delete:
+      operationId: unlinkTelegramCommunity
+      tags: [communities]
+      summary: Unlink a manageable Telegram community
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: chatId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Community unlinked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, chatId]
+                properties:
+                  ok: { type: boolean }
+                  chatId: { type: string }
+        "401": { description: Session required }
+        "403": { description: Not permitted }
+  /dashboard/trading:
+    get:
+      operationId: getCommunityTradingAnalytics
+      tags: [communities]
+      summary: Get call outcomes, not wallet trades, for one manageable community
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: platform, in: query, required: true, schema: { $ref: "#/components/schemas/CommunityPlatform" } }
+        - { name: communityId, in: query, required: true, schema: { type: string } }
+        - { name: range, in: query, schema: { $ref: "#/components/schemas/CommunityAnalyticsRange" } }
+      responses:
+        "200":
+          description: Community-scoped call outcomes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommunityTradingAnalytics" }
+        "400": { description: Missing or invalid community }
+        "401": { description: Session required }
+        "403": { description: Not permitted }
+  /user/positions:
+    get:
+      operationId: getUserPositions
+      tags: [positions]
+      summary: Read private positions after both social identity and wallet ownership have been verified
+      security:
+        - adminCookie: []
+      responses:
+        "200":
+          description: The signed-in user's private position snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPositionsResponse"
+        "401":
+          description: Signed-in session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: No wallet is linked to this social identity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /user/positions/refresh:
+    post:
+      operationId: refreshUserPositions
+      tags: [positions]
+      summary: Refresh this user's read-only Solana position history
+      security:
+        - adminCookie: []
+      responses:
+        "200":
+          description: Updated user position snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPositionRefreshResponse"
+        "401":
+          description: Signed-in session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: No wallet is linked to this social identity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /user/positions/wallet-link/challenge:
+    post:
+      operationId: createUserWalletLinkChallenge
+      tags: [positions]
+      summary: Create a wallet signature challenge for the signed-in Discord identity
+      security:
+        - adminCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserWalletLinkChallengeRequest"
+      responses:
+        "200":
+          description: One-time wallet link challenge
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserWalletLinkChallengeResponse"
+        "400":
+          description: Invalid wallet or non-Discord session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Signed-in session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /user/positions/wallet-link/verify:
+    post:
+      operationId: verifyUserWalletLink
+      tags: [positions]
+      summary: Verify wallet ownership and link it to the signed-in Discord identity
+      security:
+        - adminCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserWalletLinkVerifyRequest"
+      responses:
+        "200":
+          description: Verified wallet link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserWalletLinkVerifyResponse"
+        "400":
+          description: Invalid verification request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Signature invalid, expired, or already consumed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /user/positions/telegram-link-code:
+    post:
+      operationId: createTelegramPositionLinkCode
+      tags: [positions]
+      summary: Create a single-use private Telegram link for a signed or Discord-linked wallet
+      security:
+        - adminCookie: []
+      responses:
+        "200":
+          description: Single-use Telegram deep link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelegramPositionLinkCodeResponse"
+        "401":
+          description: Signed-in session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: A wallet must be linked first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /admin/user-positions/{walletAddress}:
+    get:
+      operationId: getAdminUserPositions
+      tags: [admin]
+      summary: Read a linked user's positions for Discord-team support
+      security:
+        - adminCookie: []
+      parameters:
+        - name: walletAddress
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Linked user's private position snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPositionsResponse"
+        "400":
+          description: Invalid wallet address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Discord development-team access required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No linked user wallet found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /admin/callers:
     get:
       operationId: getAdminCallers
@@ -164,6 +451,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /admin/caller-performance:
+    get:
+      operationId: getAdminCallerPerformance
+      tags: [admin]
+      summary: Team-only certified caller statistics and live trade results
+      security:
+        - adminCookie: []
+      responses:
+        "200":
+          description: Caller totals across currently certified groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCallerPerformance"
+        "401":
+          description: Admin session required
+        "403":
+          description: Team access required
   /admin/operations:
     get:
       operationId: getAdminOperationsStatus
@@ -457,7 +762,280 @@ components:
       properties:
         error:
           type: string
+        linkRequired:
+          type: boolean
       required: [error]
+    CommunityPlatform: { type: string, enum: [discord, telegram] }
+    CommunityAnalyticsRange: { type: string, enum: [7d, 30d, all] }
+    CommunityFeaturesRequest:
+      type: object
+      required: [features]
+      properties:
+        features: { $ref: "#/components/schemas/CommunityFeatureUpdates" }
+    CommunityFeatureUpdates:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        scan: { type: boolean }
+        autoScan: { type: boolean }
+        pnl: { type: boolean }
+        callerStatus: { type: boolean }
+    CommunityFeatureFlags:
+      type: object
+      required: [scan, autoScan, pnl, callerStatus]
+      properties:
+        scan: { type: boolean }
+        autoScan: { type: boolean }
+        pnl: { type: boolean }
+        callerStatus: { type: boolean }
+    DashboardCommunity:
+      type: object
+      required: [id, communityId, platform, name, iconUrl, memberCount, linked, features]
+      properties:
+        id: { type: string }
+        communityId: { type: string }
+        platform: { $ref: "#/components/schemas/CommunityPlatform" }
+        name: { type: string }
+        iconUrl: { type: [string, "null"] }
+        memberCount: { type: [integer, "null"] }
+        linked: { type: boolean }
+        chatType: { type: string }
+        features: { $ref: "#/components/schemas/CommunityFeatureFlags" }
+    DashboardCommunities:
+      type: object
+      required: [communities, canLinkTelegram, telegramBot]
+      properties:
+        communities: { type: array, items: { $ref: "#/components/schemas/DashboardCommunity" } }
+        canLinkTelegram: { type: boolean }
+        telegramBot:
+          type: object
+          required: [connected, botTag]
+          properties:
+            connected: { type: boolean }
+            botTag: { type: [string, "null"] }
+    CommunityTradingAnalytics:
+      type: object
+      required: [communityId, range, summary, daily, recent]
+      properties:
+        communityId: { type: string }
+        range: { $ref: "#/components/schemas/CommunityAnalyticsRange" }
+        summary:
+          type: object
+          required: [calls, positiveCalls, hitRatePct, averageAth, bestAth, averageReturnPct]
+          properties:
+            calls: { type: integer }
+            positiveCalls: { type: integer }
+            hitRatePct: { type: number }
+            averageAth: { type: number }
+            bestAth: { type: number }
+            averageReturnPct: { type: number }
+        daily:
+          type: array
+          items:
+            type: object
+            required: [day, calls, positiveCalls]
+            properties:
+              day: { type: string }
+              calls: { type: integer }
+              positiveCalls: { type: integer }
+        recent:
+          type: array
+          items:
+            type: object
+            required: [id, mint, symbol, name, calledAt, entryMarketCapUsd, currentMarketCapUsd, athMultiplier, currentMultiplier, netReturnPct, callerName, callerUsername]
+            properties:
+              id: { type: integer }
+              mint: { type: string }
+              symbol: { type: string }
+              name: { type: string }
+              calledAt: { type: string, format: date-time }
+              entryMarketCapUsd: { type: number }
+              currentMarketCapUsd: { type: number }
+              athMultiplier: { type: number }
+              currentMultiplier: { type: number }
+              netReturnPct: { type: number }
+              callerName: { type: [string, "null"] }
+              callerUsername: { type: [string, "null"] }
+    UserWalletLinkChallengeRequest:
+      type: object
+      properties:
+        walletAddress:
+          type: string
+      required: [walletAddress]
+    UserWalletLinkChallengeResponse:
+      type: object
+      properties:
+        nonce:
+          type: string
+        message:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+      required: [nonce, message, expiresAt]
+    UserWalletLinkVerifyRequest:
+      type: object
+      properties:
+        walletAddress:
+          type: string
+        nonce:
+          type: string
+        signature:
+          type: array
+          minItems: 64
+          maxItems: 64
+          items:
+            type: integer
+            minimum: 0
+            maximum: 255
+      required: [walletAddress, nonce, signature]
+    UserWalletLinkVerifyResponse:
+      type: object
+      properties:
+        linked:
+          type: boolean
+        walletAddress:
+          type: string
+      required: [linked, walletAddress]
+    TelegramPositionLinkCodeResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        deepLink:
+          type: [string, "null"]
+        expiresAt:
+          type: string
+          format: date-time
+      required: [code, deepLink, expiresAt]
+    UserPositionsResponse:
+      type: object
+      properties:
+        walletAddress:
+          type: string
+        lastSyncedAt:
+          type: [string, "null"]
+          format: date-time
+        positions:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserPosition"
+      required: [walletAddress, lastSyncedAt, positions]
+    UserPositionRefreshResponse:
+      allOf:
+        - $ref: "#/components/schemas/UserPositionsResponse"
+        - type: object
+          properties:
+            recordedTrades:
+              type: integer
+          required: [recordedTrades]
+    UserPosition:
+      type: object
+      properties:
+        walletAddress:
+          type: string
+        mint:
+          type: string
+        status:
+          type: string
+          enum: [open, closed]
+        matchedCallId:
+          type: [integer, "null"]
+        matchedScanId:
+          type: [integer, "null"]
+        firstBuyAt:
+          type: string
+          format: date-time
+        lastTradeAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: [string, "null"]
+          format: date-time
+        holdDurationSec:
+          type: [number, "null"]
+        entryLatencySec:
+          type: [number, "null"]
+        slippageVsCallPct:
+          type: [number, "null"]
+        numBuys:
+          type: integer
+        numSells:
+          type: integer
+        tokensBought:
+          type: number
+        tokensSold:
+          type: number
+        remainingTokens:
+          type: number
+        totalBuyQuoteUsd:
+          type: number
+        totalSellQuoteUsd:
+          type: number
+        totalBuySol:
+          type: number
+        totalSellSol:
+          type: number
+        totalFeeLamports:
+          type: number
+        avgEntryPriceUsd:
+          type: [number, "null"]
+        avgExitPriceUsd:
+          type: [number, "null"]
+        realizedPnlUsd:
+          type: [number, "null"]
+        realizedPnlSol:
+          type: [number, "null"]
+        realizedRoiPct:
+          type: [number, "null"]
+        realizedMultiple:
+          type: [number, "null"]
+        currentPriceUsd:
+          type: [number, "null"]
+        currentValueUsd:
+          type: [number, "null"]
+        unrealizedPnlUsd:
+          type: [number, "null"]
+        liquidityUsd:
+          type: [number, "null"]
+        dexPrograms:
+          type: array
+          items:
+            type: string
+      required:
+        - walletAddress
+        - mint
+        - status
+        - matchedCallId
+        - matchedScanId
+        - firstBuyAt
+        - lastTradeAt
+        - closedAt
+        - holdDurationSec
+        - entryLatencySec
+        - slippageVsCallPct
+        - numBuys
+        - numSells
+        - tokensBought
+        - tokensSold
+        - remainingTokens
+        - totalBuyQuoteUsd
+        - totalSellQuoteUsd
+        - totalBuySol
+        - totalSellSol
+        - totalFeeLamports
+        - avgEntryPriceUsd
+        - avgExitPriceUsd
+        - realizedPnlUsd
+        - realizedPnlSol
+        - realizedRoiPct
+        - realizedMultiple
+        - currentPriceUsd
+        - currentValueUsd
+        - unrealizedPnlUsd
+        - liquidityUsd
+        - dexPrograms
     AdminChallengeRequest:
       type: object
       properties:
@@ -489,6 +1067,13 @@ components:
             minimum: 0
             maximum: 255
       required: [walletAddress, nonce, signature]
+    AdminWalletAuthResult:
+      type: object
+      required: [authenticated, walletAddress, role]
+      properties:
+        authenticated: { type: boolean }
+        walletAddress: { type: [string, "null"] }
+        role: { type: [string, "null"], enum: [viewer, null] }
     AdminSessionResponse:
       type: object
       properties:
@@ -507,7 +1092,11 @@ components:
           type: array
           items:
             type: string
-      required: [authenticated, walletAddress, role, discordUserId, discordUsername, guildIds]
+        memberGuildIds:
+          type: array
+          items:
+            type: string
+      required: [authenticated, walletAddress, role, discordUserId, discordUsername, guildIds, memberGuildIds]
     CertifyCallerRequest:
       type: object
       properties:
@@ -895,6 +1484,62 @@ components:
           items:
             $ref: "#/components/schemas/AdminManualAction"
       required: [entries]
+    AdminCallerPerformance:
+      type: object
+      required: [checkedAt, tradesAvailable, callers]
+      properties:
+        checkedAt:
+          type: string
+          format: date-time
+        tradesAvailable:
+          type: boolean
+        callers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallerPerformance"
+    CallerPerformance:
+      type: object
+      required: [callerId, displayName, username, status, points, calls, hits, groups, trades]
+      properties:
+        callerId:
+          type: integer
+        displayName:
+          type: string
+        username:
+          type: string
+        status:
+          type: string
+          enum: [monetized, recovering, suspended, paper, unavailable]
+        points:
+          type: [number, "null"]
+        calls:
+          type: integer
+        hits:
+          type: integer
+        groups:
+          type: integer
+        trades:
+          oneOf:
+            - $ref: "#/components/schemas/CallerTradeTotals"
+            - type: "null"
+    CallerTradeTotals:
+      type: object
+      required: [open, pending, closed, wins, realizedLamports, estimatedLamports]
+      properties:
+        open:
+          type: integer
+        pending:
+          type: integer
+        closed:
+          type: integer
+        wins:
+          type: integer
+        realizedLamports:
+          type: string
+          description: Net settled balance changes for completed round trips.
+        estimatedLamports:
+          type: [string, "null"]
+          description: Estimated open P&L only when every open position has a recent quote.
     AdminOperationsResponse:
       type: object
       properties:
@@ -1137,4 +1782,3 @@ components:
           items:
             $ref: "#/components/schemas/AdminCertificationAudit"
       required: [caller, evaluation, calls, scans, auditLog]
-

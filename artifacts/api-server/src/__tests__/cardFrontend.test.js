@@ -31,3 +31,22 @@ it("continues serving the built dashboard on the original domain", async () => {
   expect(result.headers.get("content-type")).toContain("text/html");
   expect(await result.text()).toContain('<div id="root">');
 });
+
+const documentTitles = {
+  "/docs.html": "Scanny Docs",
+  "/privacy.html": "Privacy Policy",
+  "/eula.html": "End User License Agreement (EULA)",
+  "/rules.html": "Rules Sheet",
+};
+it.each(Object.entries(documentTitles))("serves %s without a session, but never on a card host", async (path, title) => {
+  const response = await fetch(base + path, { headers: { Host: "scanny.cash" } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("text/html");
+  const html = await response.text();
+  expect(html).toContain(`<h1>${title}</h1>`);
+  expect(html).not.toContain('<div id="root">');
+  for (const doc of Object.keys(documentTitles)) expect(html).toContain(`href="${doc}"`);
+  for (const host of ["scannycards.fun", "www.scannycards.fun"]) {
+    expect((await fetch(base + path, { headers: { Host: host } })).status).toBe(404);
+  }
+});

@@ -11,22 +11,31 @@ import {
   SlidersHorizontal,
   TrendingUp,
   Users,
+  Wallet,
   Zap,
 } from "lucide-react";
 import { useGetAdminWalletSession } from "@workspace/api-client-react";
+import CallerPerformancePanel from "./CallerPerformancePanel";
 import AdminPanel from "./AdminPanel";
 import ScanDisplayPanel from "./ScanDisplayPanel";
 import GuildsPanel from "./GuildsPanel";
 import CopyAddressButton from "./CopyAddressButton";
 import LiveDesk from "./LiveDesk";
+import CommunityDashboard from "./CommunityDashboard";
+import CommunitySettings from "./CommunitySettings";
+import TradingAnalytics from "./TradingAnalytics";
+import DashboardSummary from "./DashboardSummary";
+import { workspaceAccess } from "./workspaceAccess";
+import MyPositions from "./MyPositions";
 import VaultMeter from "./VaultMeter";
+import DocumentLinks from "./DocumentLinks";
 import type {
   CalloutFeedEntry,
   LeaderboardEntry,
   OverviewResponse,
 } from "./types";
 
-type TabId = "desk" | "feed" | "leaderboard" | "admin" | "guilds" | "cards";
+type TabId = "workspace" | "communities" | "trading" | "positions" | "performance" | "desk" | "feed" | "leaderboard" | "admin" | "guilds" | "cards";
 type Timeframe = "7d" | "30d" | "all";
 type SortBy = "hitRate" | "aggregateReturn" | "avgAth" | "calls";
 
@@ -202,11 +211,12 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
 export default function App() {
   const session = useGetAdminWalletSession({ query: { retry: false } });
   const role = session.data?.role ?? null;
-  const isTeam = role === "team";
+  const { discord, isTeam, managesServers, canAccessCommunities } = workspaceAccess(session.data);
+  const home: TabId = managesServers ? "workspace" : "positions";
   const account = JSON.stringify([session.data?.walletAddress, session.data?.discordUserId, role]);
-  const [activeTab, setActiveTab] = useState<TabId>(() => window.location.hash === "#scan-cards" ? "cards" : "desk");
+  const [activeTab, setActiveTab] = useState<TabId>(() => window.location.hash === "#scan-cards" ? "cards" : home);
   function selectTab(tab: TabId) {
-    if (tab === "cards" || activeTab === "cards") {
+    if (tab === "performance" || tab === "cards" || activeTab === "cards") {
       const url = new URL(window.location.href);
       url.hash = tab === "cards" ? "scan-cards" : "";
       window.history.replaceState(window.history.state, "", url);
@@ -217,15 +227,11 @@ export default function App() {
   useEffect(() => {
     function handleHash() {
       if (window.location.hash === "#scan-cards") setActiveTab("cards");
-      else setActiveTab(current => current === "cards" ? isTeam ? "desk" : "guilds" : current);
+      else setActiveTab(current => current === "cards" ? home : current);
     }
     window.addEventListener("hashchange", handleHash);
     return () => window.removeEventListener("hashchange", handleHash);
-  }, [isTeam]);
-  useEffect(() => {
-    if (role && role !== "team") setActiveTab(current => current === "cards" ? current : "guilds");
-    if (role === "team") setActiveTab((current) => (current === "guilds" ? "desk" : current));
-  }, [role]);
+  }, [home]);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [callouts, setCallouts] = useState<CalloutFeedEntry[]>([]);
@@ -237,6 +243,7 @@ export default function App() {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
   const loadAll = useCallback(async () => {
+    if (!isTeam) return;
     setRefreshing(true);
     setLoadError(null);
     try {
@@ -266,16 +273,17 @@ export default function App() {
     } finally {
       setRefreshing(false);
     }
-  }, [timeframe, sortBy]);
+  }, [timeframe, sortBy, isTeam]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
   useEffect(() => {
+    if (!isTeam) return;
     const timer = window.setInterval(() => void loadAll(), 30_000);
     return () => window.clearInterval(timer);
-  }, [loadAll]);
+  }, [isTeam, loadAll]);
 
   const visibleCallouts = callouts.filter(
     (callout) => !certifiedOnly || callout.caller?.certificationStatus === "certified",
@@ -287,18 +295,25 @@ export default function App() {
     return [...visibleCallouts].sort((a, b) => b.athMultiplier - a.athMultiplier)[0];
   }, [visibleCallouts]);
 
-  const cardsTab = { id: "cards" as const, label: "Scan cards", icon: SlidersHorizontal };
-  const tabs = isTeam
-    ? [
-        { id: "desk" as const, label: "Live desk", icon: Activity },
-        { id: "feed" as const, label: "Callout feed", icon: Zap },
-        { id: "leaderboard" as const, label: "Leaderboard", icon: Users },
-        { id: "admin" as const, label: "Caller admin", icon: ShieldCheck },
-        { id: "guilds" as const, label: "Servers", icon: Server },
-        cardsTab,
-      ]
-    : [{ id: "guilds" as const, label: "Servers", icon: Server }, cardsTab];
+  const tabs: { id: TabId; label: string; icon: typeof Activity }[] = [
+    ...(managesServers ? [{ id: "workspace" as const, label: "Dashboard", icon: Activity }] : []),
+    { id: "positions", label: "Positions", icon: Wallet },
+    ...(canAccessCommunities ? [
+      { id: "communities" as const, label: "Communities", icon: Server },
+      { id: "trading" as const, label: "Trading", icon: TrendingUp },
+    ] : []),
+    ...(isTeam ? [
+      { id: "desk" as const, label: "Live desk", icon: Activity },
+      { id: "feed" as const, label: "Callout feed", icon: Zap },
+      { id: "leaderboard" as const, label: "Leaderboard", icon: Users },
+      { id: "performance" as const, label: "Caller P&L", icon: TrendingUp },
+      { id: "admin" as const, label: "Caller admin", icon: ShieldCheck },
+    ] : []),
+    ...(discord ? [{ id: "guilds" as const, label: "Servers", icon: Server }] : []),
+    { id: "cards", label: "Scan cards", icon: SlidersHorizontal },
+  ];
 
+  const compact = activeTab === "cards" || (isTeam && activeTab === "performance");
   const discordOnline = overview?.botStatus.discord.connected ?? false;
   const telegramOnline = overview?.botStatus.telegram.connected ?? false;
 
@@ -314,18 +329,18 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <img src="/wordmark.svg" alt="Scanny" className="h-6 w-auto" />
               </div>
-              <p className={`mt-0.5 text-[11px] text-scanny-muted ${activeTab === "cards" ? "hidden sm:block" : ""}`}>
+              <p className={`mt-0.5 text-[11px] text-scanny-muted ${compact ? "hidden sm:block" : ""}`}>
                 Solana caller feed · every call, tracked
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {isTeam && <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-2 rounded-full border border-scanny-accent/25 bg-scanny-accent/10 px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-scanny-accent">
               <span className="scanny-live-dot" />
               Live
             </span>
-            <div className={`${activeTab === "cards" ? "hidden sm:flex" : "flex"} items-center gap-3 rounded-full border border-scanny-border bg-scanny-surface/70 px-3 py-1.5 text-[11px] text-scanny-muted`}>
+            <div className={`${compact ? "hidden sm:flex" : "flex"} items-center gap-3 rounded-full border border-scanny-border bg-scanny-surface/70 px-3 py-1.5 text-[11px] text-scanny-muted`}>
               <span className="inline-flex items-center gap-1.5">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
@@ -343,7 +358,7 @@ export default function App() {
                 Telegram
               </span>
             </div>
-            {activeTab !== "cards" && <button
+            {!compact && <button
               onClick={() => void loadAll()}
               disabled={refreshing}
               className="scanny-btn min-h-10"
@@ -351,12 +366,12 @@ export default function App() {
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
               Refresh
             </button>}
-          </div>
+          </div>}
         </div>
       </header>
 
       <main className="relative mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
-        {activeTab !== "cards" && <>
+        {isTeam && ["desk", "feed", "leaderboard", "admin", "guilds"].includes(activeTab) && <>
         {/* Hero: the single best call, then the four counts. */}
         <section className="grid gap-3 lg:grid-cols-[1.35fr_1fr]">
           <div className="scanny-panel scanny-accent-ring relative overflow-hidden rounded-2xl p-5 sm:p-7">
@@ -456,8 +471,6 @@ export default function App() {
           </div>
         </section>
 
-        <VaultMeter variant="dashboard" />
-
         {loadError && (
           <div
             role="alert"
@@ -468,8 +481,9 @@ export default function App() {
         )}
 
         </>}
+        {!compact && activeTab !== "positions" && <VaultMeter variant="dashboard" />}
         {/* Tabs as a segmented rail. */}
-        <nav className={`${activeTab === "cards" ? "" : "mt-6"} grid ${isTeam ? "grid-cols-3" : "grid-cols-2"} gap-1.5 rounded-2xl border border-scanny-border/70 bg-scanny-surface/50 p-1.5 sm:flex sm:flex-wrap`}>
+        <nav aria-label="Scanny workspace" className={`${compact ? "" : "mt-6"} grid grid-cols-3 gap-1.5 rounded-2xl border border-scanny-border/70 bg-scanny-surface/50 p-1.5 sm:flex sm:flex-wrap`}>
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const selected = activeTab === tab.id;
@@ -490,6 +504,17 @@ export default function App() {
             );
           })}
         </nav>
+
+        {managesServers && activeTab === "workspace" && <>
+          {isTeam && <div className="mt-5"><DashboardSummary overview={overview} lastUpdatedAt={lastUpdatedAt} loading={refreshing && !overview} error={loadError} /></div>}
+          <CommunityDashboard account={account} onNavigate={selectTab} />
+        </>}
+        {canAccessCommunities && activeTab === "communities" && (
+          <CommunitySettings onManageServers={discord ? () => selectTab("guilds") : undefined} />
+        )}
+        {canAccessCommunities && activeTab === "trading" && <TradingAnalytics account={account} />}
+        {activeTab === "positions" && <MyPositions account={account} isTeam={isTeam} hasDiscordSession={discord} />}
+        {isTeam && activeTab === "performance" && <CallerPerformancePanel key={account} />}
 
         {isTeam && activeTab === "desk" && (
           <LiveDesk
@@ -676,8 +701,9 @@ export default function App() {
         {activeTab === "cards" && (
           <ScanDisplayPanel key={account} account={account} role={role} discord={!!session.data?.discordUserId} />
         )}
-        {activeTab === "guilds" && <GuildsPanel role={role} />}
+        {discord && activeTab === "guilds" && <GuildsPanel role={role} />}
       </main>
+      <footer className="document-footer"><DocumentLinks /></footer>
     </div>
   );
 }

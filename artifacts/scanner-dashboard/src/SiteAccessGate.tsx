@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getGetAdminWalletSessionQueryKey,
@@ -8,6 +8,7 @@ import {
   useVerifyAdminWalletSignature,
 } from "@workspace/api-client-react";
 import { LogOut } from "lucide-react";
+import { canOpenWorkspace, signedOutSession } from "./workspaceAccess";
 import LandingPage from "./LandingPage";
 import LoginPage from "./LoginPage";
 
@@ -15,15 +16,6 @@ function isLoginPathname(pathname: string, search: string): boolean {
   const normalized = pathname.replace(/\/+$/, "") || "/";
   return normalized === "/login" || window.location.hash === "#scan-cards" || new URLSearchParams(search).has("discord_error");
 }
-
-const signedOutSession = {
-  authenticated: false,
-  walletAddress: null,
-  role: null,
-  discordUserId: null,
-  discordUsername: null,
-  guildIds: [],
-};
 
 const ROLE_LABEL: Record<string, string> = {
   team: "Scanny team",
@@ -66,10 +58,7 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   }, []);
 
   // A wallet session only counts while that wallet is still connected.
-  const permitted =
-    !session.isError &&
-    session.data?.authenticated === true &&
-    connectedWallet !== null && connectedWallet === session.data.walletAddress;
+  const permitted = !session.isError && canOpenWorkspace(session.data, connectedWallet);
 
   const clearPrivateCache = useCallback(() => {
     void client.cancelQueries({
@@ -79,6 +68,19 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
       predicate: (query) => query.queryKey[0] !== getGetAdminWalletSessionQueryKey()[0],
     });
   }, [client]);
+
+  const identity = JSON.stringify([
+    session.data?.discordUserId, session.data?.walletAddress, session.data?.role,
+    session.data?.guildIds, session.data?.memberGuildIds,
+  ]);
+  // Unmount the previous account before clearing queries; canceling from a
+  // parent effect after the new panels mount can strand their first reads.
+  const [preparedIdentity, setPreparedIdentity] = useState(identity);
+  useEffect(() => {
+    if (preparedIdentity === identity) return;
+    clearPrivateCache();
+    setPreparedIdentity(identity);
+  }, [identity, preparedIdentity, clearPrivateCache]);
 
   async function signOut() {
     generation.current++;
@@ -98,7 +100,6 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!authenticatedWallet) {
       setConnectedWallet(null);
-      clearPrivateCache();
       return;
     }
     const provider = window.phantom?.solana ?? window.solana;
@@ -185,7 +186,7 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    if (permitted && window.location.pathname.replace(/\/+$/, "") === "/login") {
+    if (permitted && (window.location.pathname.replace(/\/+$/, "") === "/login" || new URLSearchParams(window.location.search).has("discord_signed_in"))) {
       window.history.replaceState(null, "", window.location.hash === "#scan-cards" ? "/#scan-cards" : "/");
       setShowLogin(false);
     }
@@ -210,12 +211,13 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
     return <LandingPage />;
   }
 
+  if (preparedIdentity !== identity) return <p role="status" className="p-4 text-scanny-muted">Opening workspace…</p>;
   const role = session.data?.role ?? "viewer";
   return (
     <>
       <div className="flex items-center justify-end gap-4 border-b border-scanny-border/70 bg-scanny-bg-elevated/80 px-4 py-2 text-[11px] text-scanny-muted sm:px-6">
         <span data-testid="text-site-session-role">
-          {`Wallet verified · ${ROLE_LABEL[role] ?? role}`}
+          {session.data?.discordUserId ? `Discord · ${session.data.discordUsername ?? "Discord user"} · ${ROLE_LABEL[role] ?? role}` : `Wallet verified · ${ROLE_LABEL[role] ?? role}`}
         </span>
         <button
           className="inline-flex min-h-9 items-center gap-1.5 text-scanny-muted transition hover:text-scanny-cyan"
@@ -224,7 +226,7 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
           <LogOut className="h-3.5 w-3.5" /> Sign out
         </button>
       </div>
-      {children}
+      <Fragment key={identity}>{children}</Fragment>
     </>
   );
 }
