@@ -22,6 +22,7 @@ const { listeners, query, eligibility, privateSignal, monetized } = vi.hoisted((
 vi.mock("discord.js", async (load) => ({
   ...await load<typeof import("discord.js")>(),
   Client: class {
+    user = { id: "222" };
     on(event: string, handler: (event: unknown) => Promise<void>) {
       listeners.set(event, handler);
     }
@@ -176,6 +177,30 @@ describe("canonical scan display", () => {
     expect(content).toContain("Updated notes");
     expect(content).toContain("call:thesis:42");
     expect(content).not.toContain("FDV:");
+  });
+});
+
+describe("Discord command discovery", () => {
+  it.each([
+    ["<@222> help", false], ["<@!222> commands", false], ["<@222>", false],
+    ["help", true], ["/commands", true], ["!help", true],
+  ])("lists commands without embeds or side effects for %s", async (content, dm) => {
+    const reply = vi.fn();
+    await listeners.get("messageCreate")!({ author: user, content, channel: { isDMBased: () => dm }, reply });
+    expect(reply).toHaveBeenCalledOnce();
+    const response = reply.mock.calls[0]![0];
+    expect(response.allowedMentions).toEqual({ parse: [], repliedUser: false });
+    expect(response.content).toContain("/scan");
+    expect(response.content).toContain("/commands");
+    expect(response.content.length).toBeLessThanOrEqual(2000);
+    expect(query).not.toHaveBeenCalled();
+    expect(scanSolanaTokenLive).not.toHaveBeenCalled();
+  });
+
+  it.each(["help", "<@999> help", "<@222> hello", "we need help"])("ignores unrelated guild text %s", async content => {
+    const reply = vi.fn();
+    await listeners.get("messageCreate")!({ author: user, content, channel: { isDMBased: () => false }, reply });
+    expect(reply).not.toHaveBeenCalled();
   });
 });
 
