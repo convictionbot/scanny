@@ -164,6 +164,74 @@ describe.skipIf(!url)("Scanny team access and admission", () => {
     }
   });
 
+  it.each([80, 100, 120])("handles concurrent same-mint reservations at %i starts", async count => {
+    const key = randomUUID();
+    const known = { community: key, principal: sender };
+    const load = vi.fn(async () => ({ mint: key }) as scanner.LiveTokenAnalytics);
+    const reserve = vi.fn((scope: typeof known) => withProviderBudget(scope, "read", load));
+    const read = (scope: typeof known) => sharedRead(key, () => reserve(scope), scope);
+    try {
+      await pool.query(`
+        INSERT INTO scanny_provider_starts(lane, community, principal, started_at)
+        SELECT 'read', $1, $2, clock_timestamp() FROM generate_series(1,$3)`, [key, sender, count]);
+      const newcomers = Array.from({ length: 12 }, () => ({
+        principal: randomUUID(), community: count === 80 ? key : randomUUID(),
+      }));
+      const [leader, blocked, ...followers] = await Promise.allSettled([
+        read(known), read(known), ...newcomers.map(read),
+      ]);
+      expect(leader.status).toBe("rejected");
+      expect(blocked.status).toBe("rejected");
+      expect(followers.every(r => r.status === (count === 120 ? "rejected" : "fulfilled"))).toBe(true);
+      expect(reserve).toHaveBeenCalledTimes(count === 120 ? 1 : 2);
+      expect(load).toHaveBeenCalledTimes(count === 120 ? 0 : 1);
+      if (count < 120) expect(reserve).toHaveBeenLastCalledWith(newcomers[0]);
+    } finally {
+      await pool.query("DELETE FROM scanny_provider_starts WHERE community = $1 OR principal = ANY($2)",
+        [key, reserve.mock.calls.map(([scope]) => scope.principal)]);
+    }
+  });
+
+  it("does not promote again if the final slot disappears during handoff", async () => {
+    const key = randomUUID();
+    const load = vi.fn(async () => ({ mint: key }) as scanner.LiveTokenAnalytics);
+    const reserve = vi.fn(async (scope: { principal: string; community: string }) => {
+      if (scope.principal !== sender) {
+        await pool.query("INSERT INTO scanny_provider_starts(lane, community, principal, started_at) VALUES ('read',$1,'other',clock_timestamp())", [key]);
+      }
+      return withProviderBudget(scope, "read", load);
+    });
+    try {
+      await pool.query(`
+        INSERT INTO scanny_provider_starts(lane, community, principal, started_at)
+        SELECT 'read', $1, $2, clock_timestamp() FROM generate_series(1,119)`, [key, sender]);
+      const results = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => {
+        const scope = { community: i ? randomUUID() : key, principal: i ? randomUUID() : sender };
+        return sharedRead(key, () => reserve(scope), scope);
+      }));
+      expect(results.every(r => r.status === "rejected")).toBe(true);
+      expect(reserve).toHaveBeenCalledTimes(2);
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      await db.delete(providerStarts).where(eq(providerStarts.community, key));
+    }
+  });
+
+  it("shares a provider failure without retrying followers", async () => {
+    const key = randomUUID();
+    const load = vi.fn(async () => { throw new Error("offline"); });
+    try {
+      const results = await Promise.allSettled(Array.from({ length: 12 }, () => {
+        const scope = { community: key, principal: randomUUID() };
+        return sharedRead(key, () => withProviderBudget(scope, "read", load), scope);
+      }));
+      expect(results.every(r => r.status === "rejected" && r.reason.message === "offline")).toBe(true);
+      expect(load).toHaveBeenCalledOnce();
+    } finally {
+      await db.delete(providerStarts).where(eq(providerStarts.community, key));
+    }
+  });
+
   it("charges only the shared loader, including when Webacy is configured", async () => {
     const community = randomUUID();
     const key = randomUUID();

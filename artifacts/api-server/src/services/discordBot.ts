@@ -915,7 +915,7 @@ async function getFirstCallerPerformanceForMintInGuild(
 
 async function loadLiveScan(mint: string, guildId: string, scope: Awaited<ReturnType<typeof admit>>) {
   const scan = await sharedRead("card:" + mint, () =>
-    withProviderBudget(scope, "read", () => scanSolanaTokenLive(mint, { includeWebacyDetails: true })));
+    withProviderBudget(scope, "read", () => scanSolanaTokenLive(mint, { includeWebacyDetails: true })), scope);
   const [initialScan] = await db
     .select({
       fdvUsd: tokenScansTable.fdvUsd,
@@ -1188,7 +1188,7 @@ export async function executeDiscordCommand(
     let scan: LiveTokenAnalytics;
     try {
       scan = await sharedRead("pnl:" + selectedMint, () =>
-        withProviderBudget(scope, "read", () => scanSolanaTokenLive(selectedMint)));
+        withProviderBudget(scope, "read", () => scanSolanaTokenLive(selectedMint)), scope);
     } catch {
       return {
         command: "pnl",

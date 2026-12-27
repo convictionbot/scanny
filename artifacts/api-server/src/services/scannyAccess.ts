@@ -89,10 +89,31 @@ export async function admit(ctx: { discordUserId: string; guildId?: string; sour
   }
 }
 
+export type ProviderScope = { principal: string; community: string };
+
+function eligible(recent: ProviderScope[], scope: ProviderScope) {
+  return recent.length < 120 &&
+    (recent.length < 100 || !recent.some(r => r.community === scope.community)) &&
+    (recent.length < 80 || !recent.some(r => r.principal === scope.principal));
+}
+
+// Only a refused reservation can promote another caller. Keep the eligibility
+// snapshot private, and always recheck under the database lock on promotion.
+export class ReservationRefused extends AccessError {
+  #recent: ProviderScope[];
+  constructor(recent: ProviderScope[]) {
+    super(busy);
+    this.#recent = recent;
+  }
+  canPromote(scope: ProviderScope) {
+    return eligible(this.#recent, scope);
+  }
+}
+
 // Call inside the shared loader so coalesced viewers never spend start capacity.
 // Keep submissions and optional chart work independent of live market reads.
 export async function withProviderBudget<T>(
-  scope: { principal: string; community: string },
+  scope: ProviderScope,
   lane: "read" | "submit" | "chart",
   load: () => Promise<T>,
 ): Promise<T> {
@@ -109,11 +130,7 @@ export async function withProviderBudget<T>(
       }).from(providerStarts).where(sameLane);
       // At high load reserve 20 starts for new principals and the final
       // 20 for new communities. Rotating either cannot lift the hard cap.
-      if (recent.length >= 120 ||
-          (recent.length >= 100 && recent.some(r => r.community === scope.community)) ||
-          (recent.length >= 80 && recent.some(r => r.principal === scope.principal))) {
-        throw new AccessError(busy);
-      }
+      if (!eligible(recent, scope)) throw new ReservationRefused(recent);
       await tx.insert(providerStarts).values({ ...scope, lane, startedAt });
     });
   } catch (error) {
