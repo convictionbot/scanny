@@ -13,6 +13,7 @@ import { summarizeTradingDay } from "../services/tradingDailyDigest";
 import { selectDueCallHorizons } from "../services/callOutcomeTracker";
 import {
   buildRlDecisionDataset,
+  returnWithinLag,
   serializeDatasetToCsv,
   serializeDatasetToJsonl,
 } from "../services/rlDatasetService";
@@ -318,11 +319,79 @@ describe("fixed-horizon counterfactual outcome scheduler", () => {
   });
 });
 
+describe("prior evidence in desk signals and training features", () => {
+  const start = Date.parse("2026-12-20T10:00:00Z");
+  const day = 86_400_000;
+  const time = (offset: number) => new Date(start + offset);
+  const call = {
+    id: 1, calledAt: time(0), callerId: 7, callerUsername: null, guildId: "g1",
+    mint: TOKEN_A, symbol: "A", name: "A", channelId: "c1", messageId: null,
+    entryPriceUsd: 1, entryMarketCapUsd: 100, currentPriceUsd: 1, currentMarketCapUsd: 100,
+    athPriceUsd: 9, athMarketCapUsd: 900, athMultiplier: 9, currentMultiplier: 1,
+    netReturnPct: 0, isFirstCall: true, triggeredVaultBuy: false, lastUpdatedAt: time(2 * day),
+  };
+  const checkpoint = {
+    id: 1, callId: 1, mint: TOKEN_A, horizon: "24h", targetAt: time(day), capturedAt: time(day),
+    captureLagSec: 0, priceUsd: 1.5, marketCapUsd: 150, liquidityUsd: 10_000,
+    volume5mUsd: null, volume1hUsd: null, returnMultiple: 1.5, returnPct: 50,
+    athMultipleSoFar: 1.5, pairDead: false,
+  };
+  function histories(snapshots: (typeof checkpoint)[], observations: number[], decision = day * 2) {
+    const at = time(decision);
+    const peaks = observations.map((ms, id) => ({
+      id, callId: 1, observedAt: time(ms), priceUsd: 1.5, marketCapUsd: 150, athMultiplier: 1.5,
+    }));
+    const desk = calculatePriorCallerStats({ at, history: [call], snapshots, peaks, multiCallerCount1h: 0 });
+    const [original, row] = buildRlDecisionDataset({
+      calls: [call, { ...call, id: 2, calledAt: at }], allCallsForHistory: [call],
+      snapshots, peakObservations: peaks, positions: [], scans: [], theses: [],
+    });
+    expect(row).toMatchObject({
+      caller_prior_calls: desk.priorCalls, caller_prior_hits: desk.priorHits,
+      caller_prior_hit_rate: desk.priorHitRate, caller_prior_avg_ath: desk.priorAvgAth,
+      caller_prior_7d_calls: desk.prior7dCalls, caller_prior_7d_hit_rate: desk.prior7dHitRate,
+    });
+    return { desk, original };
+  }
+
+  it("retains a late raw checkpoint without inventing a historical win or loss", () => {
+    const { desk, original } = histories([{ ...checkpoint, capturedAt: time(day + 1), captureLagSec: 0.001 }], []);
+    expect(original?.ret_24h_mult).toBe(1.5);
+    expect(desk).toMatchObject({ priorCalls: 0, priorHits: 0, priorHitRate: null, priorAvgAth: null });
+  });
+
+  it.each([-1, 0, day + 1])("excludes peaks outside the call window at offset %i", offset => {
+    expect(histories([], [offset]).desk.priorCalls).toBe(0);
+  });
+
+  it("includes either evidence source at exactly 24 hours", () => {
+    expect(histories([checkpoint], []).desk.priorHits).toBe(1);
+    expect(histories([], [day]).desk.priorHits).toBe(1);
+  });
+
+  it("keeps a priced miss when a later peak arrives after expiry", () => {
+    const miss = { ...checkpoint, priceUsd: 1, marketCapUsd: 100, athMultipleSoFar: 1, returnMultiple: 1, returnPct: 0 };
+    expect(histories([miss], [day + 1]).desk).toMatchObject({
+      priorCalls: 1, priorHits: 0, priorHitRate: 0, priorAvgAth: 1, prior7dHitRate: 0,
+    });
+  });
+
+  it("cuts off evidence at the earlier decision even during an active call", () => {
+    expect(histories([checkpoint], [60_001], 60_000).desk.priorHits).toBe(0);
+    expect(histories([], [60_000], 60_000).desk.priorHits).toBe(1);
+  });
+
+  it.each([{ mint: USDC }, { pairDead: true }, { capturedAt: time(day - 1) }])(
+    "rejects an ineligible checkpoint %o", change => {
+      expect(histories([{ ...checkpoint, ...change }], []).desk.priorCalls).toBe(0);
+    });
+});
+
 describe("leak-free RL/ML decision dataset builder", () => {
   it("signs the exact private body and excludes future caller peaks", async () => {
     const at = new Date("2026-12-22T10:00:00Z");
     const stats = calculatePriorCallerStats({
-      at, history: [{ id: 1, calledAt: new Date(at.getTime() - 86400_000) }],
+      at, history: [{ id: 1, mint: TOKEN_A, calledAt: new Date(at.getTime() - 86400_000) }],
       snapshots: [],
       peaks: [
         { callId: 1, observedAt: new Date(at.getTime() - 1000), athMultiplier: 2 },
@@ -358,7 +427,7 @@ describe("leak-free RL/ML decision dataset builder", () => {
     });
   });
 
-  it("computes strictly prior caller stats with zero lookahead leakage and joins taken vs skipped outcomes", () => {
+  function datasetFixture() {
     const t1 = new Date("2026-12-20T10:00:00Z");
     const t2 = new Date("2026-12-22T10:00:00Z");
     const baseCall = {
@@ -542,6 +611,59 @@ describe("leak-free RL/ML decision dataset builder", () => {
         },
       ],
     };
+    return { dataset, t1, t2 };
+  }
+
+  it("distinguishes exact, late, missing and historical untimed checkpoints", () => {
+    const { dataset, t1, t2 } = datasetFixture();
+    expect(returnWithinLag({ ret_1h_mult: 2.4 }, "1h", 10)).toBeNull();
+
+    // Round trip the real row builder, including an older failed lookup that
+    // was persisted as a 100% loss. A genuine zero lag must survive export.
+    const checkpoint = dataset.snapshots[0]!;
+    const [timed, missing] = buildRlDecisionDataset({ ...dataset, snapshots: [
+      checkpoint,
+      { ...checkpoint, horizon: "5m", targetAt: new Date(+t1 + 300_000),
+        capturedAt: new Date(+t1 + 300_125), captureLagSec: 0.125 },
+      { ...checkpoint, horizon: "15m", targetAt: new Date(+t1 + 900_000),
+        capturedAt: new Date(+t1 + 900_000), captureLagSec: 0 },
+      { ...checkpoint, horizon: "4h", targetAt: new Date(+t1 + 14_400_000),
+        capturedAt: new Date(+t1 + 14_401_000), captureLagSec: 1 },
+      { ...dataset.snapshots[2]!, horizon: "5m", targetAt: new Date(+t2 + 300_000),
+        capturedAt: new Date(+t2 + 310_000) },
+    ] });
+    expect(missing).toMatchObject({
+      ret_5m_mult: null, outcome_5m_target_at: null, outcome_5m_captured_at: null,
+      outcome_5m_capture_lag_sec: null,
+    });
+    expect(returnWithinLag(missing!, "5m", 600)).toBeNull();
+    const exported = JSON.parse(serializeDatasetToJsonl([timed!]));
+    expect(exported).toMatchObject({
+      dataset_schema_version: 2, ret_5m_mult: 2.4,
+      outcome_5m_target_at: new Date(+t1 + 300_000).toISOString(),
+      outcome_5m_captured_at: new Date(+t1 + 300_125).toISOString(),
+      outcome_5m_capture_lag_sec: 0.125, outcome_15m_capture_lag_sec: 0,
+    });
+    expect(returnWithinLag(exported, "5m")).toBeNull();
+    expect(returnWithinLag(exported, "5m", 0.125)).toBe(2.4);
+    expect(returnWithinLag(exported, "15m")).toBe(2.4);
+    expect(returnWithinLag(exported, "1h")).toBeNull();
+    expect(returnWithinLag(exported, "1h", 10)).toBe(2.4);
+    expect(returnWithinLag(exported, "4h", 1)).toBe(2.4);
+    expect(returnWithinLag({ ...exported, outcome_5m_capture_lag_sec: 0 }, "5m")).toBeNull();
+    const [uncalled] = buildRlDecisionDataset({
+      ...dataset, calls: [], includeUncalled: true,
+      positions: [{ ...dataset.positions[0]!, matchedCallId: null }],
+    });
+    expect(uncalled).toMatchObject({
+      dataset_schema_version: 2, record_type: "uncalled_trade",
+      ret_1h_mult: null, outcome_1h_captured_at: null, outcome_1h_capture_lag_sec: null,
+    });
+    expect(Object.keys(uncalled!).sort()).toEqual(Object.keys(timed!).sort());
+  });
+
+  it("computes strictly prior caller stats with zero lookahead leakage and joins taken vs skipped outcomes", () => {
+    const { dataset, t1, t2 } = datasetFixture();
     const rows = buildRlDecisionDataset(dataset);
     const reviewed = buildRlDecisionDataset({ ...dataset, scans: dataset.scans.map(scan => ({
       ...scan, rawSnapshot: { ...scan.rawSnapshot, _outcomeReview: { callId: 10, reason: "retired_pool" } },
@@ -564,6 +686,7 @@ describe("leak-free RL/ML decision dataset builder", () => {
     expect(rows[0]!.exit_efficiency).toBeCloseTo(0.0225, 4); // Reward uses eventual 100x ATH
     expect(rows[0]!.ath_observed_at).toBe(new Date(t2.getTime() + 1000).toISOString());
     expect(rows[0]!.ret_1h_mult).toBe(2.4);
+    expect(reviewed[0]!.outcome_1h_captured_at).toBeNull();
     expect(rows[0]!.holder_count).toBe(420);
     const position = { matchedCallId: 10, walletAddress: WALLET, status: "closed" as const,
       firstBuyAt: t1, realizedPnlSol: 0.5, realizedMultiple: 1.5, totalFeeLamports: 1_000_000,
@@ -606,5 +729,6 @@ describe("leak-free RL/ML decision dataset builder", () => {
     expect(csvLines).toHaveLength(3);
     expect(csvLines[0]).toContain("action_taken");
     expect(csvLines[0]).toContain("caller_prior_hit_rate");
+    expect(csvLines[0]).toContain("outcome_1h_target_at,outcome_1h_captured_at,outcome_1h_capture_lag_sec");
   });
 });
