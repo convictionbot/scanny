@@ -1,10 +1,9 @@
-import { scoredCallFields, isResolvedCall, isNetPositiveCall, callPeakMultiplier, evaluateCallerCertification } from "./certificationEngine";
+import { scoredCallFields, CALL_WINDOW_MS, CERTIFICATION_RULES } from "./certificationEngine";
 import { createHash, randomBytes } from "node:crypto";
-import { and, desc, eq, gte, gt, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
   callsTable,
-  callersTable,
   communityFeatureSettingsTable,
   telegramCommunityLinkChallengesTable,
   telegramCommunityLinksTable,
@@ -85,7 +84,7 @@ export async function isCommunityFeatureEnabled(
   }
 }
 
-type CommunityDb = Pick<typeof db, "select" | "insert">;
+type CommunityDb = Pick<typeof db, "select" | "insert" | "execute">;
 
 export async function withManagedCommunity<T>(
   session: AdminSession, platform: CommunityPlatform, id: string,
@@ -204,47 +203,67 @@ export async function getCommunityTradingAnalytics(
   range: AnalyticsRange,
   conn: CommunityDb = db,
 ) {
-  const since = range === "all" ? null : new Date(Date.now() - (range === "7d" ? 7 : 30) * 86_400_000);
-  const conditions = [eq(callsTable.guildId, communityId)];
-  if (since) conditions.push(gte(callsTable.calledAt, since));
-  const where = and(...conditions);
-  // One consistent read, including during Telegram's authorization transaction.
-  // Reuse the certification evaluator so dashboard rates cannot drift.
   const now = Date.now();
-  const rows = await conn.select({
-    ...scoredCallFields,
-    callerName: callersTable.displayName,
-    callerUsername: callersTable.username,
-  }).from(callsTable)
-    .leftJoin(callersTable, eq(callsTable.callerId, callersTable.id))
-    .where(where)
-    .orderBy(desc(callsTable.calledAt));
-  const scored = rows.filter(call => isResolvedCall(call, now));
-  const summary = evaluateCallerCertification(scored, now);
-  const days = new Map<string, { day: string; calls: number; positiveCalls: number }>();
-  for (const call of scored) {
-    const day = call.calledAt.toISOString().slice(0, 10);
-    const bucket = days.get(day) ?? { day, calls: 0, positiveCalls: 0 };
-    bucket.calls++;
-    if (isNetPositiveCall(call)) bucket.positiveCalls++;
-    days.set(day, bucket);
-  }
+  const since = range === "all" ? null : new Date(now - (range === "7d" ? 7 : 30) * 86_400_000);
+  const cutoff = new Date(now - CALL_WINDOW_MS);
+  const threshold = CERTIFICATION_RULES.MIN_NET_POSITIVE_MULTIPLIER;
+  // Keep one statement on the authorized connection. Materialize only the narrow
+  // projection so the verified peak is evaluated once, before any caller join.
+  // As in isResolvedCall, a hit resolves immediately. Every other call needs
+  // both a completed window and a verified priced checkpoint, including legacy calls.
+  const result = await conn.execute<{
+    calls: number; hits: number; average: number; best: number; totalReturn: number;
+    daily: { day: string; calls: number; positiveCalls: number }[];
+    recent: (Pick<typeof callsTable.$inferSelect, "id" | "mint" | "symbol" | "name" | "entryMarketCapUsd" |
+      "currentMarketCapUsd" | "athMultiplier" | "currentMultiplier" | "netReturnPct"> & {
+      calledAt: string; callerName: string | null; callerUsername: string | null;
+    })[];
+  }>(sql`
+    with projected as materialized (
+      select id, called_at, net_return_pct, ${scoredCallFields.athMultiplier.sql} as peak,
+        case when called_at <= ${cutoff.toISOString()}::timestamp
+          then ${scoredCallFields.hasPricedCheckpoint.sql} else false end as covered
+      from calls
+      where guild_id = ${communityId} and called_at <= ${new Date(now).toISOString()}::timestamp
+        ${since ? sql`and called_at >= ${since.toISOString()}::timestamp` : sql.empty()}
+        and entry_price_usd > 0 and entry_price_usd < 'Infinity'::float8
+        and entry_market_cap_usd > 0 and entry_market_cap_usd < 'Infinity'::float8
+        and not ${scoredCallFields.invalidEntry.sql}
+    ), resolved as materialized (
+      select id, called_at, net_return_pct, peak, peak >= ${threshold} as hit
+      from projected where peak > 0 and peak < 'Infinity'::float8 and (peak >= ${threshold} or covered)
+    ), daily as (
+      select to_char(called_at, 'YYYY-MM-DD') as day, count(*) as calls,
+        count(*) filter (where hit) as "positiveCalls"
+      from resolved group by 1
+    ), latest as (
+      select id, called_at, peak from resolved order by called_at desc, id desc limit 30
+    ), recent as (
+      select c.id, c.mint, c.symbol, c.name, to_char(c.called_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "calledAt",
+        c.entry_market_cap_usd as "entryMarketCapUsd", c.current_market_cap_usd as "currentMarketCapUsd",
+        latest.peak as "athMultiplier", c.current_multiplier as "currentMultiplier", c.net_return_pct as "netReturnPct",
+        u.display_name as "callerName", u.username as "callerUsername"
+      from latest join calls c on c.id = latest.id left join callers u on u.id = c.caller_id
+    )
+    select count(*)::int as calls, (count(*) filter (where hit))::int as hits,
+      coalesce(avg(peak), 0) as average, coalesce(max(peak), 0) as best,
+      coalesce(sum(net_return_pct), 0) as "totalReturn",
+      coalesce((select json_agg(daily order by day) from daily), '[]') as daily,
+      coalesce((select json_agg(recent order by "calledAt" desc, id desc) from recent), '[]') as recent
+    from resolved
+  `);
+  const { calls, hits, average, best, totalReturn, daily, recent } = result.rows[0]!;
+  // Keep the certification evaluator's two-stage rounding for average return.
+  const rounded = (n: number) => Number(n.toFixed(2));
   return {
     communityId, range,
     summary: {
-      calls: summary.totalCallsCount,
-      positiveCalls: summary.positiveCallsCount,
-      hitRatePct: summary.hitRatePct,
-      averageAth: summary.avgAthMultiplier,
-      bestAth: summary.bestAthMultiplier,
-      averageReturnPct: summary.avgReturnPct,
+      calls, positiveCalls: hits,
+      hitRatePct: calls ? rounded(hits / calls * 100) : 0,
+      averageAth: rounded(average), bestAth: rounded(best),
+      averageReturnPct: calls ? rounded(rounded(totalReturn) / calls) : 0,
     },
-    daily: [...days.values()].reverse(),
-    recent: scored.slice(0, 30).map(call => ({
-      id: call.id, mint: call.mint, symbol: call.symbol, name: call.name, calledAt: call.calledAt,
-      entryMarketCapUsd: call.entryMarketCapUsd, currentMarketCapUsd: call.currentMarketCapUsd,
-      athMultiplier: callPeakMultiplier(call), currentMultiplier: call.currentMultiplier,
-      netReturnPct: call.netReturnPct, callerName: call.callerName, callerUsername: call.callerUsername,
-    })),
+    daily,
+    recent: recent.map(call => ({ ...call, calledAt: new Date(call.calledAt) })),
   };
 }
