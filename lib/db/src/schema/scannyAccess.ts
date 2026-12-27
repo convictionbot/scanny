@@ -20,3 +20,11 @@ export const scanRequests = pgTable("scanny_requests", {
   index("scanny_mint_idx").on(t.mint, t.createdAt),
   index("scanny_expiry_idx").on(t.createdAt),
 ]);
+
+export const providerStarts = pgTable("scanny_provider_starts", {
+  id: serial("id").primaryKey(),
+  lane: text("lane").notNull(),
+  community: text("community").notNull(),
+  principal: text("principal").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+}, t => [index("scanny_provider_window_idx").on(t.lane, t.startedAt)]);

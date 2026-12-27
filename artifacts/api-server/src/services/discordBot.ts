@@ -1,4 +1,4 @@
-import { admit, AccessError, scannyAccess, restricted } from "./scannyAccess";
+import { admit, withProviderBudget, AccessError, scannyAccess, restricted } from "./scannyAccess";
 import { sharedRead } from "./scanReadCache";
 import { discordHelpMessage, readDiscordCommandMenu, syncDiscordCommandMenu } from "./discordCommandMenu";
 import { createDiscordGuildCommandQueue, syncDiscordGuildCommandMenu } from "./discordGuildCommandMenu";
@@ -913,8 +913,9 @@ async function getFirstCallerPerformanceForMintInGuild(
     : firstChatCa;
 }
 
-async function loadLiveScan(mint: string, guildId: string) {
-  const scan = await sharedRead("card:" + mint, () => scanSolanaTokenLive(mint, { includeWebacyDetails: true }));
+async function loadLiveScan(mint: string, guildId: string, scope: Awaited<ReturnType<typeof admit>>) {
+  const scan = await sharedRead("card:" + mint, () =>
+    withProviderBudget(scope, "read", () => scanSolanaTokenLive(mint, { includeWebacyDetails: true })));
   const [initialScan] = await db
     .select({
       fdvUsd: tokenScansTable.fdvUsd,
@@ -963,8 +964,8 @@ export async function refreshLiveScanCard(mint: string, ctx: BotCommandContext, 
   if (!await isCommunityFeatureEnabled(guildId, feature)) {
     throw new Error(disabledCommunityFeatureMessage(feature));
   }
-  await admit(ctx, mint, "refresh");
-  const { scan, initialScan } = await loadLiveScan(mint, guildId);
+  const scope = await admit(ctx, mint, "refresh");
+  const { scan, initialScan } = await loadLiveScan(mint, guildId, scope);
   await saveTokenScanSnapshot(scan, ctx, "refresh");
   return { scan, scanCard: await buildLiveScanCard(scan, ctx, initialScan) };
 }
@@ -977,8 +978,8 @@ export async function previewLiveScan(params: {
   const { ctx } = params;
   const guildId = resolveGroupId(ctx);
   const receivedAt = ctx.receivedAt ?? new Date();
-  await admit(ctx, params.mint, "scan");
-  const { scan: live, initialScan } = await loadLiveScan(params.mint, guildId);
+  const scope = await admit(ctx, params.mint, "scan");
+  const { scan: live, initialScan } = await loadLiveScan(params.mint, guildId, scope);
   const preview = ctx.sourceEventId && ctx.channelId
     ? await createCallPreview({
         sourceEventId: ctx.sourceEventId, senderId: ctx.discordUserId,
@@ -1001,8 +1002,9 @@ export async function confirmScan(
     previewId, receivedAt: ctx.receivedAt, senderId: ctx.discordUserId, guildId, channelId: ctx.channelId, messageId,
     getCaller: () => getOrCreateCaller(ctx),
     loadScan: async mint => {
-      await admit(ctx, mint, "submit");
-      return scanSolanaTokenLive(mint, { includeWebacyDetails: true, freshEntry: true });
+      const scope = await admit(ctx, mint, "submit");
+      return withProviderBudget(scope, "submit", () =>
+        scanSolanaTokenLive(mint, { includeWebacyDetails: true, freshEntry: true }));
     },
     saveSnapshot: (scan, tx, callId, pasted, submittedAt) =>
       saveTokenScanSnapshot(scan, ctx, pasted ? "chat-ca" : "scan", tx, callId, submittedAt),
@@ -1151,7 +1153,7 @@ export async function executeDiscordCommand(
           : latestCall!.mint;
     }
 
-    await admit(ctx, selectedMint, "pnl");
+    const scope = await admit(ctx, selectedMint, "pnl");
     const [firstCall, firstChatCa, firstScan] = await Promise.all([
       getFirstPnlCallForMint(selectedMint, guildId),
       getFirstPnlChatCaForMint(selectedMint, guildId),
@@ -1185,7 +1187,8 @@ export async function executeDiscordCommand(
 
     let scan: LiveTokenAnalytics;
     try {
-      scan = await sharedRead("pnl:" + selectedMint, () => scanSolanaTokenLive(selectedMint));
+      scan = await sharedRead("pnl:" + selectedMint, () =>
+        withProviderBudget(scope, "read", () => scanSolanaTokenLive(selectedMint)));
     } catch {
       return {
         command: "pnl",
@@ -1216,11 +1219,14 @@ export async function executeDiscordCommand(
     }
 
     const [marketCapHistory, observedPeakMarketCapRows] = await Promise.all([
-      getPnlMarketCapCandles(
+      withProviderBudget(scope, "chart", () => getPnlMarketCapCandles(
         selectedMint,
         trackedAt.toISOString(),
         scan.bondingCurvePool,
-      ),
+      )).catch(error => {
+        if (error instanceof AccessError) return null;
+        throw error;
+      }),
       call
         ? db
             .select({ marketCapUsd: tokenScansTable.marketCapUsd })

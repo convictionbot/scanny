@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
-import { accessEvents as events, scanRequests as requests, userWalletLinksTable as links } from "@workspace/db/schema";
+import { accessEvents as events, scanRequests as requests, providerStarts, userWalletLinksTable as links } from "@workspace/db/schema";
 import { platformIdentity } from "./callerWalletEvidence";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -20,9 +20,9 @@ async function subjects(tx: Tx, account: Account) {
   return [...ids].sort();
 }
 
-// Serialize linked identities and same-mint budgets across replicas. Release before network I/O.
-async function lock(tx: Tx, ids: string[], mint?: string) {
-  for (const key of [...ids, ...(mint ? ["mint:" + mint] : [])]) {
+// Serialize linked identities across replicas. Release before network I/O.
+async function lock(tx: Tx, ids: string[]) {
+  for (const key of ids) {
     await tx.execute(sql`select pg_advisory_xact_lock(58317, hashtext(${key}))`);
   }
 }
@@ -53,7 +53,7 @@ export const restricted = "Scanny access is restricted. Contact support to appea
 const busy = "Too many requests. Please wait a minute and try again.";
 type Action = "scan" | "refresh" | "pnl" | "submit";
 
-export async function admit(ctx: { discordUserId: string; sourceEventId?: string; channelDelivery?: string; channelId?: string }, mint: string, action: Action) {
+export async function admit(ctx: { discordUserId: string; guildId?: string; sourceEventId?: string; channelDelivery?: string; channelId?: string }, mint: string, action: Action) {
   // Channel posts have no human principal and cannot create a submit preview.
   const channel = !ctx.sourceEventId && ctx.channelDelivery && action !== "submit"
     ? ctx.channelId : undefined;
@@ -61,9 +61,9 @@ export async function admit(ctx: { discordUserId: string; sourceEventId?: string
   const delivery = ctx.sourceEventId ?? (channel && ctx.channelDelivery);
   if (!delivery) throw new AccessError("Please retry from your own account.");
   try {
-    await db.transaction(async tx => {
+    return await db.transaction(async tx => {
       const ids = channel ? [sender] : await subjects(tx, { sender });
-      await lock(tx, ids, mint);
+      await lock(tx, ids);
       if ((await latest(tx, ids))[0]?.banned) throw new AccessError(restricted);
       // Only trusted ingress IDs are receipts. Historical snapshots never enter this ledger.
       if ((await tx.select({ delivery: requests.delivery }).from(requests).where(eq(requests.delivery, delivery))).length)
@@ -72,23 +72,53 @@ export async function admit(ctx: { discordUserId: string; sourceEventId?: string
       // Preserve PostgreSQL precision for both the cutoff and the new receipt.
       const clock = await tx.execute<{ stamp: string }>(sql`select clock_timestamp()::text as stamp`);
       const admittedAt = sql`${clock.rows[0]!.stamp}::timestamptz`;
-      const sameSender = inArray(requests.sender, ids);
-      const sameMint = eq(requests.mint, mint);
-      const recent = await tx.select({ sender: requests.sender, mint: requests.mint }).from(requests)
-        .where(and(gte(requests.createdAt, sql`${admittedAt} - interval '1 minute'`),
-          action === "submit" ? eq(requests.action, "submit") : sql`${requests.action} <> 'submit'`,
-          or(sameSender, sameMint)));
-      const own = recent.filter(r => ids.includes(r.sender));
-      if (own.length >= 10 || own.filter(r => r.mint === mint).length >= 3 ||
-        recent.filter(r => r.mint === mint).length >= 20) throw new AccessError(busy);
+      const own = await tx.select({ mint: requests.mint }).from(requests)
+        .where(and(inArray(requests.sender, ids), gte(requests.createdAt, sql`${admittedAt} - interval '1 minute'`),
+          action === "submit" ? eq(requests.action, "submit") : sql`${requests.action} <> 'submit'`));
+      if (own.length >= 10 || own.filter(r => r.mint === mint).length >= 3) throw new AccessError(busy);
       await tx.insert(requests).values({ delivery, sender, mint, action, createdAt: admittedAt });
       await tx.execute(sql`delete from scanny_requests where delivery in
         (select delivery from scanny_requests where created_at < ${admittedAt} - interval '24 hours'
           order by created_at limit 50 for update skip locked)`);
+      return { principal: ids[0]!, community: ctx.guildId || sender };
     });
   } catch (error) {
     if (error instanceof AccessError) throw error;
     // Driver errors can contain SQL parameters. Never echo them into a chat.
     throw new AccessError("Scanny is temporarily unavailable. Please try again later.");
   }
+}
+
+// Call inside the shared loader so coalesced viewers never spend start capacity.
+// Keep submissions and optional chart work independent of live market reads.
+export async function withProviderBudget<T>(
+  scope: { principal: string; community: string },
+  lane: "read" | "submit" | "chart",
+  load: () => Promise<T>,
+): Promise<T> {
+  try {
+    await db.transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(58318, hashtext(${lane}))`);
+      const clock = await tx.execute<{ stamp: string }>(sql`select clock_timestamp()::text as stamp`);
+      const startedAt = sql`${clock.rows[0]!.stamp}::timestamptz`;
+      const sameLane = eq(providerStarts.lane, lane);
+      await tx.delete(providerStarts).where(and(sameLane,
+        lt(providerStarts.startedAt, sql`${startedAt} - interval '1 minute'`)));
+      const recent = await tx.select({
+        principal: providerStarts.principal, community: providerStarts.community,
+      }).from(providerStarts).where(sameLane);
+      // At high load reserve 20 starts for new principals and the final
+      // 20 for new communities. Rotating either cannot lift the hard cap.
+      if (recent.length >= 120 ||
+          (recent.length >= 100 && recent.some(r => r.community === scope.community)) ||
+          (recent.length >= 80 && recent.some(r => r.principal === scope.principal))) {
+        throw new AccessError(busy);
+      }
+      await tx.insert(providerStarts).values({ ...scope, lane, startedAt });
+    });
+  } catch (error) {
+    if (error instanceof AccessError) throw error;
+    throw new AccessError("Scanny is temporarily unavailable. Please try again later.");
+  }
+  return load();
 }

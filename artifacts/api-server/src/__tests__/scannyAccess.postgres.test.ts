@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { db, pool, accessEvents, callersTable, callerGroupProfilesTable, callPreviewsTable, scanRequests, userWalletLinksTable } from "@workspace/db";
+import { db, pool, providerStarts, accessEvents, callersTable, callerGroupProfilesTable, callPreviewsTable, scanRequests, userWalletLinksTable } from "@workspace/db";
 import app from "../app";
 import { ADMIN_SESSION_COOKIE, createAdminSessionToken } from "../services/adminWalletAuth";
-import { admit, restricted, scannyAccess } from "../services/scannyAccess";
+import { admit, withProviderBudget, restricted, scannyAccess } from "../services/scannyAccess";
 import { sharedRead } from "../services/scanReadCache";
 import { confirmScan, executeDiscordCommand, refreshLiveScanCard } from "../services/discordBot";
 import * as scanner from "../services/solanaScanner";
@@ -43,6 +43,7 @@ describe.skipIf(!url)("Scanny team access and admission", () => {
     vi.unstubAllEnvs();
     if (!server) return;
     server.close();
+    await db.delete(providerStarts).where(eq(providerStarts.community, ctx().guildId));
     await db.delete(accessEvents).where(inArray(accessEvents.subject, [sender, peer]));
     await db.delete(callPreviewsTable).where(eq(callPreviewsTable.senderId, sender));
     await db.delete(scanRequests).where(inArray(scanRequests.sender, [sender, peer]));
@@ -103,13 +104,13 @@ describe.skipIf(!url)("Scanny team access and admission", () => {
     await expect(admit(ctx(peer), key, "scan")).rejects.toThrow("Too many");
   });
 
-  it("starts the rolling window and timestamps the receipt after waiting for the mint lock", async () => {
+  it("starts the rolling window and timestamps the receipt after waiting for the sender lock", async () => {
     const key = randomUUID();
     const click = ctx(sender + "7");
     const holder = await pool.connect();
     try {
       await holder.query("BEGIN");
-      await holder.query("SELECT pg_advisory_xact_lock(58317, hashtext($1))", ["mint:" + key]);
+      await holder.query("SELECT pg_advisory_xact_lock(58317, hashtext($1))", [click.discordUserId]);
       const result = admit(click, key, "refresh").catch(error => error);
       // Wait for this specific blocked transaction before placing three receipts
       // just inside its start-time window. They expire before admission.
@@ -125,7 +126,7 @@ describe.skipIf(!url)("Scanny team access and admission", () => {
       await holder.query("SELECT pg_sleep(0.1)");
       const { rows: [beforeUnlock] } = await holder.query("SELECT clock_timestamp()::text AS stamp");
       await holder.query("COMMIT");
-      expect(await result).toBeUndefined();
+      expect(await result).toMatchObject({ principal: click.discordUserId });
       const receipt = await holder.query(
         "SELECT created_at >= $1::timestamptz AS fresh FROM scanny_requests WHERE delivery = $2",
         [beforeUnlock.stamp, click.sourceEventId]);
@@ -142,17 +143,72 @@ describe.skipIf(!url)("Scanny team access and admission", () => {
       .rejects.toThrow("own account");
   });
 
-  it("limits different mints per sender and different senders per mint", async () => {
+  it("reserves provider starts for new people and communities, then stops rotating identities", async () => {
+    const community = randomUUID();
+    const same = { community, principal: sender };
+    const load = vi.fn(async () => true);
+    const run = (scope: { community: string; principal: string }) => withProviderBudget(scope, "submit", load);
+    try {
+      await Promise.all(Array.from({ length: 80 }, () => run(same)));
+      await expect(run(same)).rejects.toThrow("Too many");
+      await Promise.all(Array.from({ length: 20 }, () => run({ community, principal: randomUUID() })));
+      await expect(run({ community, principal: randomUUID() })).rejects.toThrow("Too many");
+      const attempts = await Promise.allSettled(Array.from({ length: 25 }, () =>
+        run({ community: community + randomUUID(), principal: randomUUID() })));
+      expect(attempts.filter(r => r.status === "fulfilled")).toHaveLength(20);
+      expect(load).toHaveBeenCalledTimes(120);
+      await withProviderBudget(same, "chart", load);
+      expect(load).toHaveBeenCalledTimes(121);
+    } finally {
+      await pool.query("DELETE FROM scanny_provider_starts WHERE community LIKE $1", [community + "%"]);
+    }
+  });
+
+  it("charges only the shared loader, including when Webacy is configured", async () => {
+    const community = randomUUID();
+    const key = randomUUID();
+    const load = vi.fn(async () => ({ mint: key }) as scanner.LiveTokenAnalytics);
+    try {
+      vi.stubEnv("WEBACY_API_KEY", "fixture");
+      await Promise.all(Array.from({ length: 25 }, () =>
+        sharedRead(key, () => withProviderBudget({ community, principal: randomUUID() }, "read", load))));
+      expect(load).toHaveBeenCalledOnce();
+      expect(await db.select().from(providerStarts).where(eq(providerStarts.community, community))).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+      await db.delete(providerStarts).where(eq(providerStarts.community, community));
+    }
+  });
+
+  it("limits a sender across mints without starving other people or communities", async () => {
     const id = sender + "5";
     const key = randomUUID();
     const otherMint = randomUUID();
     try {
       const attempts = await Promise.allSettled(Array.from({ length: 12 }, () => admit(ctx(id), randomUUID(), "scan")));
       expect(attempts.filter(r => r.status === "fulfilled")).toHaveLength(10);
-      const crowd = await Promise.allSettled(Array.from({ length: 22 }, (_, i) => admit(ctx(sender + "4" + i), key, "scan")));
-      expect(crowd.filter(r => r.status === "fulfilled")).toHaveLength(20);
+      // Model worst-case sequential cache misses. Every admitted call must
+      // reach the provider gate even when all requests target the same mint.
+      const load = vi.fn(async () => true);
+      const start = async (ticket: ReturnType<typeof admit>) =>
+        withProviderBudget(await ticket, "read", load);
+      const crowd = Array.from({ length: 21 }, (_, i) => {
+        const account = sender + "4" + Math.floor(i / 3);
+        return start(admit({ ...ctx(account), guildId: key }, key, "scan"));
+      });
+      await Promise.all(crowd);
+      await Promise.all(Array.from({ length: 21 }, (_, i) => {
+        const channelId = "telegram:-" + sender + Math.floor(i / 3);
+        return start(admit({ discordUserId: channelId, channelId, guildId: channelId, channelDelivery: randomUUID() }, key, "scan"));
+      }));
+      await start(admit({ ...ctx(sender + "81"), guildId: key }, key, "refresh"));
+      await start(admit({ ...ctx(sender + "82"), guildId: otherMint }, key, "pnl"));
+      await start(admit({ ...ctx(sender + "83"), guildId: otherMint }, key, "scan"));
+      expect(load).toHaveBeenCalledTimes(45);
       await admit(ctx(sender + "40"), otherMint, "scan");
     } finally {
+      await pool.query("DELETE FROM scanny_provider_starts WHERE community IN ($1,$2) OR community LIKE $3",
+        [key, otherMint, "telegram:-" + sender + "%"]);
       await db.delete(scanRequests).where(eq(scanRequests.sender, id));
       await db.delete(scanRequests).where(inArray(scanRequests.mint, [key, otherMint]));
     }

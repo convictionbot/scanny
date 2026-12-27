@@ -466,4 +466,5 @@ describe("private call status delivery", () => {
 // The attribution fixture uses a transactionless pg-proxy.
 vi.mock("../services/scannyAccess", async load => ({
   ...await load<typeof import("../services/scannyAccess")>(), admit: vi.fn(),
+  withProviderBudget: (_scope: unknown, _lane: string, load: () => Promise<unknown>) => load(),
 }));
