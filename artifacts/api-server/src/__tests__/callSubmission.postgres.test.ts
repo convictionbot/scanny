@@ -248,6 +248,47 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
     });
   });
 
+  it.each([45_999, 46_000])("retains valid committed Webacy evidence but strips it from a queued signal at the reserved boundary (%i ms)", async age => {
+    const { args, calls } = await certifiedFixture();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const requested = Date.now();
+    const result = await svc.submitCall({ ...args, loadScan: async mint => ({ ...quote(mint, 2),
+      mintAuthorityRevoked: true, freezeAuthorityRevoked: true, top10HolderPct: 12,
+      dataSources: ["jupiter", "webacy"],
+      webacyEvidence: { tradingLite: requested - age, holderAnalysis: null, tokenHistory: null },
+    }) });
+    expect(result).toMatchObject({ status: "submitted", queued: true,
+      scan: { mintAuthorityRevoked: true, freezeAuthorityRevoked: true, top10HolderPct: 12 } });
+    const [call] = await calls();
+    const rows = await outbox(call!.id);
+    const safe = age < 46_000;
+    expect(rows).toMatchObject([{ payload: { scan: { mintAuthorityRevoked: safe ? true : null,
+      freezeAuthorityRevoked: safe ? true : null, top10HolderPct: safe ? 12 : null,
+      webacyEvidence: { tradingLite: safe ? requested - age : null, holderAnalysis: null, tokenHistory: null } },
+      calledAt: new Date(requested).toISOString() } }]);
+  });
+
+  it("expires Webacy before committing a call if profile lookup waits past its TTL", async () => {
+    const { args, calls } = await certifiedFixture();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const requested = Date.now();
+    const originalGetCaller = args.getCaller;
+    const result = await svc.submitCall({ ...args, loadScan: async mint => ({ ...quote(mint, 2),
+      mintAuthorityRevoked: true, freezeAuthorityRevoked: true, top10HolderPct: 12,
+      dataSources: ["jupiter", "webacy"],
+      webacyEvidence: { tradingLite: requested - 59_000, holderAnalysis: null, tokenHistory: null },
+    }), getCaller: async () => { vi.setSystemTime(requested + 1_000); return originalGetCaller(); } });
+    expect(result).toMatchObject({ status: "submitted", queued: true, scan: {
+      mintAuthorityRevoked: null, freezeAuthorityRevoked: null, top10HolderPct: null,
+      webacyEvidence: { tradingLite: null, holderAnalysis: null, tokenHistory: null },
+    } });
+    const [call] = await calls();
+    expect(call!.calledAt).toEqual(new Date(requested + 1_000));
+    expect(await outbox(call!.id)).toMatchObject([{ payload: { scan: {
+      mintAuthorityRevoked: null, freezeAuthorityRevoked: null, top10HolderPct: null },
+      calledAt: new Date(requested).toISOString() } }]);
+  });
+
   it("keeps only the durable call if the outbox insert itself waits past expiry", async () => {
     const { args, calls } = await certifiedFixture();
     vi.useFakeTimers({ toFake: ["Date"] });

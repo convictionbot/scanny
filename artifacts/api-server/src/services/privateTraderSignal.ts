@@ -7,7 +7,7 @@ import { db } from "@workspace/db";
 import { callOutcomeSnapshotsTable, callPeakObservationsTable, callsTable, callThesesTable,
   privateTraderSignalOutboxTable, type Call, type CallOutcomeSnapshot, type CallPeakObservation } from "@workspace/db/schema";
 import type { GroupCaller } from "./callerGroupService";
-import type { LiveTokenAnalytics } from "./solanaScanner";
+import { revalidateScanWebacy, type LiveTokenAnalytics } from "./solanaScanner";
 import { getSmartMoneyConfluence, getConfiguredSmartMoneyWallets } from "./smartMoneyWatcher";
 
 export interface PriorCallerStats {
@@ -114,6 +114,7 @@ export function buildPrivateTraderSignal(input: {
       riskFlags: scan.riskFlags, lpBurnedPct: scan.lpBurnedPct, isPumpFun: scan.isPumpFun,
       pairCreatedAt: scan.pairCreatedAt,
       priceSource: scan.dataSources?.find(source => source === "geckoterminal" || source === "jupiter") ?? null,
+      webacyEvidence: scan.webacyEvidence,
       webacy: {
         bundlerPct: scan.solanaTrackerMetrics?.bundlers.percentage ?? null,
         sniperPct: scan.solanaTrackerMetrics?.snipers.percentage ?? null,
@@ -190,7 +191,12 @@ export async function enqueuePrivateTraderSignal(
       .where(and(eq(callThesesTable.callId, call.id), lte(callThesesTable.createdAt, decision.calledAt))).limit(1),
     getConfiguredSmartMoneyWallets().length ? getSmartMoneyConfluence(call.mint, decision.calledAt, tx) : Promise.resolve(undefined),
   ]);
-  const payload = buildPrivateTraderSignal({ call: decision, caller, scan, stats,
+  // Preserve the receiver's existing 10-second decision window plus outbound
+  // HTTP timeout: do not put evidence into a potentially executable queued
+  // signal if it could expire by that window. Historic retries keep the same
+  // immutable payload; the receiver already rejects stale calls for execution.
+  const signalScan = revalidateScanWebacy(scan, Math.max(Date.now(), requested + SIGNAL_WINDOW_MS) + 4_000, true);
+  const payload = buildPrivateTraderSignal({ call: decision, caller, scan: signalScan, stats,
     thesisText: theses[0]?.thesis ?? null, smartMoney });
   if (!freshQuote(requested)) return false;
   const [inserted] = await tx.insert(privateTraderSignalOutboxTable).values({ callId: call.id, payload })

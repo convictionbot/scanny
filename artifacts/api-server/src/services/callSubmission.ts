@@ -4,7 +4,7 @@ import { callerGroupProfilesTable as profiles, callersTable, callPreviewsTable a
   communityFeatureSettingsTable as settings, tokenScansTable as scans, userWalletLinksTable as links } from "@workspace/db/schema";
 import { isCommunityFeatureEnabled, normalizeCommunityFeatures } from "./communityDashboard";
 import { combineCallerAndProfile, type GroupCaller } from "./callerGroupService";
-import type { LiveTokenAnalytics } from "./solanaScanner";
+import { revalidateScanWebacy, type LiveTokenAnalytics } from "./solanaScanner";
 import { deliverPrivateTraderOutboxCall, enqueuePrivateTraderSignal } from "./privateTraderSignal";
 
 export const CALL_COOLDOWN_MS = 120_000;
@@ -161,7 +161,7 @@ export async function submitCall(input: Source & {
 
   // All provider I/O happens outside the lock. The preview quote never
   // becomes an entry, even when the user clicks Submit much later.
-  const scan = await input.loadScan(preview.mint);
+  let scan = await input.loadScan(preview.mint);
   if (scan.mint !== preview.mint || !Number.isFinite(scan.priceUsd) || scan.priceUsd <= 0 ||
       (scan.quoteRequestedAtMs !== undefined &&
        (!Number.isSafeInteger(scan.quoteRequestedAtMs) || scan.quoteRequestedAtMs < requestedAt ||
@@ -200,6 +200,7 @@ export async function submitCall(input: Source & {
     const [prior] = await tx.select({ id: callsTable.id }).from(callsTable)
       .where(and(eq(callsTable.guildId, input.guildId), eq(callsTable.mint, scan.mint))).limit(1);
     const submittedAt = new Date();
+    scan = revalidateScanWebacy(scan, submittedAt.getTime(), true);
     const [call] = await tx.insert(callsTable).values({
       callerId: registration.callerId, guildId: input.guildId, channelId: input.channelId,
       messageId: input.messageId, mint: scan.mint, symbol: scan.symbol, name: scan.name,

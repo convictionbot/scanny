@@ -1,6 +1,6 @@
 import { quotesFor, scanLinks } from "./marketData";
 import { recordOperationSignal } from "./operationsHealth";
-import { fetchWebacyScanMetrics, type WebacyDisplayMetrics } from "./webacyMetrics";
+import { expireWebacyResult, fetchWebacyScanMetrics, webacyExpiry, type WebacyDisplayMetrics, type WebacyEvidence } from "./webacyMetrics";
 import {
   buildCanonicalScanCard,
   renderScanCardDiscordEmbed,
@@ -33,6 +33,8 @@ export interface LiveTokenAnalytics {
   top10HolderPct: number | null;
   solanaTrackerMetrics: SolanaTrackerMetrics | null;
   analyticsWarning: string | null;
+  /** Local dispatch timestamps of actual Webacy observations, including cache hits. */
+  webacyEvidence?: WebacyEvidence;
   riskScore: number | null;
   riskLevel: "low" | "medium" | "high" | "critical";
   riskFlags: string[];
@@ -533,7 +535,6 @@ export async function scanSolanaTokenLive(
     throw new Error(`Invalid Solana mint address: ${mint}`);
   }
 
-  const dataSources: string[] = [];
   const fetchImpl = options.fetchImpl ?? fetch;
   const webacyKey =
     options.webacyApiKey === undefined
@@ -544,7 +545,7 @@ export async function scanSolanaTokenLive(
     process.env["SOLANA_RPC_URL"] ||
     "https://api.mainnet-beta.solana.com";
   const webacyRequest = webacyKey
-    ? fetchWebacyScanMetrics(mint, webacyKey, fetchImpl, options.includeWebacyDetails)
+    ? fetchWebacyScanMetrics(mint, webacyKey, fetchImpl, options.includeWebacyDetails, options.freshEntry)
     : (recordOperationSignal(
         "webacy",
         false,
@@ -558,6 +559,7 @@ export async function scanSolanaTokenLive(
         deployerAddress: null,
         totalEffectiveFeePct: null,
         error: "API key not configured",
+        evidence: undefined,
       }));
 
   const [
@@ -565,7 +567,7 @@ export async function scanSolanaTokenLive(
     links,
     rugData,
     top10RpcPct,
-    webacyResult,
+    rawWebacyResult,
   ] = await Promise.all([
     quotesFor([mint], fetchImpl, options.freshEntry ? "entry" : "scan"),
     scanLinks(mint, fetchImpl),
@@ -580,165 +582,225 @@ export async function scanSolanaTokenLive(
     webacyRequest,
   ]);
 
-  const topPair = markets.get(mint);
-  if (!topPair?.liquidityUsd) throw new Error("No priced Solana pool with verified liquidity for " + mint);
-  dataSources.push(topPair.source);
-  const { priceUsd, liquidityUsd } = topPair;
+  const foundPair = markets.get(mint);
+  if (!foundPair?.liquidityUsd) throw new Error("No priced Solana pool with verified liquidity for " + mint);
+
+  const topPair = foundPair;
+  const priceUsd = topPair.priceUsd;
+  const liquidityUsd: number = foundPair.liquidityUsd;
   const marketCapUsd = topPair.marketCap ?? topPair.fdv ?? 0;
   const fdvUsd = topPair.fdv ?? null;
 
-  const riskFlags: string[] = [];
-  let riskScore: number | null = null;
-  // Missing authority evidence is unknown, never a positive safety claim.
-  let mintAuthorityRevoked: boolean | null = null;
-  let freezeAuthorityRevoked: boolean | null = null;
-  let lpBurnedPct: number | null = null;
-  const bondingCurvePool = null;
-  const solanaTrackerMetrics = webacyResult.metrics;
+  // All other providers have completed. Keep their independent evidence in this
+  // in-process closure so subsequent Submit waits can rederive fields rather
+  // than repurpose stale Webacy values or relabel the market quote time.
+  const fetchedAt = new Date().toISOString();
+  function buildScan(now: number, strictEntry: boolean): LiveTokenAnalytics {
+    const webacyResult = expireWebacyResult(rawWebacyResult, strictEntry, now);
+    const dataSources: string[] = [topPair!.source];
+    const riskFlags: string[] = [];
+    let riskScore: number | null = null;
+    // Missing authority evidence is unknown, never a positive safety claim.
+    let mintAuthorityRevoked: boolean | null = null;
+    let freezeAuthorityRevoked: boolean | null = null;
+    let lpBurnedPct: number | null = null;
+    const bondingCurvePool = null;
+    const solanaTrackerMetrics = webacyResult.metrics;
 
-  if (rugData) {
-    dataSources.push("rugcheck");
-    if (typeof rugData.score_normalised === "number") {
-      riskScore = Math.round(rugData.score_normalised);
-    } else if (typeof rugData.score === "number") {
-      riskScore = Math.min(100, Math.round(rugData.score / 50));
+    if (rugData) {
+      dataSources.push("rugcheck");
+      if (typeof rugData.score_normalised === "number") {
+        riskScore = Math.round(rugData.score_normalised);
+      } else if (typeof rugData.score === "number") {
+        riskScore = Math.min(100, Math.round(rugData.score / 50));
+      }
+      if (typeof rugData.lpLockedPct === "number") {
+        lpBurnedPct = Number(rugData.lpLockedPct.toFixed(1));
+      }
+      for (const r of rugData.risks ?? []) {
+        const label = r.name || r.description;
+        if (!label) continue;
+        riskFlags.push(label);
+        const lower = label.toLowerCase();
+        if (lower.includes("mint authority")) mintAuthorityRevoked = false;
+        if (lower.includes("freeze authority")) freezeAuthorityRevoked = false;
+      }
     }
-    if (typeof rugData.lpLockedPct === "number") {
-      lpBurnedPct = Number(rugData.lpLockedPct.toFixed(1));
+
+    if (top10RpcPct !== null) {
+      dataSources.push("solana-rpc");
     }
-    for (const r of rugData.risks ?? []) {
-      const label = r.name || r.description;
-      if (!label) continue;
-      riskFlags.push(label);
-      const lower = label.toLowerCase();
-      if (lower.includes("mint authority")) mintAuthorityRevoked = false;
-      if (lower.includes("freeze authority")) freezeAuthorityRevoked = false;
+
+    if (webacyResult.metrics) {
+      dataSources.push("webacy");
     }
-  }
+    if (webacyResult.mintable !== null) {
+      mintAuthorityRevoked = !webacyResult.mintable;
+    }
+    if (webacyResult.freezable !== null) {
+      freezeAuthorityRevoked = !webacyResult.freezable;
+    }
+    const top10HolderPct = webacyResult.top10HolderPct ?? top10RpcPct;
+    if (
+      top10HolderPct !== null &&
+      top10HolderPct > 35 &&
+      !riskFlags.some((f) => f.toLowerCase().includes("holder"))
+    ) {
+      riskFlags.push(`Top 10 holders own ${top10HolderPct}%`);
+    }
 
-  if (top10RpcPct !== null) {
-    dataSources.push("solana-rpc");
-  }
+    const buySellTaxes = webacyResult.metrics?.buySellTaxes ?? null;
+    const hasBuySellTaxSignal =
+      buySellTaxes !== null &&
+      (buySellTaxes.hasBuyTax === true ||
+        buySellTaxes.hasSellTax === true ||
+        buySellTaxes.hasTransferTax === true ||
+        buySellTaxes.buyTaxPct !== null ||
+        buySellTaxes.sellTaxPct !== null ||
+        buySellTaxes.transferTaxPct !== null);
+    if (hasBuySellTaxSignal && buySellTaxes !== null) {
+      const taxPct =
+        buySellTaxes.buyTaxPct ??
+        buySellTaxes.sellTaxPct ??
+        buySellTaxes.transferTaxPct;
+      riskFlags.push(
+        taxPct !== null && taxPct !== undefined
+          ? `Buy/sell tax ${taxPct}%`
+          : "Token has buy/sell/transfer tax",
+      );
+    }
+    if (liquidityUsd < 15_000) {
+      riskFlags.push(`Low liquidity (${formatCompactUsd(liquidityUsd)})`);
+    }
 
-  if (webacyResult.metrics) {
-    dataSources.push("webacy");
-  }
-  if (webacyResult.mintable !== null) {
-    mintAuthorityRevoked = !webacyResult.mintable;
-  }
-  if (webacyResult.freezable !== null) {
-    freezeAuthorityRevoked = !webacyResult.freezable;
-  }
-  const top10HolderPct = webacyResult.top10HolderPct ?? top10RpcPct;
-  if (
-    top10HolderPct !== null &&
-    top10HolderPct > 35 &&
-    !riskFlags.some((f) => f.toLowerCase().includes("holder"))
-  ) {
-    riskFlags.push(`Top 10 holders own ${top10HolderPct}%`);
-  }
+    const analyticsWarnings: string[] = [];
+    if (!webacyKey) {
+      analyticsWarnings.push("Webacy API key is not configured");
+    } else if (webacyResult.error || !webacyResult.metrics) {
+      analyticsWarnings.push(
+        `Webacy metrics unavailable (${webacyResult.error ?? "no data"})`,
+      );
+    }
 
-  const buySellTaxes = webacyResult.metrics?.buySellTaxes ?? null;
-  const hasBuySellTaxSignal =
-    buySellTaxes !== null &&
-    (buySellTaxes.hasBuyTax === true ||
-      buySellTaxes.hasSellTax === true ||
-      buySellTaxes.hasTransferTax === true ||
-      buySellTaxes.buyTaxPct !== null ||
-      buySellTaxes.sellTaxPct !== null ||
-      buySellTaxes.transferTaxPct !== null);
-  if (hasBuySellTaxSignal && buySellTaxes !== null) {
-    const taxPct =
-      buySellTaxes.buyTaxPct ??
-      buySellTaxes.sellTaxPct ??
-      buySellTaxes.transferTaxPct;
-    riskFlags.push(
-      taxPct !== null && taxPct !== undefined
-        ? `Buy/sell tax ${taxPct}%`
-        : "Token has buy/sell/transfer tax",
-    );
-  }
-  if (liquidityUsd < 15_000) {
-    riskFlags.push(`Low liquidity (${formatCompactUsd(liquidityUsd)})`);
-  }
+    const isPumpFun =
+      mint.toLowerCase().endsWith("pump") ||
+      (topPair.dexId?.toLowerCase().includes("pump") ?? false);
 
-  const analyticsWarnings: string[] = [];
-  if (!webacyKey) {
-    analyticsWarnings.push("Webacy API key is not configured");
-  } else if (webacyResult.error || !webacyResult.metrics) {
-    analyticsWarnings.push(
-      `Webacy metrics unavailable (${webacyResult.error ?? "no data"})`,
-    );
-  }
+    const { twitter, telegram, website } = links ?? {};
+    const riskLevel = deriveRiskLevel(riskScore, riskFlags, liquidityUsd);
 
-  const isPumpFun =
-    mint.toLowerCase().endsWith("pump") ||
-    (topPair.dexId?.toLowerCase().includes("pump") ?? false);
-
-  const { twitter, telegram, website } = links ?? {};
-  const riskLevel = deriveRiskLevel(riskScore, riskFlags, liquidityUsd);
-
-  return {
-    mint,
-    symbol: topPair.symbol || "UNKNOWN",
-    name: topPair.name || "Unknown Token",
-    pairAddress: topPair.pairAddress ?? null,
-    dexId: topPair.dexId ?? null,
-    priceUsd,
-    marketCapUsd,
-    fdvUsd,
-    liquidityUsd,
-    volume5mUsd: Number(topPair.volume?.m5 ?? 0),
-    volume1hUsd: Number(topPair.volume?.h1 ?? 0),
-    volume6hUsd: Number(topPair.volume?.h6 ?? 0),
-    volume24hUsd: Number(topPair.volume?.h24 ?? 0),
-    priceChange5m: Number(topPair.priceChange?.m5 ?? 0),
-    priceChange1h: Number(topPair.priceChange?.h1 ?? 0),
-    priceChange6h: Number(topPair.priceChange?.h6 ?? 0),
-    priceChange24h: Number(topPair.priceChange?.h24 ?? 0),
-    buys5m: topPair.txns?.m5?.buys ?? null,
-    sells5m: topPair.txns?.m5?.sells ?? null,
-    buys24h: Number(topPair.txns?.h24?.buys ?? 0),
-    sells24h: Number(topPair.txns?.h24?.sells ?? 0),
-    top10HolderPct,
-    solanaTrackerMetrics,
-    analyticsWarning:
-      analyticsWarnings.length > 0
-        ? `⚠️ ${analyticsWarnings.join("; ")}.`
+    return {
+      mint,
+      symbol: topPair.symbol || "UNKNOWN",
+      name: topPair.name || "Unknown Token",
+      pairAddress: topPair.pairAddress ?? null,
+      dexId: topPair.dexId ?? null,
+      priceUsd,
+      marketCapUsd,
+      fdvUsd,
+      liquidityUsd,
+      volume5mUsd: Number(topPair.volume?.m5 ?? 0),
+      volume1hUsd: Number(topPair.volume?.h1 ?? 0),
+      volume6hUsd: Number(topPair.volume?.h6 ?? 0),
+      volume24hUsd: Number(topPair.volume?.h24 ?? 0),
+      priceChange5m: Number(topPair.priceChange?.m5 ?? 0),
+      priceChange1h: Number(topPair.priceChange?.h1 ?? 0),
+      priceChange6h: Number(topPair.priceChange?.h6 ?? 0),
+      priceChange24h: Number(topPair.priceChange?.h24 ?? 0),
+      buys5m: topPair.txns?.m5?.buys ?? null,
+      sells5m: topPair.txns?.m5?.sells ?? null,
+      buys24h: Number(topPair.txns?.h24?.buys ?? 0),
+      sells24h: Number(topPair.txns?.h24?.sells ?? 0),
+      top10HolderPct,
+      solanaTrackerMetrics,
+      webacyEvidence: webacyResult.evidence,
+      analyticsWarning:
+        analyticsWarnings.length > 0
+          ? `⚠️ ${analyticsWarnings.join("; ")}.`
+          : null,
+      riskScore,
+      riskLevel,
+      riskFlags: Array.from(new Set(riskFlags)),
+      mintAuthorityRevoked,
+      freezeAuthorityRevoked,
+      lpBurnedPct,
+      deployerAddress: webacyResult.deployerAddress,
+      totalEffectiveFeePct: webacyResult.totalEffectiveFeePct,
+      isPumpFun,
+      pairCreatedAt: topPair.pairCreatedAt
+        ? new Date(topPair.pairCreatedAt).toISOString()
         : null,
-    riskScore,
-    riskLevel,
-    riskFlags: Array.from(new Set(riskFlags)),
-    mintAuthorityRevoked,
-    freezeAuthorityRevoked,
-    lpBurnedPct,
-    deployerAddress: webacyResult.deployerAddress,
-    totalEffectiveFeePct: webacyResult.totalEffectiveFeePct,
-    isPumpFun,
-    pairCreatedAt: topPair.pairCreatedAt
-      ? new Date(topPair.pairCreatedAt).toISOString()
-      : null,
-    oldestPairCreatedAt: null,
-    tokenCreatedAt: null,
-    bondingCurvePool,
-    imageUrl: topPair.imageUrl || null,
-    fallbackImageUrl: topPair.imageUrl || null,
-    links: {
-      chart: topPair.pairAddress ? `https://www.geckoterminal.com/solana/pools/${topPair.pairAddress}` : `https://www.geckoterminal.com/solana/tokens/${mint}`,
-      birdeye: `https://birdeye.so/token/${encodeURIComponent(mint)}?chain=solana`,
-      solscan: `https://solscan.io/token/${encodeURIComponent(mint)}`,
-      rugcheck: `https://rugcheck.xyz/tokens/${encodeURIComponent(mint)}`,
-      pumpfun: `https://pump.fun/coin/${encodeURIComponent(mint)}`,
-      photon: `https://photon-sol.tinyastro.io/en/lp/${encodeURIComponent(mint)}`,
-      ...(website ? { website } : {}),
-      ...(twitter ? { twitter } : {}),
-      ...(telegram ? { telegram } : {}),
-    },
-    dataSources,
-    quoteRequestedAtMs: topPair.requestedAtMs,
-    marketCapBasis: topPair.marketCap ? "market_cap" : topPair.fdv ? "fdv" : "unknown",
-    fetchedAt: new Date().toISOString(),
-  };
+      oldestPairCreatedAt: null,
+      tokenCreatedAt: null,
+      bondingCurvePool,
+      imageUrl: topPair.imageUrl || null,
+      fallbackImageUrl: topPair.imageUrl || null,
+      links: {
+        chart: topPair.pairAddress ? `https://www.geckoterminal.com/solana/pools/${topPair.pairAddress}` : `https://www.geckoterminal.com/solana/tokens/${mint}`,
+        birdeye: `https://birdeye.so/token/${encodeURIComponent(mint)}?chain=solana`,
+        solscan: `https://solscan.io/token/${encodeURIComponent(mint)}`,
+        rugcheck: `https://rugcheck.xyz/tokens/${encodeURIComponent(mint)}`,
+        pumpfun: `https://pump.fun/coin/${encodeURIComponent(mint)}`,
+        photon: `https://photon-sol.tinyastro.io/en/lp/${encodeURIComponent(mint)}`,
+        ...(website ? { website } : {}),
+        ...(twitter ? { twitter } : {}),
+        ...(telegram ? { telegram } : {}),
+      },
+      dataSources,
+      quoteRequestedAtMs: topPair.requestedAtMs,
+      marketCapBasis: topPair.marketCap ? "market_cap" : topPair.fdv ? "fdv" : "unknown",
+      fetchedAt,
+    };
+  }
+  const scan = buildScan(Date.parse(fetchedAt), options.freshEntry === true);
+  scanBuilders.set(scan, buildScan);
+  return revalidateScanWebacy(scan, Date.now(), options.freshEntry === true);
+}
+
+// A weak map is deliberately not serialized into snapshots, and only retains
+// raw independent provider data while the caller holds the freshly-built scan.
+const scanBuilders = new WeakMap<LiveTokenAnalytics, (now: number, strictEntry: boolean) => LiveTokenAnalytics>();
+export function revalidateScanWebacy(scan: LiveTokenAnalytics, now = Date.now(), freshEntry = true): LiveTokenAnalytics {
+  const expired = webacyExpiry(scan.webacyEvidence, freshEntry, now);
+  if (!expired.lite && !expired.holders && !expired.history) {
+    if (scan.webacyEvidence && Object.values(scan.webacyEvidence).every(at => at === null) &&
+      (scan.solanaTrackerMetrics !== null || scan.dataSources.includes("webacy"))) {
+      return { ...scan, solanaTrackerMetrics: null, dataSources: scan.dataSources.filter(source => source !== "webacy") };
+    }
+    return scan;
+  }
+  const builder = scanBuilders.get(scan);
+  if (builder) {
+    const refreshed = builder(now, freshEntry);
+    scanBuilders.set(refreshed, builder);
+    return refreshed;
+  }
+  // A deserialized scan has lost field-source provenance. Be conservative rather
+  // than retaining a possibly positive authority/risk claim after expiration.
+  const evidence = { ...scan.webacyEvidence! };
+  const metrics = scan.solanaTrackerMetrics ? { ...scan.solanaTrackerMetrics } : null;
+  if (expired.holders) evidence.holderAnalysis = null;
+  if (expired.history) evidence.tokenHistory = null;
+  if (expired.lite) {
+    evidence.tradingLite = null;
+    const riskFlags = scan.riskFlags.filter(flag => !/^Top 10 holders own |^Buy\/sell tax |^Token has buy\/sell\/transfer tax$/.test(flag));
+    return { ...scan, webacyEvidence: { tradingLite: null, holderAnalysis: null, tokenHistory: null },
+      solanaTrackerMetrics: null, top10HolderPct: null, mintAuthorityRevoked: null, freezeAuthorityRevoked: null,
+      deployerAddress: null, totalEffectiveFeePct: null, riskFlags,
+      riskLevel: deriveRiskLevel(scan.riskScore, riskFlags, scan.liquidityUsd),
+      dataSources: scan.dataSources.filter(source => source !== "webacy"),
+      analyticsWarning: "⚠️ Webacy metrics unavailable (Webacy evidence expired)." };
+  }
+  if (metrics) {
+    if (expired.holders) Object.assign(metrics, { earlyBuyers: null, earlyHoldingPct: null, earlyRetention: null });
+    if (expired.history) metrics.webacyRisk = null;
+  }
+  if (Object.values(evidence).every(at => at === null)) {
+    return { ...scan, webacyEvidence: evidence, solanaTrackerMetrics: null,
+      dataSources: scan.dataSources.filter(source => source !== "webacy"),
+      analyticsWarning: scan.analyticsWarning ?? "⚠️ Webacy metrics unavailable (Webacy evidence expired)." };
+  }
+  return { ...scan, webacyEvidence: evidence, solanaTrackerMetrics: metrics };
 }
 
 export function buildScannerEmbed(
