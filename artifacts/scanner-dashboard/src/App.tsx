@@ -28,6 +28,7 @@ import DashboardSummary from "./DashboardSummary";
 import { workspaceAccess } from "./workspaceAccess";
 import MyPositions from "./MyPositions";
 import VaultMeter from "./VaultMeter";
+import DocumentLinks from "./DocumentLinks";
 import type {
   CalloutFeedEntry,
   LeaderboardEntry,
@@ -700,6 +701,7 @@ export default function App() {
         )}
         {discord && activeTab === "guilds" && <GuildsPanel role={role} />}
       </main>
+      <footer className="document-footer"><DocumentLinks /></footer>
     </div>
   );
 }

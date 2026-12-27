@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Moon, Pause, Play, Send, Sun } from "lucide-react";
 import GlimmeringBillsStage from "./GlimmeringBillsStage";
 import VaultMeter from "./VaultMeter";
+import DocumentLinks from "./DocumentLinks";
 import "./lander.css";
 
 const DISCORD_URL =
@@ -617,7 +618,7 @@ export default function LandingPage() {
           <p className="note">
             Coins are risky, and a scan can&apos;t catch everything. Nothing here is financial advice.
           </p>
-          <a href="/rules.html" data-testid="link-rules-footer">Caller rules</a>
+          <DocumentLinks />
           <a href={X_URL} target="_blank" rel="noopener noreferrer" data-testid="link-x">
             <XIcon />
             @scannycash

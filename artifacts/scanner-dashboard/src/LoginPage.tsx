@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, Moon, Sun, Wallet } from "lucide-react";
 import { DiscordIcon } from "./LandingPage";
+import DocumentLinks from "./DocumentLinks";
 import "./lander.css";
 
 export interface LoginPageProps {
@@ -95,6 +96,7 @@ export default function LoginPage({
             </button>
           </div>
         </main>
+        <footer className="document-footer"><DocumentLinks /></footer>
       </div>
     </div>
   );
