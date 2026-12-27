@@ -1,4 +1,5 @@
 import { discordHelpMessage, readDiscordCommandMenu, syncDiscordCommandMenu } from "./discordCommandMenu";
+import { createDiscordGuildCommandQueue, syncDiscordGuildCommandMenu } from "./discordGuildCommandMenu";
 import { invalidEntry } from "./entryReview";
 import {
   ActionRowBuilder,
@@ -1919,6 +1920,30 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
     const rest = new REST({ version: "10" }).setToken(token);
     const definitions = SLASH_COMMANDS.map(command => command.toJSON());
     let commandIds = new Map<string, string>();
+    const guildCommandIds = new Map<string, ReadonlyMap<string, string>>();
+    let guildSyncReady = false;
+    const guildCommandQueue = createDiscordGuildCommandQueue({
+      isInstalled: guildId => client.isReady() && client.guilds.cache.has(guildId),
+      sync: async guildId => {
+        if (!client.isReady()) return;
+        const { ids, ...result } = await syncDiscordGuildCommandMenu(rest, client.user.id, guildId, definitions);
+        if (!client.guilds.cache.has(guildId)) return;
+        guildCommandIds.set(guildId, ids);
+        const evidence = { guildId, ...result,
+          verifiedIds: Array.from(ids, ([name, id]) => ({ name, id })) };
+        if (result.missing.length || result.mismatched.length) {
+          logger.warn(evidence, "Discord guild command registry verification incomplete");
+        } else {
+          logger.info(evidence, "Verified Discord guild command registry");
+        }
+      },
+      onError: (guildId, error) => {
+        guildCommandIds.delete(guildId);
+        const status = (error as { status?: unknown } | null)?.status;
+        logger.warn({ guildId, status: typeof status === "number" ? status : undefined },
+          "Could not reconcile Discord guild command registry");
+      },
+    });
     let checking = false;
     let lastCheck: number | undefined;
     async function checkCommands(applicationId: string, startup: boolean) {
@@ -1977,6 +2002,8 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
           "Registered /ticket in servers with support tickets",
         );
       }
+      guildSyncReady = true;
+      void guildCommandQueue.enqueue(readyClient.guilds.cache.keys());
     });
     client.on("shardDisconnect", () => {
       botStatus = {
@@ -1991,14 +2018,17 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
       if (before.ownerId !== after.ownerId) void refreshInstalledGuilds(client).catch(err =>
         logger.warn({ err }, "Could not refresh Discord server ownership"));
     });
-    client.on("guildCreate", () => {
+    client.on("guildCreate", guild => {
       logger.info({ guilds: client.guilds.cache.size }, "Discord server joined");
       if (client.isReady()) void checkCommands(client.user.id, false);
+      if (guildSyncReady) void guildCommandQueue.enqueue([guild.id]);
       void refreshInstalledGuilds(client).catch((err) =>
         logger.warn({ err }, "Could not refresh installed Discord servers"),
       );
     });
-    client.on("guildDelete", () => {
+    client.on("guildDelete", guild => {
+      guildCommandQueue.forget(guild.id);
+      guildCommandIds.delete(guild.id);
       void refreshInstalledGuilds(client).catch((err) =>
         logger.warn({ err }, "Could not refresh installed Discord servers"),
       );
@@ -2011,6 +2041,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
         lastError: null,
       };
       recordOperationSignal("discord", true);
+      if (guildSyncReady) void guildCommandQueue.enqueue(client.guilds.cache.keys());
     });
 
     client.on("interactionCreate", async (interaction) => {
@@ -2046,7 +2077,11 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
       if ((mention && mention[1] === client.user?.id) || (dm && /^[!/]?(?:help|commands|start)$/i.test(input))) {
         // A plain response needs no embed permissions. Never treat help as a
         // token scan, and do not repeat the incoming text or ping the sender.
-        const content = discordHelpMessage(commandIds);
+        // Server mentions must target verified local IDs, not a global
+        // command that a particular member's picker may not expose.
+        const content = discordHelpMessage(message.guildId
+          ? guildCommandIds.get(message.guildId) ?? new Map()
+          : commandIds);
         try {
           await message.reply({ content, allowedMentions: { parse: [], repliedUser: false } });
         } catch {
