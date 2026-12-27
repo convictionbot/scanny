@@ -385,3 +385,110 @@ describe("quote cooldowns and in-flight sharing", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("prospective direct pool entry evidence", () => {
+  const pool = "A".repeat(32), different = "B".repeat(32);
+  const fdv = (id=mint, pair=pool, asQuote=false) => {
+    const body=marketFixture(id,1,1000,pair,asQuote);
+    const attrs=body.data[0]!.attributes as Record<string,unknown>;
+    delete attrs.market_cap_usd; attrs.fdv_usd="8000";
+    return body;
+  };
+  const direct = (id=mint, pair=pool) => {
+    const row=marketFixture(id,2,2000,pair).included[0]!;
+    Object.assign(row.attributes,{market_cap_usd:"12000",fdv_usd:"15000"});
+    return row;
+  };
+  it("uses a fresh direct provider pool response on Submit only, exact base identity and true cap", async()=>{
+    const calls:string[]=[];
+    const fetcher:typeof fetch=async url=>{
+      calls.push(String(url));
+      return Response.json(String(url).includes("/pools/multi/")?{data:[direct()]}:fdv());
+    };
+    const preview=(await quotesFor([mint],fetcher,"scan")).get(mint)!;
+    expect(preview).toMatchObject({source:"geckoterminal",pairAddress:pool,priceUsd:1,fdv:8000});
+    expect(preview.marketCap).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    const entry=(await quotesFor([mint],fetcher,"entry")).get(mint)!;
+    expect(entry).toMatchObject({source:"geckoterminal",pairAddress:pool,priceUsd:2,liquidityUsd:2000,marketCap:12000,fdv:15000});
+    expect(entry.requestedAtMs).toBeGreaterThanOrEqual(preview.requestedAtMs);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toContain("/pools/multi/"+pool);
+    expect(calls.every(c=>!c.includes("api.jup.ag"))).toBe(true);
+  });
+
+  it.each([
+    ["wrong pool",[direct(mint,different)]],
+    ["wrong base",[direct("N".repeat(32))]],
+    ["duplicate",[direct(),direct()]],
+    ["missing cap",[{...direct(),attributes:{...direct().attributes,market_cap_usd:null}}]],
+    ["missing price",[{...direct(),attributes:{...direct().attributes,base_token_price_usd:null}}]],
+    ["wrong DEX",[{...direct(),relationships:{...direct().relationships,dex:{data:{id:"pump-fun"}}}}]],
+  ])("retains the original FDV quote when direct response has %s",async(_reason,rows)=>{
+    const fetcher:typeof fetch=async url=>Response.json(String(url).includes("/pools/multi/")?{data:rows}:fdv());
+    const entry=(await quotesFor([mint],fetcher,"entry")).get(mint)!;
+    expect(entry).toMatchObject({source:"geckoterminal",pairAddress:pool,priceUsd:1,liquidityUsd:1000,fdv:8000});
+    expect(entry.marketCap).toBeUndefined();
+  });
+
+  it("does not look up quote-side or already comparable entries",async()=>{
+    const calls:string[]=[];
+    const quoteMint="N".repeat(32);
+    const valid=marketFixture(mint,3,3000,pool);
+    const quoteSide=fdv(quoteMint,different,true);
+    const fetcher:typeof fetch=async url=>{
+      calls.push(String(url));
+      return Response.json({data:[...valid.data,...quoteSide.data],included:[...valid.included,...quoteSide.included]});
+    };
+    const result=await quotesFor([mint,quoteMint],fetcher,"entry");
+    expect(calls).toHaveLength(1);
+    expect(result.get(mint)?.marketCap).toBe(100000);
+    expect(result.get(quoteMint)?.marketCap).toBeUndefined();
+  });
+
+  it("drops late direct receipt, does not retry or queue, and paces the optional lane",async()=>{
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-27T00:00:00Z"));
+    try{
+      const start=Date.now(), calls:string[]=[];
+      const fetcher:typeof fetch=async url=>{
+        calls.push(String(url));
+        if(!String(url).includes("/pools/multi/"))return Response.json(fdv());
+        await new Promise(resolve=>setTimeout(resolve,4001));
+        return Response.json({data:[direct()]});
+      };
+      const first=quotesFor([mint],fetcher,"entry");
+      await vi.advanceTimersByTimeAsync(4002);
+      const entry=(await first).get(mint)!;
+      expect(entry.marketCap).toBeUndefined();
+      expect(entry.requestedAtMs).toBe(start);
+      expect(+entry.receivedAt).toBe(start);
+      expect((await quotesFor([mint],fetcher,"entry")).get(mint)?.marketCap).toBeUndefined();
+      expect(calls.filter(c=>c.includes("/pools/multi/"))).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const later=quotesFor([mint],fetcher,"entry");
+      await vi.advanceTimersByTimeAsync(4002);
+      expect((await later).get(mint)?.marketCap).toBeUndefined();
+      expect(calls.filter(c=>c.includes("/pools/multi/"))).toHaveLength(2);
+    }finally{vi.useRealTimers();}
+  });
+
+  it("if already past its absolute deadline, dispatches no lookup",async()=>{
+    const {fetchBoundEntryPools}=await import("../services/geckoMarket");
+    const pending=parseMarkets(fdv(),[mint]).get(mint)!;
+    const transport=vi.fn(async()=>Response.json({data:[direct()]}));
+    expect((await fetchBoundEntryPools([pending],Date.now()-1,transport)).size).toBe(0);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("uses Jupiter only as existing token-reference fallback, never verified pool evidence",async()=>{
+    const {quoteQuality}=await import("../services/callOutcomeTracker");
+    const fetcher:typeof fetch=async url=>String(url).includes("api.jup.ag")
+      ? Response.json([{id:mint,usdPrice:2,liquidity:2000,mcap:12000,graduatedPool:pool}])
+      : new Response(null,{status:503});
+    const entry=(await quotesFor([mint],fetcher,"entry")).get(mint)!;
+    expect(entry).toMatchObject({source:"jupiter",pairAddress:pool,marketCap:12000});
+    const later=(await fetchBatchTokenQuotes([mint],fetcher)).get(mint)!;
+    expect(quoteQuality({source:"jupiter",pairAddress:pool,marketCapBasis:"market_cap"},later)).toBe("unbound_token_quote");
+  });
+});

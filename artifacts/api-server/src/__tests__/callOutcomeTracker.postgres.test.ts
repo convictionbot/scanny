@@ -22,14 +22,14 @@ it.skipIf(!url)("retries priced provider and pool diagnostics only until recover
         insert into calls(id, caller_id, guild_id, mint, entry_price_usd, entry_market_cap_usd,
           ath_price_usd, ath_market_cap_usd, ath_multiplier, called_at)
         select i, 7, 'guild', repeat('M',32), 1, 100000, 1, 100000, 1,
-          timestamp '2026-01-01 00:15:00' - case when i=4 then interval '14 min 30 sec' else interval '5 min' end
-        from generate_series(1,4) i;
+          timestamp '2026-01-01 00:15:00' - case when i=4 then interval '14 min 30 sec' when i=5 then interval '4 min' else interval '5 min' end
+        from generate_series(1,5) i;
         insert into call_previews select id from calls;
         insert into token_scans(id, guild_id, mint, pair_address, scanned_at, price_usd, market_cap_usd, liquidity_usd, raw_snapshot)
         select id, guild_id, mint, repeat(case when id in (1,4) then 'A' else 'B' end,32),
           called_at, entry_price_usd, entry_market_cap_usd, 500,
           jsonb_build_object('marketCapBasis','market_cap','_botContext',jsonb_build_object('entryCallId',id),
-            'dataSources',jsonb_build_array(case when id=2 then 'jupiter' else 'geckoterminal' end))
+            'dataSources',jsonb_build_array(case when id in (2,5) then 'jupiter' else 'geckoterminal' end))
         from calls;
       `);
       const mint = "M".repeat(32);
@@ -62,13 +62,16 @@ it.skipIf(!url)("retries priced provider and pool diagnostics only until recover
       vi.setSystemTime(start + 60_000);
       recovered = true;
       price = 1.2;
-      // Two recovered 5m quotes, plus the fourth call's first 15m quote.
+      // One verified Gecko recovery, the fourth call's first 15m quote,
+      // and the fifth call's unbound token-level reference. The old Jupiter
+      // source-mismatch mark remains untouched rather than being rewritten.
       expect((await pollCallOutcomesOnce()).snapshotsRecorded).toBe(3);
       const fixed = await marks();
       expect(fixed).toEqual([
         { call_id: 1, quote_quality: "verified", return_multiple: 1.2 },
-        { call_id: 2, quote_quality: "verified", return_multiple: 1.2 },
+        first[1],
         first[2], first[3],
+        { call_id: 5, quote_quality: "unbound_token_quote", return_multiple: 1.2 },
       ]);
       vi.setSystemTime(start + 120_000);
       price = 1.3;

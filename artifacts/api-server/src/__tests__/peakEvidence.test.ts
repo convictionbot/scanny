@@ -134,7 +134,8 @@ describe.each(["geckoterminal", "jupiter"] as const)("shared %s preview", source
       .mockReturnValueOnce({ from: () => ({ where: async () => [] }) })
       .mockReturnValue({ from: () => ({ where: () => ({ limit: async () => [] }) }) });
     db.update.mockReturnValue({ set: () => ({ where: async () => [] }) });
-    db.insert.mockReturnValue({ values: () => ({ onConflictDoUpdate: () => ({ returning: async () => [{ id: 1 }] }) }) });
+    const inserted = vi.fn(() => ({ onConflictDoUpdate: () => ({ returning: async () => [{ id: 1 }] }) }));
+    db.insert.mockReturnValue({ values: inserted });
     try {
       const preview = marketData.quotesFor([mint], fetch, "scan");
       await vi.advanceTimersByTimeAsync(100);
@@ -148,8 +149,12 @@ describe.each(["geckoterminal", "jupiter"] as const)("shared %s preview", source
       expect(dispatched).toHaveLength(1);
       expect(scan.quoteRequestedAtMs).toBe(dispatched[0]);
       expect(result.snapshotsRecorded).toBe(Number(checkpoint));
-      expect(db.update).toHaveBeenCalledTimes(Number(peak));
-      expect(db.insert.mock.calls.filter(([table]) => table === callPeakObservationsTable)).toHaveLength(Number(peak));
+      const verifiedPeak = source === "geckoterminal" && peak;
+      expect(db.update).toHaveBeenCalledTimes(Number(verifiedPeak));
+      expect(db.insert.mock.calls.filter(([table]) => table === callPeakObservationsTable)).toHaveLength(Number(verifiedPeak));
+      if (source === "jupiter" && checkpoint) {
+        expect(inserted).toHaveBeenCalledWith(expect.objectContaining({quoteQuality:"unbound_token_quote"}));
+      }
     } finally {
       release();
       vi.useRealTimers();
@@ -253,5 +258,6 @@ it("does not score a changed pool, basis, unsupported price or fallback provider
   expect(quoteQuality(entry, { ...quote, marketCapBasis: "fdv" })).toBe("unsupported_basis");
   expect(quoteQuality({ ...entry, marketCapBasis: "fdv" }, quote)).toBe("unsupported_basis");
   expect(quoteQuality(entry, { ...quote, source: "jupiter" })).toBe("source_mismatch");
+  expect(quoteQuality({ ...entry, source: "jupiter" }, { ...quote, source: "jupiter" })).toBe("unbound_token_quote");
   expect(quoteQuality(entry, { ...quote, liquidityUsd: 0 })).toBe("unexecutable");
 });

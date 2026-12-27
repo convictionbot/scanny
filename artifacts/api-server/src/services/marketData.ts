@@ -1,5 +1,5 @@
 import { quoteCooldown } from "./quoteCooldown";
-import { fetchMarkets, geckoCooldown, type Market, tokenLinks } from "./geckoMarket";
+import { fetchMarkets, fetchBoundEntryPools, geckoCooldown, type Market, tokenLinks } from "./geckoMarket";
 import { recordOperationSignal } from "./operationsHealth";
 
 type Stats = { buyVolume?: number; sellVolume?: number; numBuys?: number; numSells?: number; priceChange?: number };
@@ -165,9 +165,24 @@ export async function quotesFor(
   for (let i = 0; i < unique.length; i += 30) {
     const batch = unique.slice(i, i + 30);
     try {
-      if (purpose === "scan" || purpose === "entry") {
-        const freshEntry = purpose === "entry";
-        collect(await geckoBatch(batch, fetcher, freshEntry).catch(() => jupiterBatch(batch, fetcher, freshEntry)));
+      if (purpose === "entry") {
+        let primary: Quote[];
+        try { primary = await geckoBatch(batch, fetcher, true); }
+        catch { collect(await jupiterBatch(batch, fetcher, true)); continue; }
+        collect(primary);
+        // Only a direct same-pool provider response can improve the missing
+        // cap evidence. A Jupiter token-global quote is not a pool-specific
+        // replacement, even if its reported graduatedPool equals the pool.
+        const candidates = primary.flatMap(item =>
+          item.pairAddress && quotes.has(item.mint) ? [{ ...item, pairAddress: item.pairAddress }] : []);
+        const deadlineMs = Date.now() + 4000;
+        for (const [mint, quote] of await fetchBoundEntryPools(candidates, deadlineMs, fetcher)) {
+          if (+quote.receivedAt > deadlineMs || quote.requestedAtMs >= deadlineMs) continue;
+          quotes.set(mint, { ...quote.market, source: "geckoterminal",
+            requestedAtMs: quote.requestedAtMs, receivedAt: quote.receivedAt });
+        }
+      } else if (purpose === "scan") {
+        collect(await geckoBatch(batch, fetcher).catch(() => jupiterBatch(batch, fetcher)));
       } else {
         try {
           collect(await jupiterBatch(batch, fetcher));

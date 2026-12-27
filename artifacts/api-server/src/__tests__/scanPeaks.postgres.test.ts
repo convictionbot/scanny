@@ -41,6 +41,18 @@ it.skipIf(!testUrl)("recovers a missed liquid peak exactly once without changing
             'marketCapBasis',case when i=10 then 'fdv' else 'market_cap' end,
             'dataSources',case when i=7 then '["jupiter"]'::jsonb when i=11 then '[]'::jsonb else '["geckoterminal"]'::jsonb end)
         from calls cross join generate_series(2,11) i where id=638;
+        -- Same Jupiter reported pool on a later token-level scan must not
+        -- create a new verified market-cap peak for this submitted call.
+        insert into token_scans(id, guild_id, mint, pair_address, scanned_at, price_usd,
+          market_cap_usd, liquidity_usd, raw_snapshot)
+        select 12, guild_id, mint, repeat('J',32), called_at, entry_price_usd, entry_market_cap_usd,
+          4908.55, '{"dataSources":["jupiter"],"marketCapBasis":"market_cap","_botContext":{"entryCallId":639}}'
+          from calls where id=639;
+        insert into token_scans(id, guild_id, mint, pair_address, scanned_at, price_usd,
+          market_cap_usd, liquidity_usd, raw_snapshot)
+        select 13, guild_id, mint, repeat('J',32), called_at+interval '97.09 seconds', 0.00005, 50000,
+          6795.58, jsonb_build_object('quoteRequestedAtMs',extract(epoch from called_at)*1000+94000,
+            'marketCapBasis','market_cap','dataSources','["jupiter"]'::jsonb) from calls where id=639;
       `);
       const start = new Date("2026-01-26T05:00:00Z");
       const end = new Date("2026-01-27T07:00:00Z");
