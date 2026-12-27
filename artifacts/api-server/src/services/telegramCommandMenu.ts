@@ -14,6 +14,7 @@ const commands: Command[] = [
   { command: "commands", description: "List all Scanny commands" },
   { command: "scan", description: "Scan a Solana token by contract address" },
   { command: "pnl", description: "Get a PnL card for a token or your last call" },
+  { command: "conditions", description: "Show current chain market conditions (Solana)" },
   { command: "status", description: "Check your caller status and hit rate" },
   { command: "callstatus", description: "Check your last 10 calls and reward eligibility" },
   { command: "wallet", description: "Set your payout wallet in private chat" },

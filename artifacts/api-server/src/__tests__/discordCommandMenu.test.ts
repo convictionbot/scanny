@@ -31,7 +31,7 @@ describe("Discord global slash command menu", () => {
     const rest = provider();
     expect(await syncDiscordCommandMenu(rest, application, commands)).toMatchObject({ verified: names, missing: [] });
     expect(names).toEqual(expect.arrayContaining([
-      "display", "scan", "pnl", "status", "callstatus", "wallet", "treasury", "help", "commands", "ticketpanel",
+      "display", "scan", "pnl", "conditions", "status", "callstatus", "wallet", "treasury", "help", "commands", "ticketpanel",
     ]));
     expect(names).not.toContain("ticket");
     expect(rest.put).toHaveBeenCalledExactlyOnceWith(route, { body: commands });
