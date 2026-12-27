@@ -7,6 +7,7 @@ import {
   Flame,
   RefreshCw,
   Server,
+  Send,
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
@@ -26,6 +27,7 @@ import CommunitySettings from "./CommunitySettings";
 import TradingAnalytics from "./TradingAnalytics";
 import DashboardSummary from "./DashboardSummary";
 import { workspaceAccess } from "./workspaceAccess";
+import { TELEGRAM_BOT_URL } from "./LandingPage";
 import MyPositions from "./MyPositions";
 import VaultMeter from "./VaultMeter";
 import DocumentLinks from "./DocumentLinks";
@@ -335,7 +337,13 @@ export default function App() {
             </div>
           </div>
 
-          {isTeam && <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <a href={TELEGRAM_BOT_URL} target="_blank" rel="noopener noreferrer"
+              className="scanny-btn min-h-10" data-testid="dashboard-telegram" aria-label="Open Telegram commands">
+              <Send className="h-4 w-4 text-scanny-cyan" aria-hidden="true" />
+              Telegram
+            </a>
+            {isTeam && <>
             <span className="inline-flex items-center gap-2 rounded-full border border-scanny-accent/25 bg-scanny-accent/10 px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-scanny-accent">
               <span className="scanny-live-dot" />
               Live
@@ -355,7 +363,7 @@ export default function App() {
                     telegramOnline ? "bg-scanny-accent" : "bg-scanny-faint"
                   }`}
                 />
-                Telegram
+                TG {overview ? telegramOnline ? "online" : "offline" : "unknown"}
               </span>
             </div>
             {!compact && <button
@@ -366,7 +374,8 @@ export default function App() {
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
               Refresh
             </button>}
-          </div>}
+            </>}
+          </div>
         </div>
       </header>
 

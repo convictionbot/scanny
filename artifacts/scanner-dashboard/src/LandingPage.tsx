@@ -7,6 +7,7 @@ import "./lander.css";
 
 const DISCORD_URL =
   "https://discord.com/oauth2/authorize?client_id=1585112363684864002&integration_type=0&scope=bot%20applications.commands&permissions=117760";
+export const TELEGRAM_BOT_URL = "https://t.me/Scannydotbot?start=help";
 const TELEGRAM_URL = "https://t.me/Scannydotbot?startgroup=true";
 const X_URL = "https://x.com/scannycash";
 const HIT = 1.5;
@@ -45,7 +46,7 @@ export function DiscordIcon() {
   );
 }
 
-function TelegramIcon() {
+export function TelegramIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
@@ -463,7 +464,7 @@ export default function LandingPage() {
 
           <div className="guide-controls">
             <a className="guide-pill" href="/rules.html" data-testid="link-rules-header">Rules</a>
-            <a className="guide-pill" href="/login" data-testid="link-dashboard">Dashboard · Soon</a>
+            <a className="guide-pill" href="/login" data-testid="link-dashboard">Dashboard</a>
             <a
               className="guide-icon-btn"
               href={X_URL}

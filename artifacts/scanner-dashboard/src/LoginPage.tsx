@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowLeft, Moon, Sun, Wallet } from "lucide-react";
-import { DiscordIcon } from "./LandingPage";
+import { DiscordIcon, TelegramIcon, TELEGRAM_BOT_URL } from "./LandingPage";
 import DocumentLinks from "./DocumentLinks";
 import "./lander.css";
 
@@ -71,7 +71,7 @@ export default function LoginPage({
             Scanny dashboard
           </h1>
           <p className="login-subtitle">
-            Sign in with Discord or a Solana wallet. Link your wallet and social account in Positions to see your swaps. Server owners can manage their communities; only the Scanny Discord team has admin access.
+            Sign in with Discord or a Solana wallet to see your positions and manage your communities.
           </p>
 
           {(error || sessionError) && (
@@ -94,6 +94,17 @@ export default function LoginPage({
               <Wallet size={20} aria-hidden="true" />
               {busy ? "Verifying wallet…" : "Continue with Solana wallet"}
             </button>
+          </div>
+          <div className="login-telegram">
+            <a className="invite invite-telegram login-btn" href={TELEGRAM_BOT_URL}
+              target="_blank" rel="noopener noreferrer" data-testid="login-telegram">
+              <TelegramIcon /> Telegram commands
+            </a>
+            <p className="login-subtitle">
+              To link Telegram, sign in with Solana in your wallet browser.
+              Choose <strong>Positions → Link Telegram</strong> for your account
+              or <strong>Communities → Connect Telegram</strong> for a group.
+            </p>
           </div>
         </main>
         <footer className="document-footer"><DocumentLinks /></footer>
