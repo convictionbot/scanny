@@ -286,6 +286,7 @@ const ENTRY_DETAILS_TTL = 300_000;
 const DISPLAY_DETAILS_TTL = 30 * 60_000;
 const MAX_SETTLED = 500;
 const MAX_PENDING = 32;
+const MAX_OPTIONAL_PENDING = 8;
 const MAX_CREDENTIALS = 16;
 const QUOTA_COOLDOWN = 60 * 60_000;
 type Evidence<T> = { value: T; requestedAt: number | null };
@@ -337,7 +338,7 @@ function setCooldown(fetchImpl: typeof fetch, credential: string, response: Resp
 }
 
 function cached<T>(cache: Cache<T>, fetchImpl: typeof fetch, key: string, ttlMs: number,
-  unavailable: (error: string) => T, load: () => Promise<T>, usable: (value: T) => boolean, maxAgeMs = ttlMs): Promise<Evidence<T>> {
+  unavailable: (error: string) => T, load: () => Promise<T>, usable: (value: T) => boolean, maxAgeMs = ttlMs, maxPending = MAX_PENDING): Promise<Evidence<T>> {
   let entries = cache.get(fetchImpl);
   if (!entries) {
     entries = { settled: new Map(), pending: new Map() };
@@ -354,7 +355,7 @@ function cached<T>(cache: Cache<T>, fetchImpl: typeof fetch, key: string, ttlMs:
   entries.settled.delete(key);
   const pending = entries.pending.get(key);
   if (pending) return pending;
-  if (entries.pending.size >= MAX_PENDING) {
+  if (entries.pending.size >= maxPending) {
     return Promise.resolve({ value: unavailable("Webacy request capacity exhausted"), requestedAt: null });
   }
   const owner = entries;
@@ -464,7 +465,7 @@ async function fetchHolders(mint: string, apiKey: string, fetchImpl: typeof fetc
   const { data: holders } = await fetchWebacyJson<HolderAnalysis>(
     `https://api.webacy.com/holder-analysis/${encodeURIComponent(mint)}?chain=sol`, apiKey, fetchImpl, true);
   const first = holders && !holders.data_availability &&
-    (!holders.token_address || holders.token_address === mint) ? holders.first_buyers_analysis : null;
+    (holders.token_address === undefined || holders.token_address === mint) ? holders.first_buyers_analysis : null;
   const buyers = count(first?.unique_buyers_count);
   const remaining = count(first?.buyers_still_holding_count);
   return { earlyBuyers: buyers, earlyHoldingPct: percentage(first?.current_holding_percentage),
@@ -476,8 +477,8 @@ async function fetchHistory(mint: string, apiKey: string, fetchImpl: typeof fetc
     `https://api.webacy.com/tokens/${encodeURIComponent(mint)}?chain=sol&metrics-date=${date}`, apiKey, fetchImpl, true);
   const metadata = history?.metadata;
   const risk = history?.risk;
-  const validToken = (!metadata?.contract_address || metadata.contract_address === mint) &&
-    (!metadata?.chain || /^(sol|solana)$/i.test(metadata.chain));
+  const validToken = (metadata?.contract_address === undefined || metadata.contract_address === mint) &&
+    (metadata?.chain === undefined || (typeof metadata.chain === "string" && /^(sol|solana)$/i.test(metadata.chain)));
   return { webacyRisk: validToken && risk?.analyzed !== false ? percentage(risk?.overallRisk) : null };
 }
 
@@ -494,14 +495,14 @@ export async function fetchWebacyScanMetrics(
     const url = `https://api.webacy.com/trading-lite/${encodeURIComponent(mint)}?chain=sol`;
     const { data, error } = await fetchWebacyJson<WebacyTradingLiteResponse>(url, apiKey, fetchImpl);
     if (error) return unavailableLite(error);
-    if (!data || typeof data !== "object" || Array.isArray(data) || (data.CA && data.CA !== mint)) {
+    if (!data || typeof data !== "object" || Array.isArray(data) || (data.CA !== undefined && data.CA !== mint)) {
       return unavailableLite("invalid or mismatched provider response");
     }
     const mapped = mapWebacyTradingLiteToMetrics(data);
     return usableLite(mapped) ? mapped : unavailableLite("no usable risk evidence");
   }, usableLite);
   const evidence: WebacyEvidence = { tradingLite: base.requestedAt, holderAnalysis: null, tokenHistory: null };
-  if (!includeDetails) return { ...base.value, evidence };
+  if (!includeDetails) return expireWebacyResult({ ...base.value, evidence }, freshEntry);
 
   // Primary 402/429 opens the shared provider circuit before any optional
   // requests are launched, avoiding two extra requests on a depleted account.
@@ -509,27 +510,46 @@ export async function fetchWebacyScanMetrics(
   const maxDetailsAge = freshEntry ? ENTRY_DETAILS_TTL : DISPLAY_DETAILS_TTL;
   const [holders, history] = await Promise.all([
     cached<Pick<WebacyDisplayMetrics, "earlyBuyers" | "earlyHoldingPct" | "earlyRetention">>(holderCache, fetchImpl, key, DISPLAY_DETAILS_TTL, missingHolders,
-      () => fetchHolders(mint, apiKey, fetchImpl), usableDetails, maxDetailsAge),
+      () => fetchHolders(mint, apiKey, fetchImpl), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
     cached<Pick<WebacyDisplayMetrics, "webacyRisk">>(historyCache, fetchImpl, key + ":" + utcDate, DISPLAY_DETAILS_TTL, missingHistory,
-      () => fetchHistory(mint, apiKey, fetchImpl, utcDate), usableDetails, maxDetailsAge),
+      () => fetchHistory(mint, apiKey, fetchImpl, utcDate), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
   ]);
   evidence.holderAnalysis = holders.requestedAt;
   evidence.tokenHistory = history.requestedAt;
-  const now = Date.now();
-  // In particular, a cached observation can expire while we await another
-  // endpoint. Do not attach stale evidence to the completed scan.
-  const expired = (at: number | null, maxAge: number) => at !== null && now - at >= maxAge;
-  const validBase = expired(base.requestedAt, LITE_TTL) ? unavailableLite("Webacy evidence expired") : base.value;
-  if (validBase !== base.value) evidence.tradingLite = null;
-  const validHolders = expired(holders.requestedAt, maxDetailsAge) ? missingHolders() : holders.value;
-  const validHistory = expired(history.requestedAt, maxDetailsAge) ? missingHistory() : history.value;
-  if (validHolders !== holders.value) evidence.holderAnalysis = null;
-  if (validHistory !== history.value) evidence.tokenHistory = null;
-  const details = { ...validHolders, ...validHistory };
-  const metrics = validBase.metrics
-    ? { ...validBase.metrics, ...details }
+  const details = { ...holders.value, ...history.value };
+  const metrics = base.value.metrics
+    ? { ...base.value.metrics, ...details }
     : mapWebacyTradingLiteToMetrics({}, details).metrics;
-  return { ...validBase, metrics, evidence };
+  return expireWebacyResult({ ...base.value, metrics, evidence }, freshEntry);
+}
+
+/** True if an actual observation no longer qualifies at this consumption boundary. */
+export function webacyExpiry(evidence: WebacyEvidence | undefined, freshEntry: boolean, now = Date.now()) {
+  const expired = (at: number | null | undefined, age: number) => at != null &&
+    (!Number.isSafeInteger(at) || at > now || now - at >= age);
+  const maxDetailsAge = freshEntry ? ENTRY_DETAILS_TTL : DISPLAY_DETAILS_TTL;
+  return { lite: expired(evidence?.tradingLite, LITE_TTL),
+    holders: expired(evidence?.holderAnalysis, maxDetailsAge), history: expired(evidence?.tokenHistory, maxDetailsAge) };
+}
+
+/** Strip only expired evidence, preserving another endpoint's valid observation. */
+export function expireWebacyResult(result: WebacyScanResult, freshEntry: boolean, now = Date.now()): WebacyScanResult {
+  const { lite, holders, history } = webacyExpiry(result.evidence, freshEntry, now);
+  if (!result.evidence || (!lite && !holders && !history)) return result;
+  const evidence = { ...result.evidence };
+  const base = lite ? unavailableLite("Webacy evidence expired") : result;
+  if (lite) evidence.tradingLite = null;
+  if (holders) evidence.holderAnalysis = null;
+  if (history) evidence.tokenHistory = null;
+  const details: WebacyDisplayMetrics = {
+    webacyRisk: history ? null : result.metrics?.webacyRisk ?? null,
+    earlyBuyers: holders ? null : result.metrics?.earlyBuyers ?? null,
+    earlyHoldingPct: holders ? null : result.metrics?.earlyHoldingPct ?? null,
+    earlyRetention: holders ? null : result.metrics?.earlyRetention ?? null,
+  };
+  const metrics = lite ? mapWebacyTradingLiteToMetrics({}, details).metrics
+    : base.metrics ? { ...base.metrics, ...details } : null;
+  return { ...base, metrics, evidence };
 }
 
 export function resetWebacyCacheForTests(): void {

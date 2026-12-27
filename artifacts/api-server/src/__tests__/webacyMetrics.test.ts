@@ -1,7 +1,7 @@
 import { marketFixture } from "./marketFixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildPrivateTraderSignal, calculatePriorCallerStats } from "../services/privateTraderSignal";
-import { scanSolanaTokenLive } from "../services/solanaScanner";
+import { revalidateScanWebacy, scanSolanaTokenLive } from "../services/solanaScanner";
 import { buildCanonicalScanCard } from "../services/scanCardModel";
 import {
   fetchWebacyScanMetrics,
@@ -410,6 +410,94 @@ describe("Webacy bot-scan details", () => {
     await fetchWebacyScanMetrics(mint, "fixture", fetchImpl);
     await fetchWebacyScanMetrics("other", "fixture", fetchImpl);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+
+  it.each([
+    { age: 59_000, delay: 1_000, freshEntry: false, liteExpired: true, detailsExpired: false },
+    { age: 59_000, delay: 999, freshEntry: false, liteExpired: false, detailsExpired: false },
+    { age: 299_000, delay: 1_000, freshEntry: true, liteExpired: false, detailsExpired: true },
+    { age: 299_000, delay: 999, freshEntry: true, liteExpired: false, detailsExpired: false },
+    { age: 1_799_000, delay: 1_000, freshEntry: false, liteExpired: false, detailsExpired: true },
+  ])("expires Webacy at actual scanner return after another provider stalls ($age + $delay)", async ({ age, delay, freshEntry, liteExpired, detailsExpired }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-07T00:01:00Z"));
+    let release: ((response: Response) => void) | undefined;
+    let holdRug = false;
+    const rug = { score_normalised: 4, risks: [{ name: "Mint authority active" }] };
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.host === "api.webacy.com") return Response.json(url.pathname.startsWith("/tokens/") ? history :
+        url.pathname.startsWith("/holder-analysis/") ? holders : lite);
+      if (url.hostname === "api.geckoterminal.com") return Response.json(marketFixture(mint, 0.01, 50000));
+      if (url.host === "api.rugcheck.xyz") return holdRug
+        ? new Promise<Response>(resolve => { release = resolve; }) : Response.json(rug);
+      const method = init?.body ? JSON.parse(String(init.body)).method : "";
+      return Response.json({ result: { value: method === "getTokenSupply" ? { uiAmount: 100 }
+        : method === "getTokenLargestAccounts" ? [{ uiAmount: 50 }] : null } });
+    });
+    const scan = () => scanSolanaTokenLive(mint, { fetchImpl, webacyApiKey: "fixture", rpcUrl: "http://localhost:8899", includeWebacyDetails: true, freshEntry });
+    const first = await scan();
+    expect(first.mintAuthorityRevoked).toBe(true);
+    expect(first.top10HolderPct).toBe(12);
+    const boundaryStart = first.webacyEvidence!.tradingLite!;
+    vi.setSystemTime(boundaryStart + age);
+    holdRug = true;
+    const pending = scan();
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    // Allow the Webacy lane and other immediately-resolved providers to finish
+    // before the unrelated delayed RugCheck response advances the fake clock.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    vi.setSystemTime(boundaryStart + age + delay);
+    release!(Response.json(rug));
+    const result = await pending;
+    expect(result.mintAuthorityRevoked).toBe(!liteExpired);
+    expect(result.top10HolderPct).toBe(liteExpired ? 50 : 12);
+    expect(result.riskFlags).toContain("Mint authority active");
+    expect(result.riskFlags.includes("Top 10 holders own 50%")).toBe(liteExpired);
+    expect(result.solanaTrackerMetrics?.holderCount).toBe(liteExpired ? null : lite.TotalHolders);
+    expect(result.solanaTrackerMetrics?.webacyRisk).toBe(detailsExpired ? null : fields.webacyRisk);
+    expect(result.webacyEvidence?.tradingLite === null).toBe(liteExpired);
+    expect(result.webacyEvidence?.holderAnalysis === null).toBe(detailsExpired);
+    // A later Submit transaction wait has the same source-preserving behavior;
+    // it must not add provider calls or alter the original market quote time.
+    const before = fetchImpl.mock.calls.length;
+    const later = revalidateScanWebacy(result, Date.now() + 300_000, true);
+    expect(later).toMatchObject({ top10HolderPct: 50, mintAuthorityRevoked: false,
+      fetchedAt: result.fetchedAt, quoteRequestedAtMs: result.quoteRequestedAtMs,
+      webacyEvidence: { tradingLite: null, holderAnalysis: null, tokenHistory: null } });
+    expect(later.solanaTrackerMetrics).toBeNull();
+    expect(fetchImpl.mock.calls.length).toBe(before);
+  });
+
+  it.each([0, "", false, null, [], "any-other-mint"])("rejects malformed explicit token identity %j without rejecting omitted identity", async identity => {
+    const fetchImpl: typeof fetch = async input => {
+      const path = new URL(String(input)).pathname;
+      return Response.json(path.startsWith("/tokens/") ? { ...history, metadata: { chain: "sol", contract_address: identity } }
+        : path.startsWith("/holder-analysis/") ? { ...holders, token_address: identity }
+        : { ...lite, CA: identity });
+    };
+    const scan = await fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true);
+    expect(scan).toMatchObject({ error: "invalid or mismatched provider response", metrics: null, mintable: null,
+      evidence: { tradingLite: null, holderAnalysis: null, tokenHistory: null } });
+  });
+
+
+  it("caps optional in-flight requests at eight per endpoint independently of trading-lite", async () => {
+    const resolvers: Array<(r: Response) => void> = [];
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.startsWith("/trading-lite/")) return Response.json(lite);
+      return new Promise<Response>(resolve => resolvers.push(resolve));
+    });
+    const first = Array.from({ length: 8 }, (_, i) => fetchWebacyScanMetrics(`mint-${i}`, "fixture", fetchImpl, true));
+    await vi.waitFor(() => expect(resolvers).toHaveLength(16));
+    const overflow = await fetchWebacyScanMetrics("overflow", "fixture", fetchImpl, true);
+    expect(overflow).toMatchObject({ error: null, metrics: { holderCount: lite.TotalHolders, ...missing },
+      evidence: { holderAnalysis: null, tokenHistory: null } });
+    expect(fetchImpl).toHaveBeenCalledTimes(25);
+    for (const resolve of resolvers) resolve(Response.json({}));
+    await Promise.all(first);
   });
 
 });
