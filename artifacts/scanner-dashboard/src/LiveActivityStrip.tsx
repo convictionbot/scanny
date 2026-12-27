@@ -41,7 +41,7 @@ export default function LiveActivityStrip({ callouts, updatedAt, refreshing, err
     {callouts.length ? <div className="grid grid-cols-1 divide-y divide-scanny-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
       {callouts.slice(0, 3).map(call => <article key={call.id} className="scanny-fade-in min-w-0 px-4 py-3" data-testid={`activity-call-${call.id}`}>
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate font-semibold text-scanny-text">${"$"}{call.symbol}</span>
+          <span className="truncate font-semibold text-scanny-text">${call.symbol}</span>
           <time className="flex shrink-0 items-center gap-1 text-xs text-scanny-muted" dateTime={call.calledAt}><Clock3 className="h-3 w-3" />{new Date(call.calledAt).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</time>
         </div>
         <div className="mt-1 text-xs text-scanny-muted">{call.caller ? <CallerProfileLink profileId={call.caller.profileId}>{call.caller.displayName || call.caller.username}</CallerProfileLink> : "Caller unavailable"}</div>
