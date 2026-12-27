@@ -129,10 +129,14 @@ describe("public dashboard Discord sign-in", () => {
     vi.stubEnv("ADMIN_ALLOWED_ORIGINS", origin + ",https://legacy.test");
   });
 
-  it("rejects expired state even with the right browser and host", () => {
+  it("binds signed state to the browser nonce, exact origin, payload and expiry", () => {
     const nonce = randomBytes(32).toString("base64url");
     const state = createOAuthState(origin, nonce, 100);
     expect(verifyOAuthState(state, origin, nonce, 100)).toBe(true);
+    expect(verifyOAuthState(state, origin, randomBytes(32).toString("base64url"), 100)).toBe(false);
+    expect(verifyOAuthState(state, "https://legacy.test", nonce, 100)).toBe(false);
+    const changedBody = createOAuthState(origin, nonce, 101).split(".")[0];
+    expect(verifyOAuthState(`${changedBody}.${state.split(".")[1]}`, origin, nonce, 100)).toBe(false);
     expect(verifyOAuthState(state, origin, nonce, 600_100)).toBe(false);
   });
 });

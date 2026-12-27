@@ -90,8 +90,10 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     const first = await issue();
     const challenge = await issue();
     const payload = { nonce: challenge.nonce, walletAddress: key.address, signature: key.signature(challenge.message) };
+    const walletOnly = { walletAddress: key.address };
+    expect((await verify(walletOnly, { ...payload, discordUserId: owner.discordUserId })).status).toBe(400);
     expect((await verify(owner, { ...payload, nonce: first.nonce, signature: key.signature(first.message) })).status).toBe(401);
-    expect((await verify(viewer, payload)).status).toBe(401);
+    expect((await verify(viewer, { ...payload, discordUserId: owner.discordUserId })).status).toBe(401);
     expect((await verify(owner, { ...payload, signature: wallet().signature(challenge.message) })).status).toBe(401);
     expect((await verify(owner, { ...payload, walletAddress: wallet().address })).status).toBe(401);
     const results = await Promise.all([verify(owner, payload), verify(owner, payload)]);
@@ -101,6 +103,32 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     const expired = await issue();
     await pg.db.update(pg.userWalletLinkChallengesTable).set({ expiresAt: new Date(0) }).where(eq(pg.userWalletLinkChallengesTable.nonce, expired.nonce));
     expect((await verify(owner, { ...payload, nonce: expired.nonce, signature: key.signature(expired.message) })).status).toBe(401);
+  });
+
+  it("limits manual refreshes per signed identity and rate-limits all wallet linking operations separately", async () => {
+    const { adminAuthRateLimit } = await import("../lib/rateLimits");
+    const viewer = { discordUserId: randomUUID(), role: "viewer" as const };
+    const other = { ...viewer, discordUserId: randomUUID() };
+    const post = (path: string, session = viewer) =>
+      request(`/api/user/positions/${path}`, session, { discordUserId: randomUUID() });
+    for (let i = 0; i < 10; i++) expect((await post("refresh")).status).toBe(409);
+    expect((await post("refresh")).status).toBe(429);
+    expect((await post("refresh", other)).status).toBe(409);
+
+    // Requests use the same loopback IP as the other integration tests.
+    await adminAuthRateLimit.resetKey("127.0.0.1");
+    try {
+      for (let i = 0; i < 60; i++) {
+        const route = i % 2 ? "wallet-link/verify" : "wallet-link/challenge";
+        expect((await post(route)).status).toBe(400);
+      }
+      for (const route of ["wallet-link/verify", "wallet-link/challenge", "telegram-link-code"]) {
+        expect((await post(route)).status).toBe(429);
+      }
+      expect((await post("refresh", other)).status).toBe(409);
+    } finally {
+      await adminAuthRateLimit.resetKey("127.0.0.1");
+    }
   });
 
   it("rotates Telegram codes, claims each once under contention, and reads only the winning Telegram ID", async () => {
@@ -165,5 +193,39 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     expect(unavailable.status).toBe(503);
     expect(await unavailable.text()).not.toContain("private RPC error fixture");
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the old cursor until unavailable transactions can be retried without duplicate trades", async () => {
+    const walletAddress = wallet().address, mint = wallet().address;
+    const state = pg.userWalletWatcherStateTable;
+    await pg.db.insert(state).values({ walletAddress, lastSignature: "previous", backfillCompleted: true });
+    const readState = async () => (await pg.db.select().from(state).where(eq(state.walletAddress, walletAddress)))[0];
+    const original = await readState();
+    const signatures = vi.spyOn(watcher, "fetchNewSignaturesForWallet").mockClear().mockResolvedValue({
+      signatures: [
+        { signature: "buy", err: null },
+        { signature: "missing", err: null },
+        { signature: "failed", err: null },
+      ],
+      newestSignature: "failed",
+    });
+    const buy = {
+      blockTime: 1760000000,
+      transaction: { message: { accountKeys: [walletAddress] } },
+      meta: { preBalances: [2e9], postBalances: [1e9],
+        postTokenBalances: [{ accountIndex: 1, owner: walletAddress, mint, uiTokenAmount: { uiAmount: 100 } }] },
+    };
+    vi.spyOn(watcher, "getSolPriceUsd").mockResolvedValue(200);
+    vi.spyOn(watcher, "rpc")
+      .mockResolvedValueOnce(buy).mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(buy).mockResolvedValueOnce(buy).mockResolvedValueOnce({ meta: { err: "failed" } });
+
+    await expect(service.refreshUserWalletPositions(walletAddress)).rejects.toThrow("not yet available");
+    expect(await readState()).toEqual(original);
+    expect(await service.refreshUserWalletPositions(walletAddress)).toMatchObject({
+      recordedTrades: 1, positions: [{ mint, remainingTokens: 200 }],
+    });
+    expect(signatures.mock.calls).toEqual([[walletAddress, "previous", true], [walletAddress, "previous", true]]);
+    expect((await readState()).lastSignature).toBe("failed");
   });
 });

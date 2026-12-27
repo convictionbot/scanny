@@ -1,4 +1,4 @@
-import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, createSecretKey, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { PUBLIC_DASHBOARD_ORIGIN } from "./adminWalletAuth";
 
 const DISCORD_API = "https://discord.com/api/v10";
@@ -32,8 +32,8 @@ const redirectUri = `${PUBLIC_DASHBOARD_ORIGIN}/api/admin/auth/discord/callback`
 // Derive a per-flow signing key. The browser holds only the random salt,
 // while the server secret stays private and the state travels via Discord.
 function signState(secret: string, browserNonce: string, body: string): string {
-  const key = hkdfSync("sha256", secret, browserNonce, "scanny:discord-oauth", 32);
-  return createHmac("sha256", Buffer.from(key)).update(body).digest("base64url");
+  const signingKey = createSecretKey(hkdfSync("sha256", secret, browserNonce, "scanny:discord-oauth", 32));
+  return createHmac("sha256", signingKey).update(body).digest("base64url");
 }
 
 export function createOAuthState(origin: string, browserNonce: string, now = Date.now()): string {

@@ -306,7 +306,10 @@ async function pollUserWalletOnce(walletAddress: string): Promise<number> {
         maxSupportedTransactionVersion: 1,
       },
     ]);
-    if (!transaction || transaction.meta?.err) continue;
+    // A missing RPC result can become available on retry. Leave the cursor
+    // unchanged and rely on trade deduplication for any earlier inserts.
+    if (!transaction) throw new Error("Wallet transaction is not yet available");
+    if (transaction.meta?.err) continue;
     if (solPriceUsd === null) solPriceUsd = await getSolPriceUsd();
     const swaps = parseWalletSwaps(transaction, walletAddress, solPriceUsd);
     if (!swaps.length) continue;

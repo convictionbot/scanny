@@ -1,13 +1,12 @@
-import { Router, type ErrorRequestHandler, type IRouter, type Request, type Response } from "express";
+import { Router, type ErrorRequestHandler, type IRouter, type Response } from "express";
+import { adminAuthRateLimit, positionRefreshRateLimit } from "../lib/rateLimits";
 import {
   getAdminSessionFromLocals,
-  getAdminSessionFromRequest,
   getTrustedAdminOrigin,
   isValidSolanaPublicKey,
   requireAdminRole,
   requireAdminWallet,
   requireSameOrigin,
-  type AdminSession,
 } from "../services/adminWalletAuth";
 import {
   hasVerifiedSocialLink,
@@ -23,8 +22,17 @@ import { getTelegramBotStatus } from "../services/telegramBot";
 
 const router: IRouter = Router();
 
-function sessionFrom(req: Request, res: Response): AdminSession | null {
-  return getAdminSessionFromLocals(res) ?? getAdminSessionFromRequest(req);
+function requireDiscordLinkSession(res: Response) {
+  const session = getAdminSessionFromLocals(res);
+  if (!session) {
+    res.status(401).json({ error: "Sign in with Discord before linking a wallet." });
+    return null;
+  }
+  if (!session.discordUserId) {
+    res.status(400).json({ error: "Discord sign-in is required to link a wallet to a social account." });
+    return null;
+  }
+  return session;
 }
 
 function isSignatureBytes(value: unknown): value is number[] {
@@ -41,9 +49,9 @@ function isSignatureBytes(value: unknown): value is number[] {
   );
 }
 
-router.get("/user/positions", requireAdminWallet, async (req, res, next): Promise<void> => {
+router.get("/user/positions", requireAdminWallet, async (_req, res, next): Promise<void> => {
   try {
-    const session = sessionFrom(req, res);
+    const session = getAdminSessionFromLocals(res);
     if (!session) {
       res.status(401).json({ error: "Sign in to view your positions." });
       return;
@@ -67,9 +75,10 @@ router.post(
   "/user/positions/refresh",
   requireSameOrigin,
   requireAdminWallet,
-  async (req, res, next): Promise<void> => {
+  positionRefreshRateLimit,
+  async (_req, res, next): Promise<void> => {
     try {
-      const session = sessionFrom(req, res);
+      const session = getAdminSessionFromLocals(res);
       if (!session) {
         res.status(401).json({ error: "Sign in to refresh your positions." });
         return;
@@ -93,18 +102,12 @@ router.post(
 router.post(
   "/user/positions/wallet-link/challenge",
   requireSameOrigin,
+  adminAuthRateLimit,
   requireAdminWallet,
   async (req, res, next): Promise<void> => {
     try {
-      const session = sessionFrom(req, res);
-      if (!session) {
-        res.status(401).json({ error: "Sign in with Discord before linking a wallet." });
-        return;
-      }
-      if (!session.discordUserId) {
-        res.status(400).json({ error: "Discord sign-in is required to link a wallet to a social account." });
-        return;
-      }
+      const session = requireDiscordLinkSession(res);
+      if (!session) return;
       const walletAddress = req.body?.walletAddress;
       if (typeof walletAddress !== "string" || !isValidSolanaPublicKey(walletAddress)) {
         res.status(400).json({ error: "A valid Solana wallet address is required." });
@@ -131,17 +134,14 @@ router.post(
 router.post(
   "/user/positions/wallet-link/verify",
   requireSameOrigin,
+  adminAuthRateLimit,
   requireAdminWallet,
   async (req, res, next): Promise<void> => {
     try {
-      const session = sessionFrom(req, res);
-      if (!session) {
-        res.status(401).json({ error: "Sign in with Discord before linking a wallet." });
-        return;
-      }
+      const session = requireDiscordLinkSession(res);
+      if (!session) return;
       const { walletAddress, nonce, signature } = req.body ?? {};
       if (
-        !session.discordUserId ||
         typeof walletAddress !== "string" ||
         !isValidSolanaPublicKey(walletAddress) ||
         typeof nonce !== "string" ||
@@ -178,10 +178,11 @@ router.post(
 router.post(
   "/user/positions/telegram-link-code",
   requireSameOrigin,
+  adminAuthRateLimit,
   requireAdminWallet,
-  async (req, res, next): Promise<void> => {
+  async (_req, res, next): Promise<void> => {
     try {
-      const session = sessionFrom(req, res);
+      const session = getAdminSessionFromLocals(res);
       if (!session) {
         res.status(401).json({ error: "Sign in before linking Telegram." });
         return;
@@ -207,7 +208,7 @@ router.get(
   requireAdminRole("team"),
   async (req, res, next): Promise<void> => {
     try {
-      const session = sessionFrom(req, res);
+      const session = getAdminSessionFromLocals(res);
       if (!session?.discordUserId || session.role !== "team" || session.walletAddress) {
         res.status(403).json({ error: "Discord development-team access is required." });
         return;

@@ -82,10 +82,11 @@ router.put(
       }
       const updates: Partial<Record<CommunityFeature, boolean>> = {};
       for (const [key, value] of Object.entries(body.features)) {
-        if (!COMMUNITY_FEATURES.includes(key as CommunityFeature) || typeof value !== "boolean") {
+        const feature = COMMUNITY_FEATURES.find(name => name === key);
+        if (!feature || typeof value !== "boolean") {
           res.status(400).json({ error: "Feature settings contain an unsupported value" }); return;
         }
-        updates[key as CommunityFeature] = value;
+        updates[feature] = value;
       }
       if (!Object.keys(updates).length) { res.status(400).json({ error: "No feature changes supplied" }); return; }
       const principal = dashboardPrincipal(session);
