@@ -6,6 +6,14 @@ import { discordHelpMessage } from "../services/discordCommandMenu";
 import { telegramPrivateCommandNames } from "../services/telegramCommandMenu";
 
 vi.mock("@workspace/db", () => ({ db: {} }));
+const gates = vi.hoisted(() => ({
+  admit: vi.fn(async () => ({ principal: "fixture", community: "guild" })),
+  budget: vi.fn(async (_scope: unknown, _lane: string, load: () => Promise<void>) => load()),
+}));
+vi.mock("../services/scannyAccess", async importOriginal => ({
+  ...await importOriginal<typeof import("../services/scannyAccess")>(),
+  admit: gates.admit, withProviderBudget: gates.budget,
+}));
 const time = new Date("2026-12-27T12:00:00Z").getTime();
 const today = Date.parse("2026-12-27T00:00:00Z") / 1000;
 const day = 86400;
@@ -32,8 +40,18 @@ function fixture(input: string) {
 const context = { discordUserId: "fixture", username: "fixture", channelId: "channel", guildId: "guild" };
 
 describe("public chain conditions", () => {
-  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(time); resetMarketConditionsForTests(); });
+  beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(time); resetMarketConditionsForTests(); });
   afterEach(() => { resetMarketConditionsForTests(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("refuses a cold refresh before HTTP and permits a later retry", async () => {
+    const fetcher = vi.fn<typeof fetch>(async input => Response.json(fixture(String(input))));
+    vi.stubGlobal("fetch", fetcher);
+    gates.budget.mockRejectedValueOnce(Error("busy"));
+    await expect(executeDiscordCommand("/conditions", context)).rejects.toThrow("busy");
+    expect(fetcher).not.toHaveBeenCalled();
+    await executeDiscordCommand("/conditions", context);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
 
   it("uses the same live user command dispatcher for Discord and Telegram, menus and shared cache", async () => {
     const fetcher = vi.fn<typeof fetch>(async input => Response.json(fixture(String(input))));
@@ -41,6 +59,11 @@ describe("public chain conditions", () => {
     const discord = await executeDiscordCommand("/conditions", context);
     const telegram = await executeDiscordCommand(normalizeTelegramCommand("/conditions@ScannyBot solana"), { ...context, discordUserId: "telegram:fixture" });
     expect(discord).toEqual(telegram);
+    expect(gates.admit).toHaveBeenCalledTimes(2);
+    expect(gates.budget).toHaveBeenCalledExactlyOnceWith(
+      { principal: "fixture", community: "guild" }, "read", expect.any(Function));
+    gates.admit.mockRejectedValueOnce(Error("restricted"));
+    await expect(executeDiscordCommand("/conditions", context)).rejects.toThrow("restricted");
     expect(fetcher).toHaveBeenCalledTimes(4);
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual(expect.arrayContaining([
       "https://coins.llama.fi/prices/current/coingecko:solana",

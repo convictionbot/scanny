@@ -51,7 +51,7 @@ export async function scannyAccess(account: Account, change?: Change) {
 export class AccessError extends Error {}
 export const restricted = "Scanny access is restricted. Contact support to appeal.";
 const busy = "Too many requests. Please wait a minute and try again.";
-type Action = "scan" | "refresh" | "pnl" | "submit";
+type Action = "conditions" | "scan" | "refresh" | "pnl" | "submit";
 
 export async function admit(ctx: { discordUserId: string; guildId?: string; sourceEventId?: string; channelDelivery?: string; channelId?: string }, mint: string, action: Action) {
   // Channel posts have no human principal and cannot create a submit preview.

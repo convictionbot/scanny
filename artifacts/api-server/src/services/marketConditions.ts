@@ -160,7 +160,8 @@ async function refreshSlot(transport: TransportState, slot: Slot, source: Source
 
 export type ConditionsRow = { metric: Metric; fetchedAt: number; stale: boolean } | null;
 export interface ConditionsSnapshot { chain: ConditionsChain; viewedAt: number; rows: Record<Source,ConditionsRow> }
-export async function getMarketConditions(chain: ConditionsChain, fetcher: typeof fetch = fetch): Promise<ConditionsSnapshot> {
+export async function getMarketConditions(chain: ConditionsChain, fetcher: typeof fetch,
+  reserve: (load: () => Promise<void>) => Promise<void> = load => load()): Promise<ConditionsSnapshot> {
   // Validate at runtime too. No arbitrary chain URL, no unbounded chain state.
   if (conditionsChain(chain) !== chain) throw Error("Unsupported conditions chain");
   let transport = states.get(fetcher);
@@ -169,8 +170,9 @@ export async function getMarketConditions(chain: ConditionsChain, fetcher: typeo
   if (!state) { state = { slots: { price: emptySlot(), dex: emptySlot(), tvl: emptySlot(), stablecoins: emptySlot() } }; transport.chains.set(chain, state); }
   const owner = state;
   if (!owner.pending && SOURCES.some(source => owner.slots[source].nextAt <= Date.now())) {
-    owner.pending = Promise.all(SOURCES.map(source => refreshSlot(transport!, owner.slots[source], source, chain, fetcher)))
-      .then(() => undefined).finally(() => { owner.pending = undefined; });
+    owner.pending = reserve(async () => {
+      await Promise.all(SOURCES.map(source => refreshSlot(transport!, owner.slots[source], source, chain, fetcher)));
+    }).finally(() => { owner.pending = undefined; });
   }
   await owner.pending;
   const viewedAt = Date.now();

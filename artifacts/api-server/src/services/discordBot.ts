@@ -1087,7 +1087,9 @@ export async function executeDiscordCommand(
   if (cmd === "conditions") {
     const chain = conditionsChain(arg1);
     if (!chain || parts.length > 2) return { command: cmd, content: "Usage: `/conditions [solana]`. Solana is the only supported chain for now." };
-    return { command: cmd, embed: marketConditionsEmbed(await getMarketConditions(chain)) };
+    const scope = await admit(ctx, `conditions:${chain}`, "conditions");
+    const snapshot = await getMarketConditions(chain, fetch, load => withProviderBudget(scope, "read", load));
+    return { command: cmd, embed: marketConditionsEmbed(snapshot) };
   }
 
   if (cmd === "scan" || cmd === "dp") {
