@@ -1,3 +1,4 @@
+import scannyAccessRouter from "./scannyAccess";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import adminRouter from "./admin";
@@ -22,6 +23,7 @@ router.use(communityDashboardRouter);
 router.use(userPositionsRouter);
 router.use(telegramLoginRouter);
 router.use(adminRouter);
+router.use(scannyAccessRouter);
 router.use(tradingDatasetRouter);
 router.use(scannerRouter);
 router.use(scanDisplayRouter);

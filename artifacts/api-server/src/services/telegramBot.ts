@@ -1,3 +1,4 @@
+import { AccessError, scannyAccess } from "./scannyAccess";
 import { checkCallPreview } from "./callSubmission";
 import { syncTelegramCommandMenu, telegramPrivateCommandNames } from "./telegramCommandMenu";
 import { logger } from "../lib/logger";
@@ -534,6 +535,8 @@ function getTelegramCommandContext(message: TelegramMessage) {
   const isCommunity = isGroup || message.chat.type === "channel";
 
   return {
+    channelDelivery: message.chat.type === "channel" && message.message_id
+      ? `telegram:channel:${chatId}:${message.message_id}` : undefined,
     sourceEventId: message.message_id && user && !message.sender_chat && !user.is_bot &&
       message.chat.type !== "channel" ? `telegram:${chatId}:${message.message_id}` : undefined,
     discordUserId: `telegram:${senderId}`,
@@ -731,6 +734,7 @@ export async function handleTelegramCallbackQuery(
   callback: TelegramCallbackQuery,
   receivedAt = new Date(),
 ): Promise<void> {
+  if (callback.from.is_bot) return;
   const data = callback.data ?? "";
   if (data.startsWith("dismiss:")) {
     await telegramApi(token, "answerCallbackQuery", {
@@ -747,14 +751,14 @@ export async function handleTelegramCallbackQuery(
       });
       return;
     }
-    const ctx = { ...getTelegramCommandContext({ ...message, from: callback.from }), receivedAt };
+    const ctx = { ...getTelegramCommandContext({ ...message, from: callback.from }), sourceEventId: `telegram:callback:${callback.id}`, receivedAt };
     let result: Awaited<ReturnType<typeof confirmScan>>;
     try {
       result = await confirmScan(Number(id), ctx, String(message.message_id));
     } catch (err) {
       logger.warn({ error: getSafeTelegramError(err, token) }, "Telegram submission could not be confirmed");
       await telegramApi(token, "answerCallbackQuery", {
-        callback_query_id: callback.id, text: "Could not confirm submission. Retry this same preview.",
+        callback_query_id: callback.id, text: err instanceof AccessError ? err.message : "Could not confirm submission. Retry this same preview.",
       });
       return;
     }
@@ -869,6 +873,7 @@ export async function handleTelegramCallbackQuery(
         from: callback.from,
         text: `/pnl ${mint}`,
       });
+      ctx.sourceEventId = `telegram:callback:${callback.id}`;
       const result = await executeDiscordCommand(`/pnl ${mint}`, ctx);
       if (result.imageAttachment) {
         await telegramSendPhoto(
@@ -896,13 +901,14 @@ export async function handleTelegramCallbackQuery(
         });
       }
     } catch (err) {
+      if (err instanceof AccessError && callback.message.chat.type !== "private") return;
       logger.warn(
         { error: getSafeTelegramError(err, token), mint },
         "Telegram scan PnL card failed",
       );
       await telegramApi(token, "sendMessage", {
         chat_id: callback.message.chat.id,
-        text: "Could not build the PnL card. Try again shortly.",
+        text: err instanceof AccessError ? err.message : "Could not build the PnL card. Try again shortly.",
       });
     }
     return;
@@ -927,6 +933,7 @@ export async function handleTelegramCallbackQuery(
         from: callback.from,
         text: mint,
       });
+      ctx.sourceEventId = `telegram:callback:${callback.id}`;
       const result = await refreshLiveScanCard(mint, ctx, previewId);
       const thesisButton = callback.message.reply_markup?.inline_keyboard.flat()
         .find(button => button.callback_data?.startsWith("thesis:c:"));
@@ -969,13 +976,14 @@ export async function handleTelegramCallbackQuery(
         },
       );
     } catch (err) {
+      if (err instanceof AccessError && callback.message.chat.type !== "private") return;
       logger.warn(
         { error: getSafeTelegramError(err, token), mint },
         "Telegram scan refresh failed",
       );
       await telegramApi(token, "sendMessage", {
         chat_id: callback.message.chat.id,
-        text: "Could not refresh this scan. Try again shortly.",
+        text: err instanceof AccessError ? err.message : "Could not refresh this scan. Try again shortly.",
       });
     }
     return;
@@ -1294,6 +1302,7 @@ async function pollTelegramUpdates(token: string): Promise<void> {
               pendingTelegramTheses.delete(pendingKey);
               try {
                 const ctx = getTelegramCommandContext(message);
+                if (!ctx.sourceEventId || (await scannyAccess({ sender: ctx.discordUserId })).banned) continue;
                 const [tokenMeta] = await db
                   .select({
                     symbol: callsTable.symbol,
@@ -1500,6 +1509,7 @@ async function pollTelegramUpdates(token: string): Promise<void> {
             });
           }
         } catch (err) {
+          if (err instanceof AccessError && message.chat.type !== "private") continue;
           const errorMessage = getSafeTelegramError(err, token);
           logger.warn({ error: errorMessage }, "Telegram bot command failed");
           await safeSendTelegramMessage(

@@ -565,3 +565,12 @@ describe("PnL display and official call window", () => {
     }
   });
 });
+
+// These rendering and accounting fixtures supply a new quote per invocation.
+// Exercise the real ingress policy and shared reads in scannyAccess.postgres.test.
+vi.mock("../services/scannyAccess", async load => ({
+  ...await load<typeof import("../services/scannyAccess")>(), admit: vi.fn(),
+}));
+vi.mock("../services/scanReadCache", () => ({
+  sharedRead: (_key: string, load: () => Promise<unknown>) => load(),
+}));

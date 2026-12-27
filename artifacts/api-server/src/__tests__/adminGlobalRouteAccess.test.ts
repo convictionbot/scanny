@@ -38,6 +38,7 @@ const globalRoutes = [
   "/callers/leaderboard",
   "/calls",
   "/admin/operations",
+  "/admin/callers/1/access",
   "/admin/recommendations",
   "/admin/trading/status",
   "/admin/trading/trades",
