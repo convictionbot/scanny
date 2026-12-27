@@ -1215,7 +1215,7 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect }:
                     <button
                       type="button"
                       data-testid="button-save-manual-action"
-                      disabled={createManualAction.isPending || !data.calls.length}
+                      disabled={createManualAction.isPending || !actionScope?.callIds.size}
                       onClick={() => void saveManualAction()}
                       className="rounded-lg border border-scanny-amber/30 bg-scanny-amber/10 px-3 py-2 text-xs font-medium text-scanny-amber hover:bg-scanny-amber/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
