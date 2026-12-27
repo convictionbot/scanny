@@ -166,6 +166,57 @@ export async function fetchMarkets(mints: string[], fetcher = fetch) {
   return results;
 }
 
+// The direct pool-address endpoint returns pool-specific base price, reserve,
+// token relationships and a separately reported actual market cap. A token
+// API's reported migration pool is not proof that its aggregate price/liquidity
+// came from that pool. Bound this optional second read to one batch globally
+// per transport per 15 seconds; it never creates a queue or retries.
+const entryPoolNext = new WeakMap<typeof fetch, number>();
+const ENTRY_POOL_INTERVAL_MS = 15_000;
+export async function fetchBoundEntryPools(
+  candidates: Market[], deadlineMs: number, fetcher = fetch,
+): Promise<Map<string, { market: Market; requestedAtMs: number; receivedAt: Date }>> {
+  const result = new Map<string, { market: Market; requestedAtMs: number; receivedAt: Date }>();
+  // Only the pool's BASE mint can use its market_cap_usd; do not value quote
+  // tokens with a cap belonging to another asset. Skip pump curves/unknown DEX.
+  const eligible = candidates.filter(m => m.isBase && !m.marketCap && address.test(m.mint)
+    && address.test(m.pairAddress) && !!m.liquidityUsd && !!m.dexId
+    && !["pump-fun", "pumpfun"].includes(m.dexId));
+  if (!eligible.length || eligible.length > 30) return result;
+  const pools = [...new Set(eligible.map(m => m.pairAddress))];
+  const requestedAtMs = Date.now();
+  if (!Number.isSafeInteger(deadlineMs) || requestedAtMs >= deadlineMs ||
+      geckoCooldown.remaining(fetcher) || requestedAtMs < (entryPoolNext.get(fetcher) ?? 0)) return result;
+  entryPoolNext.set(fetcher, requestedAtMs + ENTRY_POOL_INTERVAL_MS);
+  try {
+    const response = await requestMarket(fetcher, "/pools/multi/" + pools.join(","),
+      Math.min(4000, deadlineMs - requestedAtMs));
+    if (!response.ok) return result;
+    const body = await response.json() as { data?: Pool[] };
+    const receivedAt = new Date();
+    if (+receivedAt > deadlineMs || !Array.isArray(body?.data)) return result;
+    for (const primary of eligible) {
+      const matches = body.data.filter(p => p?.attributes?.address === primary.pairAddress);
+      if (matches.length !== 1) continue;
+      const pool = matches[0]!;
+      if (pool.relationships?.dex?.data?.id !== primary.dexId ||
+          pool.relationships?.base_token?.data?.id !== "solana_" + primary.mint ||
+          !positive(pool.attributes?.market_cap_usd)) continue;
+      // Reuse only immutable token display metadata. Every pricing, cap, FDV,
+      // liquidity and activity field comes from this direct pool response.
+      const token: Token = { id: "solana_" + primary.mint, attributes: {
+        address: primary.mint, name: primary.name, symbol: primary.symbol, image_url: primary.imageUrl,
+      } };
+      const market = readMarket(token, pool);
+      if (market?.isBase && market.marketCap && market.liquidityUsd) {
+        result.set(market.mint, { market, requestedAtMs, receivedAt });
+      }
+    }
+  } catch { /* Optional data failure leaves the exact original quote intact. */ }
+  return result;
+}
+
+
 export async function tokenLinks(mint: string, fetcher = fetch) {
   try {
     const response = await requestMarket(fetcher, "/tokens/" + encodeURIComponent(mint) + "/info", 2200);

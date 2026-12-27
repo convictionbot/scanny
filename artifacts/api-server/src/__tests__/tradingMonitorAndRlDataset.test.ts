@@ -437,6 +437,8 @@ describe("prior evidence in desk signals and training features", () => {
       .desk.priorCalls).toBe(0);
     expect(histories([{ ...low, quoteQuality: "pool_mismatch" }], []).original)
       .toMatchObject({ hit_1_5x: null, ret_24h_mult: null, ath_multiplier: null });
+    expect(histories([{ ...low, source:"jupiter", quoteQuality:"unbound_token_quote" }], []).original)
+      .toMatchObject({ hit_1_5x: null, ret_24h_mult: null, ath_multiplier: null });
   });
 
   it("includes either evidence source at exactly 24 hours", () => {

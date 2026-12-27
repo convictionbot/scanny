@@ -142,6 +142,9 @@ export function quoteQuality(entry: Entry | null, quote: TokenMarketQuote) {
   if (entry.pairAddress !== quote.pairAddress) return "pool_mismatch";
   if (entry.source !== quote.source) return "source_mismatch";
   if (!positive(quote.liquidityUsd) || !positive(quote.priceUsd)) return "unexecutable";
+  // Jupiter Tokens search returns aggregate token metrics; its reported
+  // graduatedPool is migration metadata, not a pool-price binding.
+  if (entry.source !== "geckoterminal") return "unbound_token_quote";
   return "verified";
 }
 

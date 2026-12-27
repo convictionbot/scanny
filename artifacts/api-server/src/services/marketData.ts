@@ -1,5 +1,5 @@
 import { quoteCooldown } from "./quoteCooldown";
-import { fetchMarkets, geckoCooldown, type Market, tokenLinks } from "./geckoMarket";
+import { fetchMarkets, fetchBoundEntryPools, geckoCooldown, type Market, tokenLinks } from "./geckoMarket";
 import { recordOperationSignal } from "./operationsHealth";
 
 type Stats = { buyVolume?: number; sellVolume?: number; numBuys?: number; numSells?: number; priceChange?: number };
@@ -60,7 +60,7 @@ const shareGecko = sharePending<Quote[]>();
 const shareLinks = sharePending<Awaited<ReturnType<typeof tokenLinks>>>();
 
 // Coalesce waiting mints before reserving a rate-limit slot.
-type RequestGroup = { mints: string[]; resolve: (quotes: Quote[]) => void; reject: (err: unknown) => void; expiry?: NodeJS.Timeout };
+type RequestGroup = { mints: string[]; resolve: (quotes: Quote[]) => void; reject: (err: unknown) => void };
 export function jupiterQueue(fetcher: typeof fetch) {
   const waiting: RequestGroup[] = [];
   let timer: NodeJS.Timeout | undefined;
@@ -78,9 +78,7 @@ export function jupiterQueue(fetcher: typeof fetch) {
         const merged = new Set([...ids, ...waiting[0]!.mints]);
         if (merged.size > 30) break;
         ids = merged;
-        const request = waiting.shift()!;
-        if (request.expiry) clearTimeout(request.expiry);
-        group.push(request);
+        group.push(waiting.shift()!);
       }
       nextStart = Date.now() + 2100;
       void requestJupiter([...ids], fetcher).then(
@@ -90,30 +88,14 @@ export function jupiterQueue(fetcher: typeof fetch) {
       schedule();
     }, Math.min(delay, 2_147_483_647));
   }
-  return (mints: string[], maxQueueWaitMs?: number) => new Promise<Quote[]>((resolve, reject) => {
+  return (mints: string[]) => new Promise<Quote[]>((resolve, reject) => {
     if (mints.length > 30 || waiting.length >= 120) return reject(new Error("Market quote batch too large"));
-    const request: RequestGroup = { mints, resolve, reject };
-    if (maxQueueWaitMs !== undefined) {
-      // An optional evidence improvement must not hold up an otherwise usable
-      // fresh scan indefinitely, nor dispatch an abandoned queued request.
-      request.expiry = setTimeout(() => {
-        const index = waiting.indexOf(request);
-        if (index < 0) return;
-        waiting.splice(index, 1);
-        reject(new Error("Optional Jupiter quote queue deadline"));
-        if (!waiting.length && timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
-      }, maxQueueWaitMs);
-    }
-    waiting.push(request);
+    waiting.push({ mints, resolve, reject });
     schedule();
   });
 }
 const queues = new WeakMap<typeof fetch, ReturnType<typeof jupiterQueue>>();
-const OPTIONAL_ENTRY_QUEUE_WAIT_MS = 2500;
-async function jupiterBatch(batch: string[], fetcher: typeof fetch, freshEntry = false, maxQueueWaitMs?: number) {
+async function jupiterBatch(batch: string[], fetcher: typeof fetch, freshEntry = false) {
   // New callers can fall back immediately. Previously queued work stays paced.
   if (jupiterCooldown.remaining(fetcher)) throw new Error("Jupiter cooling down");
   const start = () => {
@@ -123,7 +105,7 @@ async function jupiterBatch(batch: string[], fetcher: typeof fetch, freshEntry =
       queue = jupiterQueue(fetcher);
       queues.set(fetcher, queue);
     }
-    return queue(batch, maxQueueWaitMs);
+    return queue(batch);
   };
   // The queue only combines work that has not yet been sent. An entry may
   // use that rate-limited slot but never an already dispatched request.
@@ -184,44 +166,20 @@ export async function quotesFor(
     const batch = unique.slice(i, i + 30);
     try {
       if (purpose === "entry") {
-        // Submit needs its own fresh quote. Keep the existing scan/preview
-        // selection and the existing thrown-provider fallback unchanged.
         let primary: Quote[];
-        try {
-          primary = await geckoBatch(batch, fetcher, true);
-        } catch {
-          collect(await jupiterBatch(batch, fetcher, true));
-          continue;
-        }
+        try { primary = await geckoBatch(batch, fetcher, true); }
+        catch { collect(await jupiterBatch(batch, fetcher, true)); continue; }
         collect(primary);
-        // A displayed FDV or absent cap is not a verified market cap. If
-        // Gecko provides a real pool and a positive usable quote, look once
-        // for a fresh same-pool Jupiter market-cap quote for that mint only.
-        // Do not silently replace a different pool or synthesize provenance
-        // from a combination of providers. Missing/retired pools stay missing.
-        const unsupported = batch.filter(mint => {
-          const quote = quotes.get(mint);
-          return quote && quote.source === "geckoterminal" && !positive(quote.marketCap)
-            && !!quote.pairAddress && address.test(quote.pairAddress);
-        });
-        if (unsupported.length) {
-          try {
-            const alternatives = await jupiterBatch(unsupported, fetcher, true, OPTIONAL_ENTRY_QUEUE_WAIT_MS);
-            const receivedAt = new Date();
-            for (const quote of alternatives) {
-              const original = quotes.get(quote.mint);
-              if (original && unsupported.includes(quote.mint)
-                && alternatives.filter(item => item.mint === quote.mint).length === 1
-                && quote.source === "jupiter"
-                && quote.pairAddress === original.pairAddress && positive(quote.marketCap)
-                && positive(quote.priceUsd) && positive(quote.liquidityUsd)) {
-                quotes.set(quote.mint, { ...structuredClone(quote), receivedAt });
-              }
-            }
-          } catch {
-            // Optional lookup failure leaves the original usable display
-            // quote intact, including its original request and receipt times.
-          }
+        // Only a direct same-pool provider response can improve the missing
+        // cap evidence. A Jupiter token-global quote is not a pool-specific
+        // replacement, even if its reported graduatedPool equals the pool.
+        const candidates = primary.flatMap(item =>
+          item.pairAddress && quotes.has(item.mint) ? [{ ...item, pairAddress: item.pairAddress }] : []);
+        const deadlineMs = Date.now() + 4000;
+        for (const [mint, quote] of await fetchBoundEntryPools(candidates, deadlineMs, fetcher)) {
+          if (+quote.receivedAt > deadlineMs || quote.requestedAtMs >= deadlineMs) continue;
+          quotes.set(mint, { ...quote.market, source: "geckoterminal",
+            requestedAtMs: quote.requestedAtMs, receivedAt: quote.receivedAt });
         }
       } else if (purpose === "scan") {
         collect(await geckoBatch(batch, fetcher).catch(() => jupiterBatch(batch, fetcher)));

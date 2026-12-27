@@ -35,7 +35,7 @@ export async function reconcileScanPeaks(windowStart: Date, now: Date, writer: P
         and s.liquidity_usd > 0 and s.liquidity_usd < 'Infinity'::float8
         and s.price_usd > 0 and s.price_usd < 'Infinity'::float8
         and s.market_cap_usd > c.ath_market_cap_usd and s.market_cap_usd < 'Infinity'::float8
-        and e.raw_snapshot #>> '{dataSources,0}' in ('geckoterminal', 'jupiter')
+        and e.raw_snapshot #>> '{dataSources,0}' = 'geckoterminal'
         and s.raw_snapshot #>> '{dataSources,0}' = e.raw_snapshot #>> '{dataSources,0}'
         and e.raw_snapshot ->> 'marketCapBasis' = 'market_cap'
         and s.raw_snapshot ->> 'marketCapBasis' = e.raw_snapshot ->> 'marketCapBasis'
