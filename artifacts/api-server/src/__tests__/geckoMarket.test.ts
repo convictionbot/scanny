@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { quotesFor, solUsd } from "../services/marketData";
-import { fetchMarkets, parseMarkets } from "../services/geckoMarket";
+import { fetchMarkets, marketUrl, parseMarkets, tokenLinks } from "../services/geckoMarket";
 import { marketFixture } from "./marketFixture";
 import { fetchBatchTokenQuotes } from "../services/callOutcomeTracker";
 import { normalizeTokenImageUrl } from "../services/pnlCard";
@@ -14,6 +14,63 @@ function retired() {
   old.included[0]!.relationships.dex!.data.id = "pump-fun";
   return old;
 }
+describe("CoinGecko Pro market requests", () => {
+  const network = "https://pro-api.coingecko.com/api/v3/onchain/networks/solana";
+  beforeEach(() => {
+    vi.stubEnv("COINGECKO_API_KEY", "  test-pro-key  ");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("authenticates pool quotes, migrated pools and token links only by header", async () => {
+    const feed = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(retired()))
+      .mockResolvedValueOnce(Response.json({ data: marketFixture(mint, 1, 5000, destination).included }))
+      .mockResolvedValueOnce(Response.json({ data: { id: "solana_" + mint, attributes: { twitter_handle: "scanny" } } }));
+    vi.stubGlobal("fetch", feed);
+    expect((await quotesFor([mint], fetch, "scan")).get(mint)?.pairAddress).toBe(destination);
+    expect((await tokenLinks(mint))?.twitter).toBe("https://x.com/scanny");
+    expect(feed.mock.calls.map(([url]) => url)).toEqual([
+      network + "/tokens/multi/" + mint + "?include=top_pools",
+      network + "/pools/multi/" + destination,
+      network + "/tokens/" + mint + "/info",
+    ]);
+    for (const [, init] of feed.mock.calls) {
+      expect(init?.redirect).toBe("error");
+      expect(init?.headers).toEqual({ "x-cg-pro-api-key": "test-pro-key" });
+    }
+  });
+
+  it("keeps the key off Jupiter and respects Pro cooldowns across lookups", async () => {
+    const feed = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "60" } }))
+      .mockResolvedValueOnce(Response.json([{ id: mint, usdPrice: 1, liquidity: 100 }]));
+    vi.stubGlobal("fetch", feed);
+    expect((await quotesFor([mint], fetch, "scan")).get(mint)?.source).toBe("jupiter");
+    expect(await tokenLinks(mint)).toBeUndefined();
+    expect(feed).toHaveBeenCalledTimes(2);
+    expect(feed.mock.calls[0]![0]).toBe(network + "/tokens/multi/" + mint + "?include=top_pools");
+    expect(feed.mock.calls[1]![0]).toBe("https://api.jup.ag/tokens/v2/search?query=" + mint);
+    expect(feed.mock.calls[1]![1]?.headers).toBeUndefined();
+  });
+
+  it("keeps injected transports, public probes and unconfigured requests keyless", async () => {
+    const feed = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ data: [] }));
+    await fetchMarkets([mint], feed);
+    vi.stubEnv("COINGECKO_API_KEY", " ");
+    vi.stubGlobal("fetch", feed);
+    await fetchMarkets([mint]);
+    expect(marketUrl([mint])).toBe("https://api.geckoterminal.com/api/v2/networks/solana/tokens/multi/" + mint + "?include=top_pools");
+    expect(feed).toHaveBeenCalledTimes(2);
+    for (const [url, init] of feed.mock.calls) {
+      expect(url).toBe(marketUrl([mint]));
+      expect(init?.headers).toBeUndefined();
+    }
+  });
+});
+
 describe("market data", () => {
   it("resolves the destination while the top pool still points to the old curve", async () => {
     const calls: string[] = [];
