@@ -500,4 +500,56 @@ describe("Webacy bot-scan details", () => {
     await Promise.all(first);
   });
 
+
+  it.each(["holder", "history"])("drops all Webacy provenance when the last optional %s expires and lite is unavailable", async endpoint => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-07T00:01:00Z"));
+    const fetchImpl: typeof fetch = async input => {
+      const url = new URL(String(input));
+      if (url.host === "api.webacy.com") {
+        if (url.pathname.startsWith("/trading-lite/")) return new Response(null, { status: 503 });
+        if (url.pathname.startsWith("/tokens/")) return Response.json(endpoint === "history" ? history : {});
+        return Response.json(endpoint === "holder" ? holders : {});
+      }
+      if (url.host === "api.geckoterminal.com") return Response.json(marketFixture(mint, 0.01, 50000));
+      if (url.host === "api.rugcheck.xyz") return Response.json({ score_normalised: 4, risks: [] });
+      return Response.json({ result: { value: null } });
+    };
+    const scan = await scanSolanaTokenLive(mint, { fetchImpl, webacyApiKey: "fixture", rpcUrl: "http://localhost:8899", includeWebacyDetails: true, freshEntry: true });
+    expect(scan.dataSources).toContain("webacy");
+    expect(scan.solanaTrackerMetrics).not.toBeNull();
+    expect(scan.webacyEvidence?.tradingLite).toBeNull();
+    const expiredAt = Date.now() + 300_000;
+    // Test both the actual scanner's retained independent provenance and the
+    // conservative deserialized-snapshot fallback.
+    for (const input of [scan, JSON.parse(JSON.stringify(scan))]) {
+      const later = revalidateScanWebacy(input, expiredAt, true);
+      expect(later.webacyEvidence).toEqual({ tradingLite: null, holderAnalysis: null, tokenHistory: null });
+      expect(later.solanaTrackerMetrics).toBeNull();
+      expect(later.dataSources).not.toContain("webacy");
+      expect(later.analyticsWarning).toContain("Webacy metrics unavailable");
+      expect(later.riskScore).toBe(4);
+    }
+  });
+
+  it.each([null, 0, false, "", "sol", [], [mint]].map(metadata => ({ metadata })))("rejects supplied malformed metadata object $metadata but accepts omitted metadata", async ({ metadata }) => {
+    const fetchImpl: typeof fetch = async input => {
+      const path = new URL(String(input)).pathname;
+      return Response.json(path.startsWith("/tokens/") ? { risk: history.risk, metadata }
+        : path.startsWith("/holder-analysis/") ? holders : lite);
+    };
+    const malformed = await fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true);
+    expect(malformed.metrics?.webacyRisk).toBeNull();
+    expect(malformed.evidence?.tokenHistory).toBeNull();
+    expect(malformed.metrics?.earlyBuyers).toBe(50);
+    const omittedFetch: typeof fetch = async input => {
+      const path = new URL(String(input)).pathname;
+      return Response.json(path.startsWith("/tokens/") ? { risk: history.risk }
+        : path.startsWith("/holder-analysis/") ? holders : lite);
+    };
+    const omitted = await fetchWebacyScanMetrics(mint, "fixture", omittedFetch, true);
+    expect(omitted.metrics?.webacyRisk).toBe(fields.webacyRisk);
+    expect(omitted.evidence?.tokenHistory).not.toBeNull();
+  });
+
 });

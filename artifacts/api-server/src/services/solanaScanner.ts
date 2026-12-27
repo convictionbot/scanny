@@ -762,7 +762,13 @@ export async function scanSolanaTokenLive(
 const scanBuilders = new WeakMap<LiveTokenAnalytics, (now: number, strictEntry: boolean) => LiveTokenAnalytics>();
 export function revalidateScanWebacy(scan: LiveTokenAnalytics, now = Date.now(), freshEntry = true): LiveTokenAnalytics {
   const expired = webacyExpiry(scan.webacyEvidence, freshEntry, now);
-  if (!expired.lite && !expired.holders && !expired.history) return scan;
+  if (!expired.lite && !expired.holders && !expired.history) {
+    if (scan.webacyEvidence && Object.values(scan.webacyEvidence).every(at => at === null) &&
+      (scan.solanaTrackerMetrics !== null || scan.dataSources.includes("webacy"))) {
+      return { ...scan, solanaTrackerMetrics: null, dataSources: scan.dataSources.filter(source => source !== "webacy") };
+    }
+    return scan;
+  }
   const builder = scanBuilders.get(scan);
   if (builder) {
     const refreshed = builder(now, freshEntry);
@@ -788,6 +794,11 @@ export function revalidateScanWebacy(scan: LiveTokenAnalytics, now = Date.now(),
   if (metrics) {
     if (expired.holders) Object.assign(metrics, { earlyBuyers: null, earlyHoldingPct: null, earlyRetention: null });
     if (expired.history) metrics.webacyRisk = null;
+  }
+  if (Object.values(evidence).every(at => at === null)) {
+    return { ...scan, webacyEvidence: evidence, solanaTrackerMetrics: null,
+      dataSources: scan.dataSources.filter(source => source !== "webacy"),
+      analyticsWarning: scan.analyticsWarning ?? "⚠️ Webacy metrics unavailable (Webacy evidence expired)." };
   }
   return { ...scan, webacyEvidence: evidence, solanaTrackerMetrics: metrics };
 }

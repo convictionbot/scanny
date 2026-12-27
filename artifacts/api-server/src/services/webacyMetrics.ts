@@ -477,7 +477,9 @@ async function fetchHistory(mint: string, apiKey: string, fetchImpl: typeof fetc
     `https://api.webacy.com/tokens/${encodeURIComponent(mint)}?chain=sol&metrics-date=${date}`, apiKey, fetchImpl, true);
   const metadata = history?.metadata;
   const risk = history?.risk;
-  const validToken = (metadata?.contract_address === undefined || metadata.contract_address === mint) &&
+  const metadataValid = metadata === undefined ||
+    (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata));
+  const validToken = metadataValid && (metadata?.contract_address === undefined || metadata.contract_address === mint) &&
     (metadata?.chain === undefined || (typeof metadata.chain === "string" && /^(sol|solana)$/i.test(metadata.chain)));
   return { webacyRisk: validToken && risk?.analyzed !== false ? percentage(risk?.overallRisk) : null };
 }
@@ -535,19 +537,25 @@ export function webacyExpiry(evidence: WebacyEvidence | undefined, freshEntry: b
 /** Strip only expired evidence, preserving another endpoint's valid observation. */
 export function expireWebacyResult(result: WebacyScanResult, freshEntry: boolean, now = Date.now()): WebacyScanResult {
   const { lite, holders, history } = webacyExpiry(result.evidence, freshEntry, now);
-  if (!result.evidence || (!lite && !holders && !history)) return result;
+  if (!result.evidence) return result;
   const evidence = { ...result.evidence };
   const base = lite ? unavailableLite("Webacy evidence expired") : result;
   if (lite) evidence.tradingLite = null;
   if (holders) evidence.holderAnalysis = null;
   if (history) evidence.tokenHistory = null;
+  if (Object.values(evidence).every(at => at === null)) {
+    // No successful endpoint remains. Do not keep an all-null mapped object
+    // that would falsely mark Webacy as a data source for this scan.
+    return { ...unavailableLite(base.error ?? "Webacy evidence expired"), evidence };
+  }
+  if (!lite && !holders && !history) return result;
   const details: WebacyDisplayMetrics = {
     webacyRisk: history ? null : result.metrics?.webacyRisk ?? null,
     earlyBuyers: holders ? null : result.metrics?.earlyBuyers ?? null,
     earlyHoldingPct: holders ? null : result.metrics?.earlyHoldingPct ?? null,
     earlyRetention: holders ? null : result.metrics?.earlyRetention ?? null,
   };
-  const metrics = lite ? mapWebacyTradingLiteToMetrics({}, details).metrics
+  const metrics = evidence.tradingLite === null ? mapWebacyTradingLiteToMetrics({}, details).metrics
     : base.metrics ? { ...base.metrics, ...details } : null;
   return { ...base, metrics, evidence };
 }
