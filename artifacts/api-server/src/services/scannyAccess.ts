@@ -68,18 +68,22 @@ export async function admit(ctx: { discordUserId: string; sourceEventId?: string
       // Only trusted ingress IDs are receipts. Historical snapshots never enter this ledger.
       if ((await tx.select({ delivery: requests.delivery }).from(requests).where(eq(requests.delivery, delivery))).length)
         throw new AccessError("Already received.");
+      // now() is fixed at BEGIN and can predate a long advisory lock wait.
+      // Preserve PostgreSQL precision for both the cutoff and the new receipt.
+      const clock = await tx.execute<{ stamp: string }>(sql`select clock_timestamp()::text as stamp`);
+      const admittedAt = sql`${clock.rows[0]!.stamp}::timestamptz`;
       const sameSender = inArray(requests.sender, ids);
       const sameMint = eq(requests.mint, mint);
       const recent = await tx.select({ sender: requests.sender, mint: requests.mint }).from(requests)
-        .where(and(gte(requests.createdAt, sql`now() - interval '1 minute'`),
+        .where(and(gte(requests.createdAt, sql`${admittedAt} - interval '1 minute'`),
           action === "submit" ? eq(requests.action, "submit") : sql`${requests.action} <> 'submit'`,
           or(sameSender, sameMint)));
       const own = recent.filter(r => ids.includes(r.sender));
       if (own.length >= 10 || own.filter(r => r.mint === mint).length >= 3 ||
         recent.filter(r => r.mint === mint).length >= 20) throw new AccessError(busy);
-      await tx.insert(requests).values({ delivery, sender, mint, action });
+      await tx.insert(requests).values({ delivery, sender, mint, action, createdAt: admittedAt });
       await tx.execute(sql`delete from scanny_requests where delivery in
-        (select delivery from scanny_requests where created_at < now() - interval '24 hours'
+        (select delivery from scanny_requests where created_at < ${admittedAt} - interval '24 hours'
           order by created_at limit 50 for update skip locked)`);
     });
   } catch (error) {

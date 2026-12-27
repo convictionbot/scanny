@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { db, accessEvents, callersTable, callerGroupProfilesTable, callPreviewsTable, scanRequests, userWalletLinksTable } from "@workspace/db";
+import { db, pool, accessEvents, callersTable, callerGroupProfilesTable, callPreviewsTable, scanRequests, userWalletLinksTable } from "@workspace/db";
 import app from "../app";
 import { ADMIN_SESSION_COOKIE, createAdminSessionToken } from "../services/adminWalletAuth";
 import { admit, restricted, scannyAccess } from "../services/scannyAccess";
@@ -101,6 +101,45 @@ describe.skipIf(!url)("Scanny team access and admission", () => {
     expect(attempts.filter(r => r.status === "fulfilled")).toHaveLength(2);
     await admit(ctx(), key, "submit");
     await expect(admit(ctx(peer), key, "scan")).rejects.toThrow("Too many");
+  });
+
+  it("starts the rolling window and timestamps the receipt after waiting for the mint lock", async () => {
+    const key = randomUUID();
+    const click = ctx(sender + "7");
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(58317, hashtext($1))", ["mint:" + key]);
+      const result = admit(click, key, "refresh").catch(error => error);
+      // Wait for this specific blocked transaction before placing three receipts
+      // just inside its start-time window. They expire before admission.
+      await vi.waitFor(async () => {
+        const waiters = await holder.query(`
+          SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`);
+        expect(waiters.rowCount).toBe(1);
+      }, { timeout: 2000, interval: 10 });
+      await holder.query(`
+        INSERT INTO scanny_requests(delivery, sender, mint, action, created_at)
+        SELECT $1::text || i, $2, $1, 'refresh', clock_timestamp() - interval '59.95 seconds'
+        FROM generate_series(1,3) AS i`, [key, click.discordUserId]);
+      await holder.query("SELECT pg_sleep(0.1)");
+      const { rows: [beforeUnlock] } = await holder.query("SELECT clock_timestamp()::text AS stamp");
+      await holder.query("COMMIT");
+      expect(await result).toBeUndefined();
+      const receipt = await holder.query(
+        "SELECT created_at >= $1::timestamptz AS fresh FROM scanny_requests WHERE delivery = $2",
+        [beforeUnlock.stamp, click.sourceEventId]);
+      expect(receipt.rows).toEqual([{ fresh: true }]);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+      await db.delete(scanRequests).where(eq(scanRequests.mint, key));
+    }
+  });
+
+  it("rejects anonymous group messages without a trusted delivery", async () => {
+    await expect(admit({ discordUserId: "telegram:1", channelId: "telegram:-2" }, mint, "scan"))
+      .rejects.toThrow("own account");
   });
 
   it("limits different mints per sender and different senders per mint", async () => {
