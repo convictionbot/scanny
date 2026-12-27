@@ -16,6 +16,11 @@ const target = [
   '--service', '5dfae435-eb41-440e-8741-9cccc750676f',
 ];
 
+export function schemaEvidence(message) {
+  return message === 'Roles, positions, call intake and outcome schema verified'
+    || message === 'Roles, positions, call intake, outcome and Scanny access schema verified';
+}
+
 function unchanged(rows, expected) {
   assert.ok(!rows.some(inFlight) && current(rows)?.id === expected, 'Deployment superseded or another upload started');
 }
@@ -110,7 +115,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     },
     upload: message => railway('up', '--detach', '--message', message).deploymentId,
     schemaVerified: id => cli('logs', id, '--deployment', '--lines', '10', '--filter', '"schema verified"')
-      .trim().split('\n').some(line => line && /^Roles(?: and positions|, positions, call intake and outcome) schema verified$/.test(JSON.parse(line).message?.trim())),
+      .trim().split('\n').some(line => line && schemaEvidence(JSON.parse(line).message)),
     smoke: sha => execFileSync(process.execPath, ['scripts/ci/smoke.mjs', origin, sha],
       { env: { HOME, PATH }, stdio: 'inherit' }),
     report: line => {

@@ -77,6 +77,12 @@ describe.skipIf(!url)("Scanny team access and admission", () => {
     await expect(executeDiscordCommand(mint, ctx(peer))).rejects.toThrow(restricted);
     await expect(refreshLiveScanCard(mint, ctx(peer))).rejects.toThrow(restricted);
     await expect(executeDiscordCommand("/pnl " + mint, ctx())).rejects.toThrow(restricted);
+    const http = vi.spyOn(globalThis, "fetch").mockRejectedValue(Error("unexpected HTTP"));
+    try {
+      await expect(executeDiscordCommand("/conditions", ctx())).rejects.toThrow(restricted);
+      await expect(executeDiscordCommand("/conditions solana", ctx(peer))).rejects.toThrow(restricted);
+      expect(http).not.toHaveBeenCalled();
+    } finally { http.mockRestore(); }
     const [preview] = await db.insert(callPreviewsTable).values({
       platform: "discord", senderId: sender, sourceEventId: randomUUID(),
       guildId: ctx().guildId, channelId: sender, mint, scan: {},

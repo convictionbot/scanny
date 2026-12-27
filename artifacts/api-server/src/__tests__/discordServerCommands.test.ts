@@ -10,10 +10,10 @@ const { Guild, BotDM } = InteractionContextType;
 const { GuildInstall } = ApplicationIntegrationType;
 
 describe("Discord server command registration", () => {
-  it("offers the nine standard commands in servers and bot DMs without additional member permissions", () => {
+  it("offers the ten standard commands in servers and bot DMs without additional member permissions", () => {
     const standard = commands.filter(command => command.name !== "ticketpanel");
     expect(standard.map(command => command.name).sort()).toEqual([
-      "callstatus", "commands", "display", "help", "pnl", "scan", "status", "treasury", "wallet",
+      "callstatus", "commands", "conditions", "display", "help", "pnl", "scan", "status", "treasury", "wallet",
     ]);
     for (const command of standard) {
       expect(command.integration_types, command.name).toContain(GuildInstall);

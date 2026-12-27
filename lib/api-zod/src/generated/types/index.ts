@@ -71,6 +71,7 @@ export * from './discordFeedSettingsChannelsItem';
 export * from './errorResponse';
 export * from './getAdminManualActionsParams';
 export * from './getCommunityTradingAnalyticsParams';
+export * from './getUserWalletIdentity200';
 export * from './healthStatus';
 export * from './manualPayoutCardInput';
 export * from './manualPayoutCardResponse';

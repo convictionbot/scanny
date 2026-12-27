@@ -131,6 +131,8 @@ import {
   statusEmbedColor,
 } from "./botPresentation";
 
+import { conditionsChain, getMarketConditions, marketConditionsEmbed } from "./marketConditions";
+
 export interface BotCommandContext {
   /** Stable platform event ID. Anonymous channel messages can only be viewed. */
   sourceEventId?: string;
@@ -1082,6 +1084,14 @@ export async function executeDiscordCommand(
     return { command: cmd, content: disabledCommunityFeatureMessage(feature) };
   }
 
+  if (cmd === "conditions") {
+    const chain = conditionsChain(arg1);
+    if (!chain || parts.length > 2) return { command: cmd, content: "Usage: `/conditions [solana]`. Solana is the only supported chain for now." };
+    const scope = await admit(ctx, `conditions:${chain}`, "conditions");
+    const snapshot = await getMarketConditions(chain, fetch, load => withProviderBudget(scope, "read", load));
+    return { command: cmd, embed: marketConditionsEmbed(snapshot) };
+  }
+
   if (cmd === "scan" || cmd === "dp") {
     if (!arg1 || !isValidSolanaAddress(arg1)) {
       return {
@@ -1699,6 +1709,11 @@ export const SLASH_COMMANDS = [
         .setRequired(false),
     ),
   standardCommand()
+    .setName("conditions")
+    .setDescription("Show a cached public market snapshot for a chain")
+    .addStringOption(opt => opt.setName("chain").setDescription("Chain (default Solana)")
+      .addChoices({ name: "Solana", value: "solana" })),
+  standardCommand()
     .setName("status")
     .setDescription("Check caller status; hits require a 1.5x peak"),
   standardCommand()
@@ -2293,7 +2308,7 @@ async function handleSlashInteraction(
   }
   // A personal installation alone cannot authorize access to server records.
   if (interaction.guildId && interaction.authorizingIntegrationOwners.guildId !== interaction.guildId
-      && !["help", "commands", "treasury"].includes(cmd)) {
+      && !["help", "commands", "treasury", "conditions"].includes(cmd)) {
     await interaction.reply({
       content: "Use this command in a direct message with Scanny or in a server where Scanny is installed.",
       flags: MessageFlags.Ephemeral,
@@ -2331,6 +2346,7 @@ async function handleSlashInteraction(
   const ephemeral = isPrivateSlashCommand(cmd);
   await interaction.deferReply(ephemeral ? { flags: MessageFlags.Ephemeral } : {});
   const arg =
+    interaction.options.getString("chain") ||
     interaction.options.getString("mint") ||
     interaction.options.getString("timeframe") ||
     interaction.options.getString("username") ||

@@ -157,7 +157,7 @@ async function reconcile(rest: RegistryREST, scope: Scope, commands: readonly De
 
 const paceWrite = () => delay(300);
 
-const STANDARD_GUILD_COMMANDS = new Set(["display", "scan", "pnl", "status", "callstatus", "wallet", "treasury", "help", "commands", "callfeed"]);
+const STANDARD_GUILD_COMMANDS = new Set(["display", "scan", "pnl", "conditions", "status", "callstatus", "wallet", "treasury", "help", "commands", "callfeed"]);
 
 export function syncDiscordGuildCommandMenu(rest: RegistryREST, applicationId: string, guildId: string,
   definitions: readonly Definition[], pause = paceWrite) {

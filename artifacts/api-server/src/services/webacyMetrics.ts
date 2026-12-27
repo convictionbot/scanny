@@ -1,3 +1,4 @@
+import { createSecretKey, randomUUID, type KeyObject } from "node:crypto";
 import { recordOperationSignal } from "./operationsHealth";
 
 /** Optional display-only evidence, separate from the trading-lite risk inputs. */
@@ -103,7 +104,15 @@ export interface WebacyTradingLiteResponse {
   analysisTimestamp?: number;
 }
 
+export interface WebacyEvidence {
+  /** Local provider request time, not the provider's underlying analysis timestamp. */
+  tradingLite: number | null;
+  holderAnalysis: number | null;
+  tokenHistory: number | null;
+}
+
 export interface WebacyScanResult {
+  evidence?: WebacyEvidence;
   metrics: WebacyMappedMetrics | null;
   top10HolderPct: number | null;
   mintable: boolean | null;
@@ -270,34 +279,126 @@ export function mapWebacyTradingLiteToMetrics(
   };
 }
 
-type Cache<T> = WeakMap<typeof fetch, Map<string, { expiresAt: number; result: Promise<T> }>>;
+// Separate endpoint caches keep independent freshness and negative results. Keys
+// include an opaque credential partition, chain and exact case-sensitive mint.
+const LITE_TTL = 60_000;
+const ENTRY_DETAILS_TTL = 300_000;
+const DISPLAY_DETAILS_TTL = 30 * 60_000;
+const MAX_SETTLED = 500;
+const MAX_PENDING = 32;
+const MAX_OPTIONAL_PENDING = 8;
+const MAX_CREDENTIALS = 16;
+const QUOTA_COOLDOWN = 60 * 60_000;
+type Evidence<T> = { value: T; requestedAt: number | null };
+type Cache<T> = WeakMap<typeof fetch, {
+  settled: Map<string, { expiresAt: number; result: Evidence<T> }>;
+  pending: Map<string, Promise<Evidence<T>>>;
+}>;
 let liteCache: Cache<WebacyScanResult> = new WeakMap();
-let detailCache: Cache<WebacyDisplayMetrics> = new WeakMap();
+let holderCache: Cache<Pick<WebacyDisplayMetrics, "earlyBuyers" | "earlyHoldingPct" | "earlyRetention">> = new WeakMap();
+let historyCache: Cache<Pick<WebacyDisplayMetrics, "webacyRisk">> = new WeakMap();
+let cooldowns = new WeakMap<typeof fetch, Map<string, { until: number; error: string }>>();
 
-// Share in-flight requests across simultaneous bot calls. Lite-only scans must never
-// initiate or await an optional request, even on the same mint.
+// Native key handles are used only to compare credentials in memory. Random
+// IDs, independent of credential contents, partition cache and cooldown state.
+// No plaintext registry key, export, password hash, log or persistence.
+type CredentialSlot = { key: KeyObject; id: string };
+let credentialSlots = new WeakMap<typeof fetch, CredentialSlot[]>();
+function credentialPartition(fetchImpl: typeof fetch, apiKey: string): string | null {
+  let slots = credentialSlots.get(fetchImpl);
+  if (!slots) { slots = []; credentialSlots.set(fetchImpl, slots); }
+  const candidate = createSecretKey(apiKey, "utf8");
+  const existing = slots.find(slot => slot.key.equals(candidate));
+  if (existing) return existing.id;
+  // No eviction: changing credentials cannot erase a live quota cooldown or
+  // allow an earlier partition's pending work to cross into another key.
+  if (slots.length >= MAX_CREDENTIALS) return null;
+  const id = randomUUID();
+  slots.push({ key: candidate, id });
+  return id;
+}
+
+function providerCooldown(fetchImpl: typeof fetch, credential: string) {
+  const records = cooldowns.get(fetchImpl);
+  const entry = records?.get(credential);
+  if (!entry) return null;
+  if (entry.until > Date.now()) return entry.error;
+  records?.delete(credential);
+  return null;
+}
+
+function setCooldown(fetchImpl: typeof fetch, credential: string, response: Response) {
+  if (![402, 429].includes(response.status)) return;
+  const now = Date.now();
+  const retry = response.headers.get("Retry-After")?.trim() || "";
+  const parsed = /^\d+(?:\.\d+)?$/.test(retry)
+    ? now + Math.ceil(Number(retry) * 1000) : Date.parse(retry);
+  // A zero Retry-After is valid. An exhausted account without an explicit
+  // retry time needs a much longer pause than a burst-rate limit.
+  const defaultDelay = response.status === 402 ? QUOTA_COOLDOWN : LITE_TTL;
+  const until = Number.isSafeInteger(parsed) && parsed >= now
+    ? parsed : now + defaultDelay;
+  let records = cooldowns.get(fetchImpl);
+  if (!records) { records = new Map(); cooldowns.set(fetchImpl, records); }
+  for (const [key, entry] of records) if (entry.until <= now) records.delete(key);
+  if ((records.get(credential)?.until ?? 0) >= until) return;
+  // Credential admission already bounds this map to MAX_CREDENTIALS slots.
+  records.set(credential, { until, error: `HTTP ${response.status} (Webacy cooling down)` });
+}
+
 function cached<T>(cache: Cache<T>, fetchImpl: typeof fetch, key: string, ttlMs: number,
-  load: () => Promise<T>): Promise<T> {
+  unavailable: (error: string) => T, load: () => Promise<T>, usable: (value: T) => boolean, maxAgeMs = ttlMs, maxPending = MAX_PENDING): Promise<Evidence<T>> {
   let entries = cache.get(fetchImpl);
   if (!entries) {
-    entries = new Map();
+    entries = { settled: new Map(), pending: new Map() };
     cache.set(fetchImpl, entries);
   }
-  const existing = entries.get(key);
-  if (existing && existing.expiresAt > Date.now()) return existing.result;
-  const result = load();
-  entries.delete(key);
-  entries.set(key, { expiresAt: Date.now() + ttlMs, result });
-  if (entries.size > 500) entries.delete(entries.keys().next().value!);
+  const now = Date.now();
+  const existing = entries.settled.get(key);
+  if (existing && existing.expiresAt > now &&
+    (existing.result.requestedAt === null || now - existing.result.requestedAt < maxAgeMs)) {
+    entries.settled.delete(key);
+    entries.settled.set(key, existing);
+    return Promise.resolve(existing.result);
+  }
+  entries.settled.delete(key);
+  const pending = entries.pending.get(key);
+  if (pending) return pending;
+  if (entries.pending.size >= maxPending) {
+    return Promise.resolve({ value: unavailable("Webacy request capacity exhausted"), requestedAt: null });
+  }
+  const owner = entries;
+  const result = (async () => {
+    let value: T;
+    try { value = await load(); }
+    catch { value = unavailable("invalid provider response"); }
+    const good = usable(value);
+    const evidence = { value, requestedAt: good ? now : null };
+    // Positive TTL starts at dispatch; no late completion extends evidence age.
+    const expiresAt = good ? now + ttlMs : Date.now() + (ttlMs === LITE_TTL ? LITE_TTL : ENTRY_DETAILS_TTL);
+    if (expiresAt > Date.now()) {
+      owner.settled.set(key, { expiresAt, result: evidence });
+      if (owner.settled.size > MAX_SETTLED) owner.settled.delete(owner.settled.keys().next().value!);
+      return evidence;
+    }
+    return { value: unavailable("Webacy evidence expired"), requestedAt: null };
+  })().finally(() => owner.pending.delete(key));
+  owner.pending.set(key, result);
   return result;
 }
 
 async function fetchWebacyJson<T>(
   url: string,
   apiKey: string,
+  credential: string,
   fetchImpl: typeof fetch,
   optional = false,
 ): Promise<{ data: T | null; error: string | null }> {
+  const blocked = providerCooldown(fetchImpl, credential);
+  if (blocked) {
+    if (!optional) recordOperationSignal("webacy", false, "Provider cooling down.");
+    return { data: null, error: blocked };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), optional ? 2_500 : 12_000);
   try {
@@ -311,6 +412,7 @@ async function fetchWebacyJson<T>(
       },
     });
     if (!response.ok) {
+      setCooldown(fetchImpl, credential, response);
       if (!optional) recordOperationSignal("webacy", false, "Provider request failed.");
       return { data: null, error: `HTTP ${response.status}` };
     }
@@ -360,31 +462,35 @@ function percentage(value: unknown): number | null {
   return n !== null && n >= 0 && n <= 100 ? n : null;
 }
 
-async function fetchDetails(mint: string, apiKey: string, fetchImpl: typeof fetch,
-  date: string): Promise<WebacyDisplayMetrics> {
-  const encoded = encodeURIComponent(mint);
-  const [{ data: holders }, { data: history }] = await Promise.all([
-    fetchWebacyJson<HolderAnalysis>(
-      `https://api.webacy.com/holder-analysis/${encoded}?chain=sol`, apiKey, fetchImpl, true),
-    fetchWebacyJson<TokenHistory>(
-      `https://api.webacy.com/tokens/${encoded}?chain=sol&metrics-date=${date}`, apiKey, fetchImpl, true),
-  ]);
-  // These endpoints can return HTTP 200 with unavailable data. Never turn
-  // missing evidence into a zero risk score or classify early buyers as insiders.
+const missingHolders = () => ({ earlyBuyers: null, earlyHoldingPct: null, earlyRetention: null });
+const missingHistory = () => ({ webacyRisk: null });
+const unavailableLite = (error: string) => ({ ...mapWebacyTradingLiteToMetrics(null), error });
+function usableLite(result: WebacyScanResult) {
+  return !result.error && (result.metrics !== null || result.mintable !== null || result.freezable !== null);
+}
+function usableDetails(result: object) { return Object.values(result).some(value => value !== null); }
+
+async function fetchHolders(mint: string, apiKey: string, credential: string, fetchImpl: typeof fetch) {
+  const { data: holders } = await fetchWebacyJson<HolderAnalysis>(
+    `https://api.webacy.com/holder-analysis/${encodeURIComponent(mint)}?chain=sol`, apiKey, credential, fetchImpl, true);
   const first = holders && !holders.data_availability &&
-    (!holders.token_address || holders.token_address === mint) ? holders.first_buyers_analysis : null;
+    (holders.token_address === undefined || holders.token_address === mint) ? holders.first_buyers_analysis : null;
   const buyers = count(first?.unique_buyers_count);
   const remaining = count(first?.buyers_still_holding_count);
+  return { earlyBuyers: buyers, earlyHoldingPct: percentage(first?.current_holding_percentage),
+    earlyRetention: buyers !== null && remaining !== null && remaining > buyers ? null : remaining };
+}
+
+async function fetchHistory(mint: string, apiKey: string, credential: string, fetchImpl: typeof fetch, date: string) {
+  const { data: history } = await fetchWebacyJson<TokenHistory>(
+    `https://api.webacy.com/tokens/${encodeURIComponent(mint)}?chain=sol&metrics-date=${date}`, apiKey, credential, fetchImpl, true);
   const metadata = history?.metadata;
   const risk = history?.risk;
-  const validToken = (!metadata?.contract_address || metadata.contract_address === mint) &&
-    (!metadata?.chain || /^(sol|solana)$/i.test(metadata.chain));
-  return {
-    webacyRisk: validToken && risk?.analyzed !== false ? percentage(risk?.overallRisk) : null,
-    earlyBuyers: buyers,
-    earlyHoldingPct: percentage(first?.current_holding_percentage),
-    earlyRetention: buyers !== null && remaining !== null && remaining > buyers ? null : remaining,
-  };
+  const metadataValid = metadata === undefined ||
+    (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata));
+  const validToken = metadataValid && (metadata?.contract_address === undefined || metadata.contract_address === mint) &&
+    (metadata?.chain === undefined || (typeof metadata.chain === "string" && /^(sol|solana)$/i.test(metadata.chain)));
+  return { webacyRisk: validToken && risk?.analyzed !== false ? percentage(risk?.overallRisk) : null };
 }
 
 export async function fetchWebacyScanMetrics(
@@ -392,29 +498,83 @@ export async function fetchWebacyScanMetrics(
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
   includeDetails = false,
+  freshEntry = false,
 ): Promise<WebacyScanResult> {
-  if (!apiKey.trim()) return { ...mapWebacyTradingLiteToMetrics(null), error: "API key not configured" };
-  const lite = cached(liteCache, fetchImpl, mint, 60_000, async () => {
+  if (!apiKey.trim()) return unavailableLite("API key not configured");
+  const credential = credentialPartition(fetchImpl, apiKey);
+  if (credential === null) return unavailableLite("Webacy credential partition capacity exhausted");
+  const key = `${credential}:sol:${mint}`;
+  const base = await cached(liteCache, fetchImpl, key, LITE_TTL, unavailableLite, async () => {
     const url = `https://api.webacy.com/trading-lite/${encodeURIComponent(mint)}?chain=sol`;
-    const { data, error } = await fetchWebacyJson<WebacyTradingLiteResponse>(url, apiKey, fetchImpl);
+    const { data, error } = await fetchWebacyJson<WebacyTradingLiteResponse>(url, apiKey, credential, fetchImpl);
+    if (error) return unavailableLite(error);
+    if (!data || typeof data !== "object" || Array.isArray(data) || (data.CA !== undefined && data.CA !== mint)) {
+      return unavailableLite("invalid or mismatched provider response");
+    }
     const mapped = mapWebacyTradingLiteToMetrics(data);
-    return error ? { ...mapped, error } : mapped;
-  });
-  if (!includeDetails) return lite;
+    return usableLite(mapped) ? mapped : unavailableLite("no usable risk evidence");
+  }, usableLite);
+  const evidence: WebacyEvidence = { tradingLite: base.requestedAt, holderAnalysis: null, tokenHistory: null };
+  if (!includeDetails) return expireWebacyResult({ ...base.value, evidence }, freshEntry);
 
+  // Primary 402/429 opens the shared provider circuit before any optional
+  // requests are launched, avoiding two extra requests on a depleted account.
   const utcDate = new Date().toISOString().slice(0, 10).split("-").reverse().join("-");
-  const [base, details] = await Promise.all([
-    lite,
-    cached(detailCache, fetchImpl, mint + ":" + utcDate, 300_000,
-      () => fetchDetails(mint, apiKey, fetchImpl, utcDate)),
+  const maxDetailsAge = freshEntry ? ENTRY_DETAILS_TTL : DISPLAY_DETAILS_TTL;
+  const [holders, history] = await Promise.all([
+    cached<Pick<WebacyDisplayMetrics, "earlyBuyers" | "earlyHoldingPct" | "earlyRetention">>(holderCache, fetchImpl, key, DISPLAY_DETAILS_TTL, missingHolders,
+      () => fetchHolders(mint, apiKey, credential, fetchImpl), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
+    cached<Pick<WebacyDisplayMetrics, "webacyRisk">>(historyCache, fetchImpl, key + ":" + utcDate, DISPLAY_DETAILS_TTL, missingHistory,
+      () => fetchHistory(mint, apiKey, credential, fetchImpl, utcDate), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
   ]);
-  const metrics = base.metrics
-    ? { ...base.metrics, ...details }
+  evidence.holderAnalysis = holders.requestedAt;
+  evidence.tokenHistory = history.requestedAt;
+  const details = { ...holders.value, ...history.value };
+  const metrics = base.value.metrics
+    ? { ...base.value.metrics, ...details }
     : mapWebacyTradingLiteToMetrics({}, details).metrics;
-  return { ...base, metrics };
+  return expireWebacyResult({ ...base.value, metrics, evidence }, freshEntry);
+}
+
+/** True if an actual observation no longer qualifies at this consumption boundary. */
+export function webacyExpiry(evidence: WebacyEvidence | undefined, freshEntry: boolean, now = Date.now()) {
+  const expired = (at: number | null | undefined, age: number) => at != null &&
+    (!Number.isSafeInteger(at) || at > now || now - at >= age);
+  const maxDetailsAge = freshEntry ? ENTRY_DETAILS_TTL : DISPLAY_DETAILS_TTL;
+  return { lite: expired(evidence?.tradingLite, LITE_TTL),
+    holders: expired(evidence?.holderAnalysis, maxDetailsAge), history: expired(evidence?.tokenHistory, maxDetailsAge) };
+}
+
+/** Strip only expired evidence, preserving another endpoint's valid observation. */
+export function expireWebacyResult(result: WebacyScanResult, freshEntry: boolean, now = Date.now()): WebacyScanResult {
+  const { lite, holders, history } = webacyExpiry(result.evidence, freshEntry, now);
+  if (!result.evidence) return result;
+  const evidence = { ...result.evidence };
+  const base = lite ? unavailableLite("Webacy evidence expired") : result;
+  if (lite) evidence.tradingLite = null;
+  if (holders) evidence.holderAnalysis = null;
+  if (history) evidence.tokenHistory = null;
+  if (Object.values(evidence).every(at => at === null)) {
+    // No successful endpoint remains. Do not keep an all-null mapped object
+    // that would falsely mark Webacy as a data source for this scan.
+    return { ...unavailableLite(base.error ?? "Webacy evidence expired"), evidence };
+  }
+  if (!lite && !holders && !history) return result;
+  const details: WebacyDisplayMetrics = {
+    webacyRisk: history ? null : result.metrics?.webacyRisk ?? null,
+    earlyBuyers: holders ? null : result.metrics?.earlyBuyers ?? null,
+    earlyHoldingPct: holders ? null : result.metrics?.earlyHoldingPct ?? null,
+    earlyRetention: holders ? null : result.metrics?.earlyRetention ?? null,
+  };
+  const metrics = evidence.tradingLite === null ? mapWebacyTradingLiteToMetrics({}, details).metrics
+    : base.metrics ? { ...base.metrics, ...details } : null;
+  return { ...base, metrics, evidence };
 }
 
 export function resetWebacyCacheForTests(): void {
   liteCache = new WeakMap();
-  detailCache = new WeakMap();
+  holderCache = new WeakMap();
+  historyCache = new WeakMap();
+  cooldowns = new WeakMap();
+  credentialSlots = new WeakMap();
 }

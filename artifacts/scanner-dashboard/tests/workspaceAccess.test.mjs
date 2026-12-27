@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canOpenWorkspace, workspaceAccess } from "../src/workspaceAccess.ts";
+import { canOpenWorkspace, workspaceAccess, ownWallet } from "../src/workspaceAccess.ts";
 
 const discord = (role) => ({
   authenticated: true,
@@ -76,4 +76,21 @@ test("Telegram sign-in opens the viewer workspace without wallet or Discord priv
     assert.equal(canOpenWorkspace(invalid, null), false);
     assert.equal(workspaceAccess(invalid).isTeam, false);
   }
+});
+
+test("a verified wallet identifies its owner before social linking", () => {
+  assert.equal(ownWallet(wallet), "test wallet");
+  assert.equal(ownWallet({ ...wallet, authenticated: false }), undefined);
+});
+
+test("social addresses require matching platform and account, even after switching tabs", () => {
+  const user = { ...discord("viewer"), telegramUserId: null };
+  const linked = { ...user, walletAddress: "own wallet" };
+  const telegram = { ...user, discordUserId: null, telegramUserId: "user" };
+  assert.equal(ownWallet(user, linked), "own wallet");
+  assert.equal(ownWallet(user, user), null);
+  assert.equal(ownWallet(user), undefined);
+  assert.equal(ownWallet({ ...user, discordUserId: "other" }, linked), undefined);
+  assert.equal(ownWallet(telegram, linked), undefined);
+  assert.equal(ownWallet(telegram, { ...telegram, walletAddress: "telegram wallet" }), "telegram wallet");
 });

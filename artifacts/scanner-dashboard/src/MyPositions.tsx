@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import {
   ArrowUpRight,
@@ -7,6 +8,7 @@ import {
   Wallet,
 } from "lucide-react";
 import {
+  getGetUserWalletIdentityQueryKey,
   useCreateTelegramPositionLinkCode,
   useCreateUserWalletLinkChallenge,
   useGetAdminUserPositions,
@@ -152,16 +154,19 @@ function PositionTable({ positions }: { positions: UserPositionView[] }) {
 }
 
 export default function MyPositions({
+  signedWallet,
   account,
   isTeam,
   hasDiscordSession,
   hasTelegramSession,
 }: {
+  signedWallet?: string | null;
   account: string;
   isTeam: boolean;
   hasDiscordSession: boolean;
   hasTelegramSession?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const positions = useGetUserPositions({
     query: { queryKey: ["self-positions", account], retry: false, gcTime: 0 },
   });
@@ -222,6 +227,7 @@ export default function MyPositions({
           signature: Array.from(signed.signature),
         },
       });
+      void queryClient.invalidateQueries({ queryKey: getGetUserWalletIdentityQueryKey() });
       await positions.refetch();
       setFeedback("Wallet linked to your Discord account.");
     } catch (error) {
@@ -281,11 +287,19 @@ export default function MyPositions({
             Finalized wallet swaps, open balances, and latest public-market
             quotes.
           </p>
+          {(signedWallet || linkedWallet) && (
+            <div className="mt-3 text-sm text-scanny-text">
+              <strong>{signedWallet ? "Signed-in wallet" : "Linked wallet"}</strong>
+              <code className="mt-1 block break-all text-scanny-cyan">{signedWallet || linkedWallet}</code>
+            </div>
+          )}
           <div className="mt-3 max-w-xl rounded-xl border border-scanny-border bg-scanny-surface-muted p-3 text-xs text-scanny-muted">
             <p className="font-semibold text-scanny-text">Payout wallet verification</p>
             <p className="mt-1">
               {linkedWallet
                 ? "This wallet is available for your positions. "
+                : signedWallet
+                  ? (linkRequired ? "Link this wallet to Telegram below to see positions. " : "You signed in with this wallet. ")
                 : hasTelegramSession
                   ? "First, sign in with the Solana wallet you control and use Positions → Link Telegram with this same Telegram account. "
                   : "Start by linking the wallet you control. "}
@@ -297,11 +311,6 @@ export default function MyPositions({
               <a className="text-scanny-cyan underline" href="/rules.html#support">Wallet help</a>
             </p>
           </div>
-          {linkedWallet && (
-            <p className="mt-2 break-all font-mono text-[11px] text-scanny-faint">
-              {linkedWallet}
-            </p>
-          )}
           {snapshot && (
             <p className="mt-1 text-[11px] text-scanny-faint">
               Last synced {formatTime(snapshot.lastSyncedAt)}

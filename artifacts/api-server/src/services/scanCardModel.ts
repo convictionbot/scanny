@@ -426,6 +426,15 @@ export function buildCanonicalScanCard(
   );
 
   const webacyRisk = analytics?.webacyRisk;
+  // A preview/refresh may reuse display-only enrichment. Label the original
+  // provider request age rather than implying a new analysis on this scan.
+  function evidenceAge(requestedAt: number | null | undefined): string {
+    if (requestedAt == null) return "";
+    const elapsed = Date.parse(scan.fetchedAt) - requestedAt;
+    if (!Number.isFinite(elapsed) || elapsed < 60_000) return "";
+    return ` · cached ${Math.floor(elapsed / 60_000)}m`;
+  }
+
   const earlyBuyerParts: string[] = [];
   const buyers = analytics?.earlyBuyers;
   const retained = analytics?.earlyRetention;
@@ -494,10 +503,10 @@ export function buildCanonicalScanCard(
     holders: holderAgeLine,
     risk: [textSpan("🛡 "), boldSpan(riskLabel)],
     earlyBuyers: earlyBuyerParts.length
-      ? [textSpan("⏱️ Early buyers: "), boldSpan(earlyBuyerParts.join(" · "))]
+      ? [textSpan("⏱️ Early buyers: "), boldSpan(earlyBuyerParts.join(" · ")), ...(evidenceAge(scan.webacyEvidence?.holderAnalysis) ? [textSpan(evidenceAge(scan.webacyEvidence?.holderAnalysis))] : [])]
       : null,
     webacyRisk: webacyRisk != null
-      ? [textSpan("🔎 Webacy risk: "), boldSpan(`${Number(webacyRisk.toFixed(1))} / 100`)]
+      ? [textSpan("🔎 Webacy risk: "), boldSpan(`${Number(webacyRisk.toFixed(1))} / 100`), ...(evidenceAge(scan.webacyEvidence?.tokenHistory) ? [textSpan(evidenceAge(scan.webacyEvidence?.tokenHistory))] : [])]
       : null,
     bundlers: bundleLine,
     snipers: sniperLine,
