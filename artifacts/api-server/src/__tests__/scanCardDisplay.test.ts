@@ -90,6 +90,7 @@ const interact = (event: unknown) => listeners.get("interactionCreate")!(event);
 
 function interaction(kind: "slash" | "select" | "button") {
   return {
+    authorizingIntegrationOwners: { guildId, userId: null },
     id: "3339", user, guildId, channelId: "444", applicationId: bot.id, client: { application: bot, user: bot },
     message: {
       author: bot, applicationId: bot.id, interactionMetadata: { user }, components: [],
@@ -186,6 +187,24 @@ describe("canonical scan display", () => {
 });
 
 describe("Discord command discovery", () => {
+  it.each([null, "999"])("refuses server data access without this server's install (%s)", async installedGuild => {
+    const slash = interaction("slash");
+    await interact({
+      ...slash, commandName: "scan", options: { getString: () => scan.mint },
+      authorizingIntegrationOwners: { guildId: installedGuild, userId: user.id },
+    });
+    expect(slash.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
+    expect(scanSolanaTokenLive).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(privateSignal).not.toHaveBeenCalled();
+  });
+
+  it("still opens a personal bot DM with no server install", async () => {
+    const slash = interaction("slash");
+    await interact({ ...slash, guildId: null, authorizingIntegrationOwners: { guildId: null, userId: user.id } });
+    expect(slash.editReply.mock.calls[0]?.[0].content).toContain("Your DM scan cards");
+  });
+
   it.each([
     ["<@222> help", false], ["<@!222> commands", false], ["<@222>", false],
     ["help", true], ["/commands", true], ["!help", true],

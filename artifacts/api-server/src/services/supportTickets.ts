@@ -22,6 +22,7 @@
 
 import {
   ActionRowBuilder,
+  ApplicationIntegrationType,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
@@ -232,6 +233,7 @@ export function buildTicketWelcomeMessage(input: {
 
 export const TICKET_PANEL_COMMAND = new SlashCommandBuilder()
   .setName(TICKET_PANEL_COMMAND_NAME)
+  .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
   .setDescription("Post the support ticket panel in this channel (server managers only)")
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .setContexts(InteractionContextType.Guild);
