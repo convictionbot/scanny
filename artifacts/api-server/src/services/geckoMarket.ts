@@ -1,6 +1,9 @@
-// Public, read-only feed. Never send wallet, caller or service credentials.
-const network = "https://api.geckoterminal.com/api/v2/networks/solana";
-const endpoint = network + "/tokens";
+import { quoteCooldown } from "./quoteCooldown";
+
+export const geckoCooldown = quoteCooldown("GeckoTerminal");
+
+const publicNetwork = "https://api.geckoterminal.com/api/v2/networks/solana";
+const proNetwork = "https://pro-api.coingecko.com/api/v3/onchain/networks/solana";
 const address = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 type Activity = { buys?: number; sells?: number };
 type Windows = Partial<Record<"m5" | "h1" | "h6" | "h24", string | number>>;
@@ -105,8 +108,24 @@ export function parseMarkets(body: unknown, requested: readonly string[]) {
   return result;
 }
 
+function marketPath(mints: string[]) {
+  return "/tokens/multi/" + mints.map(encodeURIComponent).join(",") + "?include=top_pools";
+}
+
+// The standalone load probe always targets the public feed.
 export function marketUrl(mints: string[]) {
-  return endpoint + "/multi/" + mints.map(encodeURIComponent).join(",") + "?include=top_pools";
+  return publicNetwork + marketPath(mints);
+}
+
+function requestMarket(fetcher: typeof fetch, path: string, timeoutMs: number) {
+  // Injected transports (including the capacity simulator) never receive a service key.
+  const key = fetcher === fetch ? process.env.COINGECKO_API_KEY?.trim() : undefined;
+  const network = key ? proNetwork : publicNetwork;
+  return geckoCooldown.request(fetcher, network + path, {
+    headers: key ? { "x-cg-pro-api-key": key } : undefined,
+    redirect: "error",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
 }
 
 export async function fetchMarkets(mints: string[], fetcher = fetch) {
@@ -114,7 +133,7 @@ export async function fetchMarkets(mints: string[], fetcher = fetch) {
   const results = new Map<string, Market>();
   for (let i = 0; i < unique.length; i += 30) {
     const batch = unique.slice(i, i + 30);
-    const response = await fetcher(marketUrl(batch), { redirect: "error", signal: AbortSignal.timeout(6000) });
+    const response = await requestMarket(fetcher, marketPath(batch), 6000);
     if (!response.ok) throw new Error("GeckoTerminal HTTP " + response.status);
     const body = await response.json() as { data: Token[] };
     for (const [mint, market] of parseMarkets(body, batch)) results.set(mint, market);
@@ -130,8 +149,7 @@ export async function fetchMarkets(mints: string[], fetcher = fetch) {
     }
     if (!pending.size) continue;
     try {
-      const pools = await fetcher(network + "/pools/multi/" + [...pending.keys()].join(","),
-        { redirect: "error", signal: AbortSignal.timeout(4000) });
+      const pools = await requestMarket(fetcher, "/pools/multi/" + [...pending.keys()].join(","), 4000);
       if (!pools.ok) throw new Error("GeckoTerminal destination HTTP " + pools.status);
       const payload = await pools.json() as { data: Pool[] };
       for (const pool of payload.data) {
@@ -150,8 +168,7 @@ export async function fetchMarkets(mints: string[], fetcher = fetch) {
 
 export async function tokenLinks(mint: string, fetcher = fetch) {
   try {
-    const response = await fetcher(endpoint + "/" + encodeURIComponent(mint) + "/info",
-      { redirect: "error", signal: AbortSignal.timeout(2200) });
+    const response = await requestMarket(fetcher, "/tokens/" + encodeURIComponent(mint) + "/info", 2200);
     if (!response.ok) return;
     const { data } = await response.json() as { data?: { id: string; attributes?: {
       websites?: string[]; twitter_handle?: string; telegram_handle?: string;
@@ -197,7 +214,7 @@ export async function tradedPoolMinutes(
       aggregate: "1", limit: String((until - from) / 60), currency: "usd",
       token: mint, before_timestamp: String(until - 1),
     });
-    const response = await fetcher(network + "/pools/" + pool + "/ohlcv/minute?" + params,
+    const response = await fetcher(publicNetwork + "/pools/" + pool + "/ohlcv/minute?" + params,
       { redirect: "error", signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error("GeckoTerminal candles HTTP " + response.status);
     const body = await response.json() as {
