@@ -581,4 +581,25 @@ describe("Webacy bot-scan details", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(7);
   });
 
+
+  it("fails closed at sixteen credential slots without evicting earlier cooldowns, and scopes slots to the transport", async () => {
+    const exhausted = vi.fn<typeof fetch>(async () => new Response(null, { status: 402 }));
+    for (let i = 0; i < 16; i++) {
+      const result = await fetchWebacyScanMetrics(mint, `mock-key-${i}`, exhausted, true);
+      expect(result.error).toContain("HTTP 402");
+    }
+    expect(exhausted).toHaveBeenCalledTimes(16);
+    const overflow = await fetchWebacyScanMetrics(mint, "mock-overflow", exhausted, true);
+    expect(overflow).toMatchObject({ error: "Webacy credential partition capacity exhausted", metrics: null,
+      mintable: null, freezable: null, top10HolderPct: null });
+    await fetchWebacyScanMetrics("another-mint", "mock-key-0", exhausted, true);
+    expect(exhausted).toHaveBeenCalledTimes(16);
+    const separateTransport = vi.fn<typeof fetch>(async () => Response.json(lite));
+    expect((await fetchWebacyScanMetrics(mint, "mock-overflow", separateTransport)).metrics?.holderCount).toBe(lite.TotalHolders);
+    expect(separateTransport).toHaveBeenCalledTimes(1);
+    resetWebacyCacheForTests();
+    await fetchWebacyScanMetrics(mint, "mock-overflow", exhausted, true);
+    expect(exhausted).toHaveBeenCalledTimes(17);
+  });
+
 });

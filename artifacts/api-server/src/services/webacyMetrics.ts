@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createSecretKey, randomUUID, type KeyObject } from "node:crypto";
 import { recordOperationSignal } from "./operationsHealth";
 
 /** Optional display-only evidence, separate from the trading-lite risk inputs. */
@@ -280,7 +280,7 @@ export function mapWebacyTradingLiteToMetrics(
 }
 
 // Separate endpoint caches keep independent freshness and negative results. Keys
-// include provider credential fingerprint, chain and exact case-sensitive mint.
+// include an opaque credential partition, chain and exact case-sensitive mint.
 const LITE_TTL = 60_000;
 const ENTRY_DETAILS_TTL = 300_000;
 const DISPLAY_DETAILS_TTL = 30 * 60_000;
@@ -299,12 +299,23 @@ let holderCache: Cache<Pick<WebacyDisplayMetrics, "earlyBuyers" | "earlyHoldingP
 let historyCache: Cache<Pick<WebacyDisplayMetrics, "webacyRisk">> = new WeakMap();
 let cooldowns = new WeakMap<typeof fetch, Map<string, { until: number; error: string }>>();
 
-// This is an ephemeral cache partition, not a password verifier. A random
-// process-local HMAC key prevents an exposed cache identifier from becoming
-// an unkeyed, offline-verifiable fingerprint of a possibly weak credential.
-const cachePartitionSecret = randomBytes(32);
-function fingerprint(apiKey: string): string {
-  return createHmac("sha256", cachePartitionSecret).update(apiKey).digest("hex");
+// Native key handles are used only to compare credentials in memory. Random
+// IDs, independent of credential contents, partition cache and cooldown state.
+// No plaintext registry key, export, password hash, log or persistence.
+type CredentialSlot = { key: KeyObject; id: string };
+let credentialSlots = new WeakMap<typeof fetch, CredentialSlot[]>();
+function credentialPartition(fetchImpl: typeof fetch, apiKey: string): string | null {
+  let slots = credentialSlots.get(fetchImpl);
+  if (!slots) { slots = []; credentialSlots.set(fetchImpl, slots); }
+  const candidate = createSecretKey(apiKey, "utf8");
+  const existing = slots.find(slot => slot.key.equals(candidate));
+  if (existing) return existing.id;
+  // No eviction: changing credentials cannot erase a live quota cooldown or
+  // allow an earlier partition's pending work to cross into another key.
+  if (slots.length >= MAX_CREDENTIALS) return null;
+  const id = randomUUID();
+  slots.push({ key: candidate, id });
+  return id;
 }
 
 function providerCooldown(fetchImpl: typeof fetch, credential: string) {
@@ -331,13 +342,7 @@ function setCooldown(fetchImpl: typeof fetch, credential: string, response: Resp
   if (!records) { records = new Map(); cooldowns.set(fetchImpl, records); }
   for (const [key, entry] of records) if (entry.until <= now) records.delete(key);
   if ((records.get(credential)?.until ?? 0) >= until) return;
-  if (!records.has(credential) && records.size >= MAX_CREDENTIALS) {
-    // One production credential is normal. Keep the cached deadline with the
-    // longest cooldown if test/custom transports ever rotate many credentials.
-    const earliest = [...records].sort((a, b) => a[1].until - b[1].until)[0];
-    if (earliest && earliest[1].until < until) records.delete(earliest[0]);
-    else return;
-  }
+  // Credential admission already bounds this map to MAX_CREDENTIALS slots.
   records.set(credential, { until, error: `HTTP ${response.status} (Webacy cooling down)` });
 }
 
@@ -385,10 +390,10 @@ function cached<T>(cache: Cache<T>, fetchImpl: typeof fetch, key: string, ttlMs:
 async function fetchWebacyJson<T>(
   url: string,
   apiKey: string,
+  credential: string,
   fetchImpl: typeof fetch,
   optional = false,
 ): Promise<{ data: T | null; error: string | null }> {
-  const credential = fingerprint(apiKey);
   const blocked = providerCooldown(fetchImpl, credential);
   if (blocked) {
     if (!optional) recordOperationSignal("webacy", false, "Provider cooling down.");
@@ -465,9 +470,9 @@ function usableLite(result: WebacyScanResult) {
 }
 function usableDetails(result: object) { return Object.values(result).some(value => value !== null); }
 
-async function fetchHolders(mint: string, apiKey: string, fetchImpl: typeof fetch) {
+async function fetchHolders(mint: string, apiKey: string, credential: string, fetchImpl: typeof fetch) {
   const { data: holders } = await fetchWebacyJson<HolderAnalysis>(
-    `https://api.webacy.com/holder-analysis/${encodeURIComponent(mint)}?chain=sol`, apiKey, fetchImpl, true);
+    `https://api.webacy.com/holder-analysis/${encodeURIComponent(mint)}?chain=sol`, apiKey, credential, fetchImpl, true);
   const first = holders && !holders.data_availability &&
     (holders.token_address === undefined || holders.token_address === mint) ? holders.first_buyers_analysis : null;
   const buyers = count(first?.unique_buyers_count);
@@ -476,9 +481,9 @@ async function fetchHolders(mint: string, apiKey: string, fetchImpl: typeof fetc
     earlyRetention: buyers !== null && remaining !== null && remaining > buyers ? null : remaining };
 }
 
-async function fetchHistory(mint: string, apiKey: string, fetchImpl: typeof fetch, date: string) {
+async function fetchHistory(mint: string, apiKey: string, credential: string, fetchImpl: typeof fetch, date: string) {
   const { data: history } = await fetchWebacyJson<TokenHistory>(
-    `https://api.webacy.com/tokens/${encodeURIComponent(mint)}?chain=sol&metrics-date=${date}`, apiKey, fetchImpl, true);
+    `https://api.webacy.com/tokens/${encodeURIComponent(mint)}?chain=sol&metrics-date=${date}`, apiKey, credential, fetchImpl, true);
   const metadata = history?.metadata;
   const risk = history?.risk;
   const metadataValid = metadata === undefined ||
@@ -496,10 +501,12 @@ export async function fetchWebacyScanMetrics(
   freshEntry = false,
 ): Promise<WebacyScanResult> {
   if (!apiKey.trim()) return unavailableLite("API key not configured");
-  const key = `${fingerprint(apiKey)}:sol:${mint}`;
+  const credential = credentialPartition(fetchImpl, apiKey);
+  if (credential === null) return unavailableLite("Webacy credential partition capacity exhausted");
+  const key = `${credential}:sol:${mint}`;
   const base = await cached(liteCache, fetchImpl, key, LITE_TTL, unavailableLite, async () => {
     const url = `https://api.webacy.com/trading-lite/${encodeURIComponent(mint)}?chain=sol`;
-    const { data, error } = await fetchWebacyJson<WebacyTradingLiteResponse>(url, apiKey, fetchImpl);
+    const { data, error } = await fetchWebacyJson<WebacyTradingLiteResponse>(url, apiKey, credential, fetchImpl);
     if (error) return unavailableLite(error);
     if (!data || typeof data !== "object" || Array.isArray(data) || (data.CA !== undefined && data.CA !== mint)) {
       return unavailableLite("invalid or mismatched provider response");
@@ -516,9 +523,9 @@ export async function fetchWebacyScanMetrics(
   const maxDetailsAge = freshEntry ? ENTRY_DETAILS_TTL : DISPLAY_DETAILS_TTL;
   const [holders, history] = await Promise.all([
     cached<Pick<WebacyDisplayMetrics, "earlyBuyers" | "earlyHoldingPct" | "earlyRetention">>(holderCache, fetchImpl, key, DISPLAY_DETAILS_TTL, missingHolders,
-      () => fetchHolders(mint, apiKey, fetchImpl), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
+      () => fetchHolders(mint, apiKey, credential, fetchImpl), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
     cached<Pick<WebacyDisplayMetrics, "webacyRisk">>(historyCache, fetchImpl, key + ":" + utcDate, DISPLAY_DETAILS_TTL, missingHistory,
-      () => fetchHistory(mint, apiKey, fetchImpl, utcDate), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
+      () => fetchHistory(mint, apiKey, credential, fetchImpl, utcDate), usableDetails, maxDetailsAge, MAX_OPTIONAL_PENDING),
   ]);
   evidence.holderAnalysis = holders.requestedAt;
   evidence.tokenHistory = history.requestedAt;
@@ -569,4 +576,5 @@ export function resetWebacyCacheForTests(): void {
   holderCache = new WeakMap();
   historyCache = new WeakMap();
   cooldowns = new WeakMap();
+  credentialSlots = new WeakMap();
 }
