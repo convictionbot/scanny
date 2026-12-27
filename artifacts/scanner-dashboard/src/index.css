@@ -391,3 +391,13 @@
   .workspace-header .workspace-telegram { width: 40px; height: 40px; padding-inline: 0; gap: 0; font-size: 0; }
   .workspace-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.scanny-caller-link {
+  color: var(--scanny-cyan);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--scanny-cyan) 45%, transparent);
+  text-underline-offset: .2em;
+  overflow-wrap: anywhere;
+}
+.scanny-caller-link:hover { text-decoration-color: currentColor; }
+.scanny-caller-link:focus-visible { outline: 2px solid var(--scanny-cyan); outline-offset: 3px; }

@@ -331,6 +331,7 @@ router.get("/calls", requireAdminRole("team"), async (_req, res, next) => {
           calledAt: call.calledAt,
           caller: caller
             ? {
+                profileId: profile?.id ?? null,
                 username: caller.username,
                 displayName: caller.displayName,
                 certificationStatus:

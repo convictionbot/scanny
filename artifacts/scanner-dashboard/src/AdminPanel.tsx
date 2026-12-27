@@ -1,3 +1,4 @@
+import { manualActionScope, scopedManualActions } from "./callerProfileLinks";
 import { peakText, verifiedPeak } from "./callOutcomes";
 import { countedPct, countedPeak, EvidenceReviewNotice, PayoutWalletEvidence } from "./CallerEvidence";
 import { useEffect, useState } from "react";
@@ -149,10 +150,11 @@ function SectionHeading({
   );
 }
 
-export default function AdminPanel() {
+export default function AdminPanel({ initialProfileId = null, onProfileSelect }: { initialProfileId?: number | null; onProfileSelect?: (id: number) => void }) {
   const queryClient = useQueryClient();
   const [adminView, setAdminView] = useState<"callers" | "operations">("callers");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialProfileId);
+  function selectProfile(id: number) { setSelectedId(id); onProfileSelect?.(id); }
   const [reason, setReason] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [certificationFeedback, setCertificationFeedback] = useState<{
@@ -207,17 +209,6 @@ export default function AdminPanel() {
     },
   });
   const activeId = selectedId ?? callers.data?.entries[0]?.caller.id ?? 0;
-  const manualActions = useGetAdminManualActions(
-    { callerId: activeId },
-    {
-      query: {
-        enabled: isAuthenticated && activeId > 0,
-        queryKey: getGetAdminManualActionsQueryKey({ callerId: activeId }),
-        retry: false,
-        refetchInterval: 30_000,
-      },
-    },
-  );
   const details = useGetAdminCallerDetails(activeId, {
     query: {
       enabled: isAuthenticated && activeId > 0,
@@ -225,6 +216,20 @@ export default function AdminPanel() {
       retry: false,
     },
   });
+  const actionScope = details.isError ? null : manualActionScope(details.data, activeId);
+  const actionCallerId = actionScope?.callerId;
+  const manualActions = useGetAdminManualActions(
+    { callerId: actionCallerId },
+    {
+      query: {
+        enabled: isAuthenticated && !!actionCallerId && !!actionScope?.callIds.size,
+        queryKey: getGetAdminManualActionsQueryKey({ callerId: actionCallerId }),
+        retry: false,
+        refetchInterval: 30_000,
+      },
+    },
+  );
+  const profileManualActions = scopedManualActions(manualActions.data?.entries ?? [], actionScope);
   const logout = useLogoutAdminWalletSession();
   const certify = useCertifyCaller();
   const manualPayoutCard = useSendManualPayoutCard();
@@ -412,7 +417,7 @@ export default function AdminPanel() {
     if (!data) return;
     const callId = manualActionCallId ?? data.calls[0]?.id;
     const amountUsd = Number(manualActionAmount);
-    if (!callId) {
+    if (!callId || !actionScope?.callIds.has(callId)) {
       setManualActionFeedback({
         kind: "warning",
         message: "Select a call before recording an action.",
@@ -437,7 +442,7 @@ export default function AdminPanel() {
         },
       });
       await queryClient.invalidateQueries({
-        queryKey: getGetAdminManualActionsQueryKey({ callerId: activeId }),
+        queryKey: getGetAdminManualActionsQueryKey({ callerId: actionCallerId }),
       });
       setManualActionAmount("");
       setManualActionNote("");
@@ -663,7 +668,7 @@ export default function AdminPanel() {
                   </div>
                   <button
                     data-testid={`button-review-monetization-${entry.caller.id}`}
-                    onClick={() => setSelectedId(entry.caller.id)}
+                    onClick={() => selectProfile(entry.caller.id)}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-scanny-accent/30 bg-scanny-accent/10 px-3 py-2 text-[11px] font-medium text-scanny-accent hover:bg-scanny-accent/20"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Review + qualify
@@ -762,7 +767,7 @@ export default function AdminPanel() {
                         </button>
                         <button
                           data-testid={`button-review-buy-caller-${item.id}`}
-                          onClick={() => setSelectedId(item.caller.profileId)}
+                          onClick={() => selectProfile(item.caller.profileId)}
                           className="rounded-lg border border-scanny-border-strong px-2.5 py-1.5 text-[11px] text-scanny-muted hover:bg-scanny-surface-raised"
                         >
                           Review caller
@@ -833,7 +838,7 @@ export default function AdminPanel() {
                   </div>
                   <button
                     data-testid={`button-review-auto-certified-${entry.caller.id}`}
-                    onClick={() => setSelectedId(entry.caller.id)}
+                    onClick={() => selectProfile(entry.caller.id)}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-scanny-accent/30 bg-scanny-accent/10 px-3 py-2 text-[11px] font-medium text-scanny-accent hover:bg-scanny-accent/20"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" /> Review
@@ -890,7 +895,7 @@ export default function AdminPanel() {
                   <button
                     key={entry.caller.id}
                     data-testid={`button-select-caller-${entry.caller.id}`}
-                    onClick={() => setSelectedId(entry.caller.id)}
+                    onClick={() => selectProfile(entry.caller.id)}
                     className={`mb-1 flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition ${
                       active ? "border-scanny-cyan/30 bg-scanny-cyan/10" : "border-transparent hover:border-scanny-border-strong hover:bg-scanny-surface-raised/50"
                     }`}
@@ -1135,7 +1140,7 @@ export default function AdminPanel() {
                   <SectionHeading
                     eyebrow="Admin log / recording only"
                     title="Manual action log"
-                    count={manualActions.data?.entries.length ?? 0}
+                    count={profileManualActions.length}
                   />
                   <p className="mb-4 text-[11px] leading-5 text-scanny-faint">
                     Record a manual Buy, Sell, or Caller Reward for one of this caller’s coins. Saving only creates an audit record; it never submits a trade, transfer, or payment notification.
@@ -1210,20 +1215,22 @@ export default function AdminPanel() {
                     <button
                       type="button"
                       data-testid="button-save-manual-action"
-                      disabled={createManualAction.isPending || !data.calls.length}
+                      disabled={createManualAction.isPending || !actionScope?.callIds.size}
                       onClick={() => void saveManualAction()}
                       className="rounded-lg border border-scanny-amber/30 bg-scanny-amber/10 px-3 py-2 text-xs font-medium text-scanny-amber hover:bg-scanny-amber/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {createManualAction.isPending ? "Recording…" : "Record action"}
                     </button>
                   </div>
-                  {manualActions.isLoading ? (
+                  {!actionScope ? (
+                    <p className="mt-4 text-xs text-scanny-amber" role="status">Manual records unavailable: exact caller identity could not be confirmed.</p>
+                  ) : manualActions.isLoading ? (
                     <p className="mt-4 text-xs text-scanny-faint" role="status" data-testid="status-manual-actions-loading">Loading manual records…</p>
                   ) : manualActions.isError ? (
                     <p className="mt-4 text-xs text-scanny-amber" role="alert" data-testid="status-manual-actions-error">Manual records could not be loaded.</p>
-                  ) : manualActions.data?.entries.length ? (
+                  ) : profileManualActions.length ? (
                     <div className="mt-4 space-y-2 border-t border-scanny-border pt-3" data-testid="list-manual-actions">
-                      {manualActions.data.entries.map((entry) => (
+                      {profileManualActions.map((entry) => (
                         <article
                           key={entry.id}
                           data-testid={`row-manual-action-${entry.id}`}
@@ -1242,7 +1249,7 @@ export default function AdminPanel() {
                       ))}
                     </div>
                   ) : (
-                    <p className="mt-4 border-t border-scanny-border pt-3 text-xs text-scanny-faint" data-testid="status-manual-actions-empty">No manual actions recorded for this caller.</p>
+                    <p className="mt-4 border-t border-scanny-border pt-3 text-xs text-scanny-faint" data-testid="status-manual-actions-empty">No manual actions in the returned history for this community profile.</p>
                   )}
                 </section>
                     <div className={`${panel} p-4 sm:p-5`}>
