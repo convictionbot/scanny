@@ -74,4 +74,29 @@ describe.skipIf(!url)("public mirror with disposable PostgreSQL",()=>{
     expect((await req(owner,"PUT",{sharePublicCalls:false,receiveChannelId:null})).status).toBe(200);
     expect(await svc.getFeedSettings(source,owner)).toEqual({sharePublicCalls:false,receiveChannelId:null});
   });
+  it("revokes source sharing while saved receiving destination is unavailable, without changing reception",async()=>{
+    await svc.saveFeedSettings(source,owner,{sharePublicCalls:true,receiveChannelId:channel});
+    mockGateway.ownedChannels.mockImplementation(async(g:string,o:string)=>g===source&&o===owner?{channels:[{id:dest,name:"new"}]}:null);
+    const put=(body:object)=>fetch(base+"/api/dashboard/communities/discord/"+source+"/feed",{method:"PUT",headers:{
+      Cookie:`${ADMIN_SESSION_COOKIE}=${createAdminSessionToken({discordUserId:owner,role:"owner"})}`,Origin:base,"Content-Type":"application/json"},body:JSON.stringify(body)});
+    // The stale destination is no longer eligible, and cannot be reasserted.
+    expect((await put({receiveChannelId:channel})).status).toBe(400);
+    expect((await put({sharePublicCalls:false,receiveChannelId:channel})).status).toBe(400);
+    expect(await svc.getFeedSettings(source,owner)).toEqual({sharePublicCalls:true,receiveChannelId:channel});
+    const revoked=await put({sharePublicCalls:false});
+    expect(revoked.status).toBe(200);
+    expect(await revoked.json()).toMatchObject({sharePublicCalls:false,receiveChannelId:channel});
+    // Independent simultaneous updates are merged under the settings transaction lock.
+    const [share,receive]=await Promise.all([put({sharePublicCalls:true}),put({receiveChannelId:dest})]);
+    expect([share.status,receive.status]).toEqual([200,200]);
+    expect(await svc.getFeedSettings(source,owner)).toEqual({sharePublicCalls:true,receiveChannelId:dest});
+    // Concurrent revocation and switching reception off leaves both revoked.
+    const [stopShare,stopReceive]=await Promise.all([put({sharePublicCalls:false}),put({receiveChannelId:null})]);
+    expect([stopShare.status,stopReceive.status]).toEqual([200,200]);
+    expect(await svc.getFeedSettings(source,owner)).toEqual({sharePublicCalls:false,receiveChannelId:null});
+    expect((await put({})).status).toBe(400);
+    expect((await put({sharePublicCalls:"false"})).status).toBe(400);
+    expect((await put({other:true})).status).toBe(400);
+  });
+
 });

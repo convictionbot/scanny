@@ -211,7 +211,7 @@ paths:
     put:
       operationId: updateDiscordFeedSettings
       tags: [communities]
-      summary: Save explicit prospective sharing and receiving consent
+      summary: Save explicit prospective sharing and/or receiving consent; omitted choices remain unchanged
       security: [{ adminCookie: [] }]
       requestBody:
         required: true
@@ -879,7 +879,8 @@ components:
     DiscordFeedChoice:
       type: object
       additionalProperties: false
-      required: [sharePublicCalls, receiveChannelId]
+      minProperties: 1
+      description: Update only supplied consent fields; an omitted choice remains unchanged.
       properties:
         sharePublicCalls: { type: boolean }
         receiveChannelId: { type: [string, "null"] }

@@ -901,7 +901,7 @@ export const getUpdateDiscordFeedSettingsUrl = (communityId: string,) => {
 }
 
 /**
- * @summary Save explicit prospective sharing and receiving consent
+ * @summary Save explicit prospective sharing and/or receiving consent; omitted choices remain unchanged
  */
 export const updateDiscordFeedSettings = async (communityId: string,
     discordFeedChoice: DiscordFeedChoice, options?: Parameters<typeof customFetch>[1]): Promise<DiscordFeedSettings> => {
@@ -953,7 +953,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateDiscordFeedSettingsMutationError = ErrorType<void>
     export type UpdateDiscordFeedSettingsMutationVariables = {communityId: string;data: BodyType<DiscordFeedChoice>}
 
-    /** @summary Save explicit prospective sharing and receiving consent */
+    /** @summary Save explicit prospective sharing and/or receiving consent; omitted choices remain unchanged */
 export const useUpdateDiscordFeedSettings = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDiscordFeedSettings>>, TError,UpdateDiscordFeedSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<

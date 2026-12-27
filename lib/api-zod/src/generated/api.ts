@@ -147,16 +147,16 @@ export const GetDiscordFeedSettingsResponse = zod.object({
 
 
 /**
- * @summary Save explicit prospective sharing and receiving consent
+ * @summary Save explicit prospective sharing and/or receiving consent; omitted choices remain unchanged
  */
 export const UpdateDiscordFeedSettingsParams = zod.object({
   "communityId": zod.coerce.string()
 })
 
 export const UpdateDiscordFeedSettingsBody = zod.object({
-  "sharePublicCalls": zod.boolean(),
-  "receiveChannelId": zod.string().nullable()
-})
+  "sharePublicCalls": zod.boolean().optional(),
+  "receiveChannelId": zod.string().nullish()
+}).describe('Update only supplied consent fields; an omitted choice remains unchanged.')
 
 export const UpdateDiscordFeedSettingsResponse = zod.object({
   "sharePublicCalls": zod.boolean(),

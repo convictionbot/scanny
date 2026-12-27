@@ -6,8 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export interface DiscordFeedChoice {
-  sharePublicCalls: boolean;
+/**
+ * Update only supplied consent fields; an omitted choice remains unchanged.
+ */
+export type DiscordFeedChoice = {
+  sharePublicCalls?: boolean;
   /** @nullable */
-  receiveChannelId: string | null;
-}
+  receiveChannelId?: string | null;
+} & ({ sharePublicCalls: boolean; } | { receiveChannelId: string | null; });

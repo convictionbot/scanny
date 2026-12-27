@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { LoaderCircle } from "lucide-react";
 
-type Choice = { sharePublicCalls: boolean; receiveChannelId: string | null };
+import { feedChoicePatch, mergeFeedChoice, type Choice, type ChoiceField } from "./discordFeedChoice";
 type Feed = Choice & { channels: { id: string; name: string }[]; available: boolean };
 
 export default function DiscordFeedSettings({ guildId }: { guildId: string }) {
@@ -11,21 +11,21 @@ export default function DiscordFeedSettings({ guildId }: { guildId: string }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const path = `/api/dashboard/communities/discord/${encodeURIComponent(guildId)}/feed`;
-  async function request(save = false) {
+  async function request(field?: ChoiceField) {
     setBusy(true); setMessage("");
     try {
-      const response = await fetch(path, { credentials:"same-origin", ...(save ? {
-        method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(choice),
+      const response = await fetch(path, { credentials:"same-origin", ...(field ? {
+        method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(feedChoicePatch(field,choice)),
       } : {}) });
       const json = await response.json() as Feed & {error?:string};
       if (!response.ok) throw new Error(json.error || "Could not load feed settings");
-      setData(json); setChoice({sharePublicCalls:json.sharePublicCalls,receiveChannelId:json.receiveChannelId});
-      if (save) setMessage("Settings saved.");
+      setData(json); setChoice(draft=>mergeFeedChoice(field,data,draft,json));
+      if (field) setMessage(field === "sharePublicCalls" ? "Sharing preference saved." : "Receiving preference saved.");
     } catch(e) { setMessage(e instanceof Error ? e.message : "Feed settings unavailable"); }
     finally { setBusy(false); }
   }
   return <section className="border-t border-scanny-border px-5 py-4 sm:px-6">
-    <button type="button" onClick={() => { setOpen(!open); if (!open) void request(); }} aria-expanded={open}
+    <button type="button" disabled={busy} onClick={() => { setOpen(!open); if (!open) void request(); }} aria-expanded={open}
       className="text-sm font-medium text-scanny-accent">Certified call feed {open ? "−" : "+"}</button>
     {open && <div className="mt-3 space-y-4 text-sm text-scanny-text">
       <p className="text-xs text-scanny-faint">Share future certified calls from public text channels, or receive calls from other opted-in communities. No caller identities, private records or historical replay.</p>
@@ -36,6 +36,8 @@ export default function DiscordFeedSettings({ guildId }: { guildId: string }) {
           <input type="checkbox" checked={choice.sharePublicCalls} disabled={busy} onChange={e=>setChoice({...choice,sharePublicCalls:e.target.checked})}/>
           Share public certified calls
         </label>
+        <button type="button" className="rounded-md border border-scanny-accent/40 bg-scanny-accent/15 px-3 py-2 text-scanny-accent"
+          disabled={busy || choice.sharePublicCalls === data.sharePublicCalls} onClick={()=>void request("sharePublicCalls")}>Save sharing preference</button>
         <label className="block space-y-2">
           <span>Receive in channel</span>
           <select className="block w-full rounded-md border border-scanny-border bg-scanny-surface-muted p-2 text-scanny-text"
@@ -46,7 +48,7 @@ export default function DiscordFeedSettings({ guildId }: { guildId: string }) {
           </select>
         </label>
         <button type="button" className="rounded-md border border-scanny-accent/40 bg-scanny-accent/15 px-3 py-2 text-scanny-accent"
-          disabled={busy} onClick={()=>void request(true)}>Save feed settings</button>
+          disabled={busy || choice.receiveChannelId === data.receiveChannelId} onClick={()=>void request("receiveChannelId")}>Save receiving preference</button>
       </>}
       {message && <p role="status" className="text-xs">{message}</p>}
       {!data && !busy && <button type="button" className="text-scanny-accent" onClick={()=>void request()}>Retry</button>}
