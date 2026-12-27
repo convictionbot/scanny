@@ -112,7 +112,10 @@ Telegram sign-in adds the CREATE-only `0006_telegram_login.sql` migration (brows
 ### Public certified-call feed mirror (disabled by default)
 
 The installed Discord server **owner**, not team staff, ordinary members or wallet-only accounts,
-can manage the feed in Communities. Sharing public certified Submit events and receiving them are
+can manage the feed in Communities or use the guild-only Discord command: `/callfeed status`,
+`/callfeed on channel:#channel`, `/callfeed off` (reception only), and `/callfeed share enabled:true|false`
+(public source consent, separately). The command is guild-local and runtime owner-checked; it
+never changes the global operator flag. Sharing public certified Submit events and receiving them are
 separate opt-ins. Only future public guild text channel calls from opted-in owners are eligible;
 DMs, ephemeral/role-private channels, threads, tickets, caller identities, internal strategy,
 private wallets and the pre-existing team-only webhook are never syndicated. The receiving owner

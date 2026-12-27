@@ -98,6 +98,7 @@ export function discordHelpMessage(ids: ReadonlyMap<string, string>): string {
   return [
     `**${SCANNY_HELP_TITLE}**`,
     ...fields,
+    ...(ids.has("callfeed") ? [`**Server owner settings**\n${chatInputApplicationCommandMention("callfeed",ids.get("callfeed")!)} \`status | on | off | share\``] : []),
     "You can also open the App Launcher beside the chat box and select Scanny.",
   ].join("\n\n");
 }

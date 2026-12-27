@@ -56,6 +56,13 @@ describe.skipIf(!url)("public mirror with disposable PostgreSQL",()=>{
     const rows=await db.db.select().from(db.monetizedFeedOutboxTable).where(eq(db.monetizedFeedOutboxTable.sourceGuildId,source));
     expect(rows.map(r=>[r.callId,r.status])).toEqual([[4,"sent"],[5,"canceled"]]);
     expect(await svc.getFeedSettings(source,destOwner)).toEqual({sharePublicCalls:false,receiveChannelId:null});
+    // Partial command updates modify only the selected preference under the same transaction lock.
+    await svc.saveFeedSettings(source,owner,{receiveChannelId:channel});
+    await svc.saveFeedSettings(source,owner,{sharePublicCalls:false});
+    expect(await svc.getFeedSettings(source,owner)).toEqual({sharePublicCalls:false,receiveChannelId:channel});
+    await svc.saveFeedSettings(source,owner,{sharePublicCalls:true});
+    await svc.saveFeedSettings(source,owner,{receiveChannelId:null});
+    expect(await svc.getFeedSettings(source,owner)).toEqual({sharePublicCalls:true,receiveChannelId:null});
   });
   it("only authorizes actual Discord owner and selectable channel, denies foreign IDs and team bypass",async()=>{
     mockGateway.ownedChannels.mockImplementation(async(g:string,o:string)=>g===source&&o===owner?{channels:[{id:channel,name:"test"}]}:null);
