@@ -72,6 +72,7 @@ export interface TokenMarketQuote {
   source: "jupiter" | "geckoterminal";
   pairAddress: string | null;
   marketCapBasis: "market_cap" | "fdv" | "unknown";
+  requestedAtMs: number;
   receivedAt: Date;
   mint: string;
   priceUsd: number;
@@ -150,7 +151,8 @@ export async function fetchBatchTokenQuotes(mints: string[], fetcher = fetch, pr
   for (const [mint, item] of await quotesFor(mints, fetcher, preferGecko ? "scan" : "outcomes")) {
     if (!item.liquidityUsd) continue;
     quotes.set(mint, {
-      mint, receivedAt: item.receivedAt, priceUsd: item.priceUsd, marketCapUsd: item.marketCap ?? null,
+      mint, requestedAtMs: item.requestedAtMs, receivedAt: item.receivedAt,
+      priceUsd: item.priceUsd, marketCapUsd: item.marketCap ?? null,
       source: item.source, pairAddress: item.pairAddress ?? null,
       marketCapBasis: item.marketCap ? "market_cap" : item.fdv ? "fdv" : "unknown",
       liquidityUsd: item.liquidityUsd, volume5mUsd: item.volume.m5 ?? null,
@@ -267,6 +269,11 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
     }
 
     const callIds = recentCalls.map((c) => c.id);
+    // Retry explicit diagnostics while the horizon is open. Preserve priced
+    // legacy rows with no quality tag and completed verified or late marks.
+    const emptyCheckpoint = sql`(${callOutcomeSnapshotsTable.priceUsd} is null and ${callOutcomeSnapshotsTable.returnMultiple} is null)`;
+    const retryableCheckpoint = sql`(${emptyCheckpoint} or coalesce(${callOutcomeSnapshotsTable.quoteQuality} in
+      ('missing_entry','unsupported_basis','pool_mismatch','source_mismatch','unexecutable'), false))`;
     const existingRows = await db
       .select({
         callId: callOutcomeSnapshotsTable.callId,
@@ -275,7 +282,7 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       .from(callOutcomeSnapshotsTable)
       .where(and(
         inArray(callOutcomeSnapshotsTable.callId, callIds),
-        sql`${callOutcomeSnapshotsTable.priceUsd} is not null or ${callOutcomeSnapshotsTable.returnMultiple} is not null`,
+        sql`not ${retryableCheckpoint}`,
       ));
 
     const existingKeys = new Set(
@@ -306,7 +313,11 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
     const [geckoQuotes, jupiterQuotes] = await Promise.allSettled([bySource(true), bySource(false)]);
     const lookup = (call: (typeof recentCalls)[number]) => {
       const batch = call.entry?.source === "geckoterminal" ? geckoQuotes : jupiterQuotes;
-      return batch.status === "fulfilled" ? batch.value.get(call.mint) : undefined;
+      const quote = batch.status === "fulfilled" ? batch.value.get(call.mint) : undefined;
+      // A preview request may already be in flight at submission time.
+      if (quote && quote.requestedAtMs > call.calledAt.getTime() &&
+          quote.requestedAtMs <= quote.receivedAt.getTime()) return quote;
+      return undefined;
     };
     // A paced run can span multiple batches. Preserve each batch's receipt time.
     let snapshotsRecorded = 0;
@@ -377,7 +388,7 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       const parentCall = callsById.get(task.callId)!;
       const quote = lookup(parentCall);
       // A missing market is not a verified loss. Leave it due for a bounded retry.
-      if (!quote || task.entryPriceUsd <= 0) continue;
+      if (!quote || quote.requestedAtMs < task.targetAt.getTime() || task.entryPriceUsd <= 0) continue;
       const capturedAt = quote.receivedAt;
       const lag = (capturedAt.getTime() - task.targetAt.getTime()) / 1000;
       if (lag < 0 || lag > OUTCOME_HORIZONS.find(spec => spec.name === task.horizon)!.maxLagSec) continue;
@@ -416,7 +427,8 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         .onConflictDoUpdate({
           target: [callOutcomeSnapshotsTable.callId, callOutcomeSnapshotsTable.horizon],
           set: checkpoint,
-          setWhere: sql`${callOutcomeSnapshotsTable.priceUsd} is null and ${callOutcomeSnapshotsTable.returnMultiple} is null`,
+          // A second diagnostic cannot overwrite the first or race a recovery.
+          setWhere: quality === "verified" ? retryableCheckpoint : emptyCheckpoint,
         })
         .returning({ id: callOutcomeSnapshotsTable.id });
 

@@ -560,7 +560,6 @@ export async function scanSolanaTokenLive(
         error: "API key not configured",
       }));
 
-  const quoteRequestedAtMs = Date.now();
   const [
     markets,
     links,
@@ -736,7 +735,7 @@ export async function scanSolanaTokenLive(
       ...(telegram ? { telegram } : {}),
     },
     dataSources,
-    quoteRequestedAtMs,
+    quoteRequestedAtMs: topPair.requestedAtMs,
     marketCapBasis: topPair.marketCap ? "market_cap" : topPair.fdv ? "fdv" : "unknown",
     fetchedAt: new Date().toISOString(),
   };

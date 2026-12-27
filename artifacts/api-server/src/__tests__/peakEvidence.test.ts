@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fetchBatchTokenQuotes, pollCallOutcomesOnce, quoteQuality } from "../services/callOutcomeTracker";
 import { parseMarkets, tradedPoolMinutes } from "../services/geckoMarket";
 import * as marketData from "../services/marketData";
+import { scanSolanaTokenLive } from "../services/solanaScanner";
 import { marketFixture } from "./marketFixture";
 import { callOutcomeSnapshotsTable, callPeakObservationsTable } from "@workspace/db/schema";
 
@@ -100,6 +101,64 @@ describe("outcome quote coverage", () => {
   });
 });
 
+describe.each(["geckoterminal", "jupiter"] as const)("shared %s preview", source => {
+  it.each([
+    { timing: "pre-entry", entryMs: 50, peak: false, checkpoint: false },
+    { timing: "pre-target", entryMs: 50 - 300_000, peak: true, checkpoint: false },
+    { timing: "on target", entryMs: -300_000, peak: true, checkpoint: true },
+  ])("checks the original dispatch time of a $timing quote", async ({ entryMs, peak, checkpoint }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const dispatched: number[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/tokens/multi/") && source === "jupiter") return new Response(null, { status: 503 });
+      if (!url.includes("/tokens/multi/") && !url.includes("api.jup.ag")) return Response.json({});
+      dispatched.push(Date.now());
+      await held;
+      return Response.json(source === "jupiter"
+        ? [{ id: mint, usdPrice: 2, mcap: 100_000, liquidity: 500, graduatedPool: pool }]
+        : marketFixture(mint, 2, 500, pool));
+    });
+    const call = {
+      id: 1, mint, callerId: 7, guildId: "g", calledAt: new Date(start + entryMs),
+      entryPriceUsd: 1, entryMarketCapUsd: 50_000,
+      entry: { source, pairAddress: pool, marketCapBasis: "market_cap" },
+      athMultiplier: 1, athMarketCapUsd: 50_000, athPriceUsd: 1,
+    };
+    db.transaction.mockImplementation(async work => work(db));
+    db.execute.mockResolvedValue({ rows: [] });
+    db.select
+      .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [call] }) }) })
+      .mockReturnValueOnce({ from: () => ({ where: async () => [] }) })
+      .mockReturnValue({ from: () => ({ where: () => ({ limit: async () => [] }) }) });
+    db.update.mockReturnValue({ set: () => ({ where: async () => [] }) });
+    db.insert.mockReturnValue({ values: () => ({ onConflictDoUpdate: () => ({ returning: async () => [{ id: 1 }] }) }) });
+    try {
+      const preview = marketData.quotesFor([mint], fetch, "scan");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]).toBeLessThan(start + 50);
+      const laterScan = scanSolanaTokenLive(mint, { webacyApiKey: "" });
+      const poll = pollCallOutcomesOnce();
+      await vi.advanceTimersByTimeAsync(100);
+      release();
+      const [, scan, result] = await Promise.all([preview, laterScan, poll]);
+      expect(dispatched).toHaveLength(1);
+      expect(scan.quoteRequestedAtMs).toBe(dispatched[0]);
+      expect(result.snapshotsRecorded).toBe(Number(checkpoint));
+      expect(db.update).toHaveBeenCalledTimes(Number(peak));
+      expect(db.insert.mock.calls.filter(([table]) => table === callPeakObservationsTable)).toHaveLength(Number(peak));
+    } finally {
+      release();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetAllMocks();
+    }
+  });
+});
+
 describe("official call peak deadline", () => {
   // Times relative to the 24h deadline. The scheduler runs before batch quotes arrive.
   it.each([
@@ -119,7 +178,7 @@ describe("official call peak deadline", () => {
     };
     const market = parseMarkets(marketFixture(mint, 2, 500), [mint]).get(mint)!;
     const quotes = vi.spyOn(marketData, "quotesFor").mockResolvedValue(
-      new Map([[mint, { ...market, source: "geckoterminal" as const, receivedAt }]]),
+      new Map([[mint, { ...market, source: "geckoterminal" as const, requestedAtMs: expiry + pollMs, receivedAt }]]),
     );
     const eligibilityLookup = vi.fn(async () => []);
     const checkpoint = vi.fn(() => ({ onConflictDoUpdate: () => ({ returning: async () => [{ id: 1 }] }) }));
@@ -158,7 +217,7 @@ describe("official call peak deadline", () => {
 it("does not score a changed pool, basis, unsupported price or fallback provider", () => {
   const entry = { source: "geckoterminal", pairAddress: pool, marketCapBasis: "market_cap" } as const;
   const quote = { ...entry, mint, marketCapUsd: 100, priceUsd: 5, liquidityUsd: 1,
-    volume5mUsd: null, volume1hUsd: null, receivedAt: new Date() };
+    volume5mUsd: null, volume1hUsd: null, requestedAtMs: Date.now(), receivedAt: new Date() };
   expect(quoteQuality(entry, quote)).toBe("verified");
   expect(quoteQuality(null, quote)).toBe("missing_entry");
   expect(quoteQuality(entry, { ...quote, pairAddress: other })).toBe("pool_mismatch");

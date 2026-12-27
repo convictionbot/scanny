@@ -17,12 +17,12 @@ function volume(stats?: Stats) {
 function positive(value?: number) {
   return value && Number.isFinite(value) && value > 0 ? value : undefined;
 }
-type Quote = Omit<Market, "pairAddress"> & { pairAddress?: string; source: "jupiter" | "geckoterminal" };
-function jupiterMarket(token: JupiterToken): Quote {
+type Quote = Omit<Market, "pairAddress"> & { pairAddress?: string; source: "jupiter" | "geckoterminal"; requestedAtMs: number };
+function jupiterMarket(token: JupiterToken, requestedAtMs: number): Quote {
   const pairAddress = token.graduatedPool && address.test(token.graduatedPool) ? token.graduatedPool : undefined;
   const created = Date.parse(token.graduatedAt ?? token.firstPool?.createdAt ?? "");
   return {
-    mint: token.id, priceUsd: token.usdPrice, liquidityUsd: token.liquidity, source: "jupiter",
+    mint: token.id, priceUsd: token.usdPrice, liquidityUsd: token.liquidity, source: "jupiter", requestedAtMs,
     pairAddress, symbol: token.symbol, name: token.name, imageUrl: undefined, isBase: true,
     pairCreatedAt: Number.isFinite(created) ? created : undefined,
     dexId: token.launchpad === "pump.fun" ? (pairAddress ? "pumpswap" : "pump-fun") : undefined,
@@ -112,21 +112,26 @@ async function jupiterBatch(batch: string[], fetcher: typeof fetch, freshEntry =
   return freshEntry ? start() : shareJupiter(fetcher, [...batch].sort().join(","), start);
 }
 async function requestJupiter(batch: string[], fetcher: typeof fetch) {
+  // Timestamp the actual batch after pacing. Every consumer of a pending
+  // request must inherit its dispatch time, even a much later subscriber.
+  const requestedAtMs = Date.now();
   const response = await jupiterCooldown.request(fetcher, "https://api.jup.ag/tokens/v2/search?query=" + batch.join(","),
     { redirect: "error", signal: AbortSignal.timeout(4500) });
   if (!response.ok) throw new Error("Jupiter market HTTP " + response.status);
   const tokens = await response.json() as JupiterToken[];
   if (!Array.isArray(tokens)) throw new Error("Invalid Jupiter markets");
-  return tokens.filter(t => t && batch.includes(t.id) && positive(t.usdPrice) && positive(t.liquidity)).map(jupiterMarket);
+  return tokens.filter(t => t && batch.includes(t.id) && positive(t.usdPrice) && positive(t.liquidity))
+    .map(token => jupiterMarket(token, requestedAtMs));
 }
 
 async function geckoBatch(batch: string[], fetcher: typeof fetch, freshEntry = false): Promise<Quote[]> {
   if (geckoCooldown.remaining(fetcher)) throw new Error("GeckoTerminal cooling down");
   const start = async () => {
     try {
+      const requestedAtMs = Date.now();
       const results = await fetchMarkets(batch, fetcher);
       recordOperationSignal("geckoTerminal", true);
-      return Array.from(results.values(), m => ({ ...m, source: "geckoterminal" as const }));
+      return Array.from(results.values(), m => ({ ...m, source: "geckoterminal" as const, requestedAtMs }));
     } catch (error) {
       recordOperationSignal("geckoTerminal", false, "Provider request failed.");
       throw error;
