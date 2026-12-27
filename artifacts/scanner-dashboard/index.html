@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#00e5ff" />
+    <meta name="theme-color" content="#fefeff" />
     <meta
       name="description"
       content="Preview Solana tokens in Discord or Telegram, submit your own calls and track their 24-hour market-cap peaks. Learn how callers can qualify for rewards."
@@ -38,16 +38,11 @@
       content="Add Scanny. Call. Get paid. — scanny.cash"
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;500;600;700&family=DynaPuff:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Silkscreen:wght@400;700&family=Sora:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="preload" href="/fonts/DynaPuff-variable.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="/guide.css" />
     <title>Scanny — Solana calls for Discord and Telegram</title>
-    <link rel="preload" href="/logo.svg" as="image" type="image/svg+xml" />
   </head>
-  <body class="bg-[var(--scanny-bg,#04070e)] text-[var(--scanny-text,#e9eef9)] antialiased">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

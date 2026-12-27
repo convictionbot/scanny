@@ -92,13 +92,13 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
                 Vault meter {data && `· ${formatMoney(goalUsd)} target`}
               </h2>
               {reached && (
-                <span className="rounded-full border border-scanny-accent/40 bg-scanny-accent/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-scanny-accent">
+                <span className="rounded-full border border-scanny-accent/40 bg-scanny-accent/15 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-scanny-accent">
                   Goal reached
                 </span>
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <span className="scanny-display scanny-num text-2xl font-bold text-white">
+              <span className="scanny-display scanny-num text-2xl font-bold text-scanny-text">
                 {total}
               </span>
               <span className="font-mono text-xs text-scanny-muted">

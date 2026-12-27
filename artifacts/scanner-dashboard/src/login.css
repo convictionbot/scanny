@@ -1,0 +1,168 @@
+.guide.sign-in {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+
+.sign-in .guide-header {
+  padding-block: 24px;
+}
+
+.sign-in-main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(390px, 480px);
+  gap: clamp(20px, 4vw, 72px);
+  align-items: center;
+  width: min(100%, 1000px);
+  margin-inline: auto;
+  padding-block: 12px 32px;
+}
+
+.sign-in-mascot {
+  position: relative;
+  aspect-ratio: 1;
+  width: 100%;
+  max-width: 456px;
+  justify-self: center;
+}
+
+.sign-in-mascot::before,
+.sign-in-mascot::after {
+  content: "";
+  position: absolute;
+  inset: 15% 11% 7%;
+  border: 3px solid;
+  border-radius: 50%;
+}
+
+.sign-in-mascot::after {
+  clip-path: inset(65% 0 0);
+}
+
+.sign-in-mascot::before {
+  background: hsl(var(--guide-lilac));
+  box-shadow: 0 6px currentColor;
+}
+
+.sign-in-mascot img,
+.sign-in-mascot svg {
+  position: absolute;
+  width: 100%;
+}
+
+.sign-in-mascot svg {
+  z-index: 1;
+}
+
+.sign-in-mascot img {
+  bottom: 5%;
+  /* Crop the character at the curved lower rim while leaving the hair above it. */
+  clip-path: inset(0 11% 2.2% round 0 0 50% 50% / 0 0 42.65% 42.65%);
+}
+
+.sign-in .login-card {
+  box-shadow: 0 7px hsl(var(--guide-fg));
+  padding: clamp(24px, 3vw, 38px);
+}
+
+.sign-in h1 {
+  font-size: clamp(1.75rem, 3vw, 2.375rem);
+}
+
+.sign-in .note {
+  margin-top: 12px;
+}
+
+.sign-in .login-telegram {
+  margin-top: 24px;
+  padding-top: 24px;
+}
+
+.sign-in .login-telegram .note {
+  font-size: .875rem;
+}
+
+.sign-in .login-telegram span {
+  display: block;
+  text-wrap: balance;
+}
+
+.sign-in .login-telegram strong {
+  display: inline-block;
+  color: hsl(var(--guide-fg));
+}
+
+.sign-in .invite:disabled {
+  cursor: wait;
+  opacity: .65;
+  transform: none;
+}
+
+.sign-in .document-footer {
+  color: hsl(var(--guide-muted-fg));
+  padding-inline: 0;
+}
+
+@media (max-width: 760px) {
+  .sign-in-main {
+    grid-template-columns: 100%;
+    align-content: center;
+    width: min(100%, 460px);
+    padding-top: 0;
+    gap: 10px;
+  }
+
+  .sign-in-mascot {
+    width: clamp(104px, 18svh, 176px);
+  }
+
+  .sign-in-mascot::before,
+  .sign-in-mascot::after {
+    border-width: 2px;
+    box-shadow: 0 3px currentColor;
+  }
+
+  .sign-in .guide-header {
+    padding-block: 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .sign-in .sign-in-back {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .sign-in-back span {
+    display: none;
+  }
+
+  .sign-in .login-card {
+    padding: 24px 16px;
+  }
+
+  .sign-in .invite {
+    font-size: .9375rem;
+    padding-inline: 10px;
+    gap: 8px;
+  }
+
+  .sign-in .document-links {
+    font-size: .8rem;
+    column-gap: 12px;
+  }
+}
+
+@media (max-width: 365px) {
+  .sign-in .invite {
+    font-size: .8125rem;
+    padding-inline: 6px;
+    gap: 6px;
+  }
+
+  .sign-in h1 {
+    font-size: 1.5rem;
+  }
+}

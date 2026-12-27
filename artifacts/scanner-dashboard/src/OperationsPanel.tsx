@@ -81,7 +81,7 @@ function StatusChip({ status }: { status: SystemStatus }) {
   const Icon = presentation.Icon;
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${presentation.tone}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${presentation.tone}`}
       data-testid={`status-operation-${status}`}
     >
       <Icon className="h-3 w-3" />
@@ -202,7 +202,7 @@ export default function OperationsPanel({
               <Server className="h-4 w-4" />
             </div>
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-scanny-cyan/80">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-scanny-cyan/80">
                 Private control room
               </p>
               <h2 className="mt-1 text-lg font-semibold tracking-tight text-scanny-text">
@@ -226,19 +226,19 @@ export default function OperationsPanel({
         </div>
         <div className="relative mt-5 grid gap-3 border-t border-scanny-border/80 pt-4 sm:grid-cols-[1fr_auto_auto] sm:items-end">
           <div>
-            <p className="text-[9px] uppercase tracking-[0.16em] text-scanny-faint">Snapshot checked</p>
+            <p className="text-[11px] uppercase tracking-[0.16em] text-scanny-faint">Snapshot checked</p>
             <p className="mt-1 font-mono text-xs text-scanny-muted" data-testid="text-operations-checked-at">
               {formatDate(data.checkedAt)}
             </p>
           </div>
           <div className="border-l border-scanny-border pl-3">
-            <p className="text-[9px] uppercase tracking-[0.16em] text-scanny-faint">Process uptime</p>
+            <p className="text-[11px] uppercase tracking-[0.16em] text-scanny-faint">Process uptime</p>
             <p className="mt-1 font-mono text-xs text-scanny-muted" data-testid="text-operations-uptime">
               {formatUptime(data.processUptimeSeconds)}
             </p>
           </div>
           <div className="border-l border-scanny-border pl-3">
-            <p className="text-[9px] uppercase tracking-[0.16em] text-scanny-faint">Needs attention</p>
+            <p className="text-[11px] uppercase tracking-[0.16em] text-scanny-faint">Needs attention</p>
             <p
               className={`mt-1 font-mono text-xs ${attentionCount ? "text-scanny-amber" : "text-scanny-accent"}`}
               data-testid="text-operations-attention-count"
@@ -253,9 +253,9 @@ export default function OperationsPanel({
         <div className="flex items-center gap-2 text-xs font-semibold text-scanny-text">
           <Database className="h-3.5 w-3.5 text-scanny-cyan" />
           System checks
-          <span className="font-mono text-[10px] font-normal text-scanny-faint">{systems.length}</span>
+          <span className="font-mono text-[11px] font-normal text-scanny-faint">{systems.length}</span>
         </div>
-        <p className="text-[10px] text-scanny-faint" data-testid="text-operations-refresh-cadence">
+        <p className="text-[11px] text-scanny-faint" data-testid="text-operations-refresh-cadence">
           Automatic refresh every 30 seconds
         </p>
       </div>
@@ -275,7 +275,7 @@ export default function OperationsPanel({
                     <p className="truncate text-sm font-semibold text-scanny-text" data-testid={`text-operation-label-${index}`}>
                       {system.label}
                     </p>
-                    <p className="mt-1 text-[10px] text-scanny-faint">
+                    <p className="mt-1 text-[11px] text-scanny-faint">
                       Checked {formatDate(system.checkedAt)}
                     </p>
                   </div>
@@ -288,15 +288,15 @@ export default function OperationsPanel({
                 )}
                 <div className="mt-3 grid gap-2 border-t border-scanny-border/80 pt-3 sm:grid-cols-2">
                   <div className="min-w-0">
-                    <p className="text-[9px] uppercase tracking-[0.14em] text-scanny-faint">Last success</p>
-                    <p className="mt-1 truncate font-mono text-[10px] text-scanny-muted" data-testid={`text-operation-last-success-${index}`}>
+                    <p className="text-[11px] uppercase tracking-[0.14em] text-scanny-faint">Last success</p>
+                    <p className="mt-1 truncate font-mono text-[11px] text-scanny-muted" data-testid={`text-operation-last-success-${index}`}>
                       {formatDate(system.lastSuccessAt)}
                     </p>
                   </div>
                   {system.lastError && (
                     <div className="min-w-0">
-                      <p className="text-[9px] uppercase tracking-[0.14em] text-scanny-rose/70">Redacted summary</p>
-                      <p className="mt-1 text-[10px] leading-4 text-scanny-rose/75" data-testid={`text-operation-error-summary-${index}`}>
+                      <p className="text-[11px] uppercase tracking-[0.14em] text-scanny-rose/70">Redacted summary</p>
+                      <p className="mt-1 text-[11px] leading-4 text-scanny-rose/75" data-testid={`text-operation-error-summary-${index}`}>
                         {safeSummary(system.lastError)}
                       </p>
                     </div>
@@ -304,8 +304,8 @@ export default function OperationsPanel({
                 </div>
                 {system.nextAction && (
                   <div className="mt-3 rounded-md border border-scanny-cyan/10 bg-scanny-cyan/5 px-2.5 py-2">
-                    <p className="text-[9px] uppercase tracking-[0.14em] text-scanny-cyan/65">Next action</p>
-                    <p className="mt-1 text-[10px] leading-4 text-scanny-cyan/80" data-testid={`text-operation-next-action-${index}`}>
+                    <p className="text-[11px] uppercase tracking-[0.14em] text-scanny-cyan/65">Next action</p>
+                    <p className="mt-1 text-[11px] leading-4 text-scanny-cyan/80" data-testid={`text-operation-next-action-${index}`}>
                       {safeSummary(system.nextAction)}
                     </p>
                   </div>
@@ -329,7 +329,7 @@ export default function OperationsPanel({
         {(["healthy", "degraded", "offline", "stale", "unknown"] as const).map((status) => (
           <span
             key={status}
-            className="inline-flex items-center gap-1.5 text-[10px] text-scanny-faint"
+            className="inline-flex items-center gap-1.5 text-[11px] text-scanny-faint"
             data-testid={`legend-operation-${status}`}
           >
             <span
@@ -341,7 +341,7 @@ export default function OperationsPanel({
                     : status === "offline"
                       ? "bg-scanny-rose"
                       : status === "stale"
-                        ? "bg-orange-300"
+                        ? "bg-scanny-amber"
                         : "bg-scanny-faint"
               }`}
             />

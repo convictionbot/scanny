@@ -107,13 +107,13 @@ function PositionTable({ positions }: { positions: UserPositionView[] }) {
                 <div className="font-mono font-semibold text-scanny-text">
                   {position.mint.slice(0, 5)}…{position.mint.slice(-5)}
                 </div>
-                <div className="mt-1 text-[10px] text-scanny-faint">
+                <div className="mt-1 text-[11px] text-scanny-faint">
                   {position.numBuys} buys · {position.numSells} sells
                 </div>
               </td>
               <td className="px-4 py-3">
                 <span
-                  className={`rounded-full border px-2 py-1 font-mono text-[10px] uppercase tracking-wider ${position.status === "open" ? "border-scanny-accent/30 bg-scanny-accent/10 text-scanny-accent" : "border-scanny-border bg-scanny-surface-muted text-scanny-muted"}`}
+                  className={`rounded-full border px-2 py-1 font-mono text-[11px] uppercase tracking-wider ${position.status === "open" ? "border-scanny-accent/30 bg-scanny-accent/10 text-scanny-accent" : "border-scanny-border bg-scanny-surface-muted text-scanny-muted"}`}
                 >
                   {position.status}
                 </span>
@@ -129,12 +129,12 @@ function PositionTable({ positions }: { positions: UserPositionView[] }) {
                   : "—"}
               </td>
               <td
-                className={`scanny-num px-4 py-3 font-mono ${position.realizedPnlUsd === null ? "text-scanny-muted" : position.realizedPnlUsd >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}
+                className={`scanny-num px-4 py-3 font-mono ${position.realizedPnlUsd === null ? "text-scanny-muted" : position.realizedPnlUsd >= 0 ? "text-scanny-positive" : "text-scanny-rose"}`}
               >
                 {formatUsd(position.realizedPnlUsd)}
               </td>
               <td
-                className={`scanny-num px-4 py-3 font-mono ${position.unrealizedPnlUsd === null ? "text-scanny-muted" : position.unrealizedPnlUsd >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}
+                className={`scanny-num px-4 py-3 font-mono ${position.unrealizedPnlUsd === null ? "text-scanny-muted" : position.unrealizedPnlUsd >= 0 ? "text-scanny-positive" : "text-scanny-rose"}`}
               >
                 {position.status === "open"
                   ? formatUsd(position.unrealizedPnlUsd)

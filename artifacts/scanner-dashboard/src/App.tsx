@@ -7,7 +7,6 @@ import {
   Flame,
   RefreshCw,
   Server,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
@@ -26,8 +25,8 @@ import CommunityDashboard from "./CommunityDashboard";
 import CommunitySettings from "./CommunitySettings";
 import TradingAnalytics from "./TradingAnalytics";
 import DashboardSummary from "./DashboardSummary";
+import { validOverview, validCalls, validLeaderboard } from "./overviewValidation";
 import { workspaceAccess } from "./workspaceAccess";
-import { TELEGRAM_BOT_URL } from "./LandingPage";
 import MyPositions from "./MyPositions";
 import VaultMeter from "./VaultMeter";
 import DocumentLinks from "./DocumentLinks";
@@ -76,7 +75,7 @@ function StatusBadge({ status }: { status: string }) {
   };
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] ${
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] ${
         styles[status] ?? styles.unqualified
       }`}
     >
@@ -112,7 +111,7 @@ function StatTile({
           <Icon className="h-4 w-4" />
         </span>
       </div>
-      <p className="scanny-display scanny-num mt-3 text-2xl font-bold text-white sm:text-3xl">
+      <p className="scanny-display scanny-num mt-3 text-2xl font-bold text-scanny-text sm:text-3xl">
         {value}
       </p>
       <p className="mt-1.5 text-xs text-scanny-faint">{hint}</p>
@@ -128,7 +127,7 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="scanny-display text-xl font-bold tracking-tight text-white">
+            <h3 className="scanny-display text-xl font-bold tracking-tight text-scanny-text">
               ${callout.symbol}
             </h3>
             <span className="max-w-[240px] truncate text-xs text-scanny-muted">
@@ -162,7 +161,7 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
         </div>
       )}
 
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {[
           { label: "Entry cap", value: formatUsd(callout.entryMarketCapUsd), cls: "text-scanny-text" },
           { label: "Current cap", value: formatUsd(callout.currentMarketCapUsd), cls: "text-scanny-text" },
@@ -180,7 +179,7 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
           <p className="scanny-label">Scanner move</p>
           <p
             className={`scanny-num mt-1 font-mono text-sm ${
-              isPositive ? "text-scanny-accent" : "text-scanny-rose"
+              isPositive ? "text-scanny-positive" : "text-scanny-rose"
             }`}
           >
             {callout.netReturnPct === null
@@ -192,7 +191,7 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <p className="truncate font-mono text-[10px] text-scanny-faint">{callout.mint}</p>
+          <p className="truncate font-mono text-[11px] text-scanny-faint">{callout.mint}</p>
           <CopyAddressButton
             address={callout.mint}
             label="Copy contract address"
@@ -224,8 +223,8 @@ export default function App() {
       const url = new URL(window.location.href);
       url.hash = tab === "cards" ? "scan-cards" : "";
       window.history.replaceState(window.history.state, "", url);
-      window.scrollTo({ top: 0 });
     }
+    window.scrollTo({ top: 0 });
     setActiveTab(tab);
   }
   useEffect(() => {
@@ -270,8 +269,8 @@ export default function App() {
         callsResponse.json(),
       ]);
       if (signal.aborted) return;
-      if (!overviewData || typeof overviewData !== "object" || Array.isArray(overviewData) ||
-          !Array.isArray(leaderboardData?.entries) || !Array.isArray(callsData?.calls)) {
+      if (!validOverview(overviewData) || !validLeaderboard(leaderboardData?.entries) ||
+          !validCalls(callsData?.calls)) {
         throw new Error("The caller data response was incomplete.");
       }
       setLoadError(null);
@@ -330,57 +329,50 @@ export default function App() {
   const showHero = isTeam && ["desk", "feed", "leaderboard", "admin", "guilds"].includes(activeTab);
   const showSummary = showHero || (isTeam && activeTab === "workspace");
   const compact = activeTab === "cards" || (isTeam && activeTab === "performance");
-  const discordOnline = overview?.botStatus?.discord?.connected ?? false;
-  const telegramOnline = overview?.botStatus?.telegram?.connected ?? false;
+  const connections = loadError ? null : overview?.botStatus;
 
   return (
-    <div className="scanny-grain min-h-screen text-scanny-text">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-[420px] scanny-grid" />
+    <>
+      <main>
+        <nav aria-label="Scanny workspace" className="workspace-nav">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => selectTab(tab.id)}
+                aria-current={selected ? "page" : undefined}
+                className="guide-pill"
+              >
+                <Icon aria-hidden="true" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
 
-      <header className="sticky top-0 z-20 border-b border-scanny-border/70 bg-scanny-bg/80 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <img src="/logo.svg" alt="" width={40} height={40} className="h-10 w-10 rounded-xl" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <img src="/wordmark.svg" alt="Scanny" className="h-6 w-auto" />
-              </div>
-              <p className={`mt-0.5 text-[11px] text-scanny-muted ${compact ? "hidden sm:block" : ""}`}>
-                Solana caller feed · every call, tracked
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <a href={TELEGRAM_BOT_URL} target="_blank" rel="noopener noreferrer"
-              className="scanny-btn min-h-10" data-testid="dashboard-telegram" aria-label="Open Telegram commands">
-              <Send className="h-4 w-4 text-scanny-cyan" aria-hidden="true" />
-              Telegram
-            </a>
-            {isTeam && <>
-            <span className="inline-flex items-center gap-2 rounded-full border border-scanny-accent/25 bg-scanny-accent/10 px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-scanny-accent">
+        {isTeam && (
+          <div className="workspace-status">
+            <span className={`connection-badge ${loadError ? "text-scanny-amber" : ""}`}
+              role="status" data-testid="overview-status">
               {loadError ? (overview ? "Stale" : "Unavailable") : overview ? (
                 <><span className="scanny-live-dot" />Live</>
               ) : "Loading"}
             </span>
-            <div className={`${compact ? "hidden sm:flex" : "flex"} items-center gap-3 rounded-full border border-scanny-border bg-scanny-surface/70 px-3 py-1.5 text-[11px] text-scanny-muted`}>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    discordOnline ? "bg-scanny-accent" : "bg-scanny-faint"
-                  }`}
-                />
-                Discord
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    telegramOnline ? "bg-scanny-accent" : "bg-scanny-faint"
-                  }`}
-                />
-                TG {overview ? telegramOnline ? "online" : "offline" : "unknown"}
-              </span>
-            </div>
+            {connections && (
+              <div className="workspace-connections">
+                {(["discord", "telegram"] as const).map(platform => (
+                  <span key={platform}>
+                    <span className={connections[platform].connected ? "bg-scanny-positive" : "bg-scanny-rose"} />
+                    {platform === "discord" ? "Discord" : "Telegram"}{" "}
+                    <span className={connections[platform].connected ? "sr-only" : ""}>
+                      {connections[platform].connected ? "online" : "offline"}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
             {!compact && !(loadError && showSummary) && <button
               onClick={() => void loadAll()}
               disabled={refreshing}
@@ -389,14 +381,10 @@ export default function App() {
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
               Refresh
             </button>}
-            </>}
           </div>
-        </div>
-      </header>
-
-      <main className="relative mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
+        )}
         {showSummary && (
-          <div className="mb-4">
+          <div className="mb-6">
             <DashboardSummary
               overview={overview}
               lastUpdatedAt={lastUpdatedAt}
@@ -450,7 +438,7 @@ export default function App() {
               </>
             ) : (
               <>
-                <h1 className="scanny-display mt-3 text-3xl font-bold text-white sm:text-4xl">
+                <h1 className="scanny-display mt-3 text-3xl font-bold text-scanny-text sm:text-4xl">
                   {callouts.length ? "No verified outcomes in this selection" : "No live calls yet"}
                 </h1>
                 <p className="mt-2 max-w-md text-sm text-scanny-muted">
@@ -476,7 +464,7 @@ export default function App() {
                 </span>
               </div>
               <div>
-                <p className="scanny-display text-lg font-bold text-white">
+                <p className="scanny-display text-lg font-bold text-scanny-text">
                   {callouts[0] ? timeAgo(callouts[0].calledAt) : "—"}
                 </p>
                 <p className="mt-1 text-xs text-scanny-faint">
@@ -492,30 +480,6 @@ export default function App() {
           </div>
         </section>
         )}
-        {!compact && activeTab !== "positions" && <VaultMeter variant="dashboard" />}
-        {/* Tabs as a segmented rail. */}
-        <nav aria-label="Scanny workspace" className={`${compact ? "" : "mt-6"} grid grid-cols-3 gap-1.5 rounded-2xl border border-scanny-border/70 bg-scanny-surface/50 p-1.5 sm:flex sm:flex-wrap`}>
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => selectTab(tab.id)}
-                aria-current={selected ? "page" : undefined}
-                className={`inline-flex min-h-10 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-medium transition sm:flex-row sm:gap-2 sm:px-3 sm:text-[13px] ${
-                  selected
-                    ? "bg-scanny-accent/15 text-scanny-accent shadow-[inset_0_0_0_1px_var(--scanny-accent-dim)]"
-                    : "text-scanny-muted hover:bg-scanny-surface-raised/70 hover:text-scanny-text"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-
         {managesServers && activeTab === "workspace" && <>
           <CommunityDashboard account={account} onNavigate={selectTab} />
         </>}
@@ -534,6 +498,7 @@ export default function App() {
             onOpenAdmin={() => setActiveTab("admin")}
             lastUpdatedAt={lastUpdatedAt}
             refreshing={refreshing}
+            stale={!!loadError}
           />
         )}
 
@@ -541,7 +506,7 @@ export default function App() {
           <section className="mt-5 space-y-3">
             <div className="scanny-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
               <div>
-                <h2 className="scanny-display text-base font-semibold text-white">
+                <h2 className="scanny-display text-base font-semibold text-scanny-text">
                   Recent caller activity
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
@@ -584,7 +549,7 @@ export default function App() {
           <section className="mt-5 space-y-3">
             <div className="scanny-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
               <div>
-                <h2 className="scanny-display text-base font-semibold text-white">
+                <h2 className="scanny-display text-base font-semibold text-scanny-text">
                   Caller performance
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
@@ -672,7 +637,7 @@ export default function App() {
                       </td>
                       <td
                         className={`scanny-num px-4 py-3 font-mono ${
-                          entry.aggregateReturnPct >= 0 ? "text-scanny-accent" : "text-scanny-rose"
+                          entry.aggregateReturnPct >= 0 ? "text-scanny-positive" : "text-scanny-rose"
                         }`}
                       >
                         {entry.aggregateReturnPct > 0 ? "+" : ""}
@@ -712,8 +677,9 @@ export default function App() {
           <ScanDisplayPanel key={account} account={account} role={role} discord={!!session.data?.discordUserId} />
         )}
         {discord && activeTab === "guilds" && <GuildsPanel role={role} />}
+        {!compact && activeTab !== "positions" && <VaultMeter variant="dashboard" />}
       </main>
-      <footer className="document-footer"><DocumentLinks /></footer>
-    </div>
+      <footer className="guide-footer document-footer"><DocumentLinks /></footer>
+    </>
   );
 }

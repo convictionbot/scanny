@@ -71,20 +71,20 @@ export default function MarketChartDialog({
         aria-modal="true"
         aria-labelledby="market-chart-title"
         data-testid="dialog-admin-market-chart"
-        className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-950 p-5 shadow-2xl"
+        className="scanny-panel max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto break-words p-5"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-[10px] uppercase tracking-[0.18em] text-cyan-400">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-scanny-accent">
               Call market-cap history
             </p>
-            <h2 id="market-chart-title" className="mt-1 text-lg font-semibold text-white">
+            <h2 id="market-chart-title" className="mt-1 text-lg font-semibold text-scanny-text">
               {chart.data
                 ? `$${chart.data.call.symbol} · ${chart.data.call.name}`
                 : "Loading coin chart"}
             </h2>
             {chart.data && (
-              <p className="mt-1 text-xs text-slate-400" data-testid="text-market-chart-context">
+              <p className="mt-1 text-xs text-scanny-muted" data-testid="text-market-chart-context">
                 Called {new Date(chart.data.call.calledAt).toLocaleString()} by @{chart.data.call.callerUsername}
                 {" · "}Entry cap {usd(chart.data.call.entryMarketCapUsd)}
               </p>
@@ -96,29 +96,29 @@ export default function MarketChartDialog({
             aria-label="Close market-cap chart"
             data-testid="button-close-market-chart"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 p-2 text-slate-300 hover:bg-slate-800"
+            className="rounded-lg border border-scanny-border p-2 text-scanny-text hover:bg-scanny-surface-raised"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {chart.isLoading ? (
-          <div className="mt-6 flex min-h-64 items-center justify-center gap-2 text-sm text-cyan-200" role="status" data-testid="status-market-chart-loading">
+          <div className="mt-6 flex min-h-64 items-center justify-center gap-2 text-sm text-scanny-cyan" role="status" data-testid="status-market-chart-loading">
             <LoaderCircle className="h-4 w-4 animate-spin" /> Loading market-cap history…
           </div>
         ) : chart.isError ? (
-          <div className="mt-6 flex min-h-64 items-center justify-center rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-5 text-center text-sm text-amber-100" role="alert" data-testid="status-market-chart-error">
+          <div className="mt-6 flex min-h-64 items-center justify-center rounded-xl border border-scanny-amber/40 bg-scanny-amber/10 p-5 text-center text-sm text-scanny-amber" role="alert" data-testid="status-market-chart-error">
             Market-cap history is temporarily unavailable from the data provider.
           </div>
         ) : !candles.length ? (
-          <div className="mt-6 flex min-h-64 items-center justify-center rounded-xl border border-dashed border-slate-700 p-5 text-center text-sm text-slate-400" role="status" data-testid="status-market-chart-empty">
+          <div className="mt-6 flex min-h-64 items-center justify-center rounded-xl border border-dashed border-scanny-border p-5 text-center text-sm text-scanny-muted" role="status" data-testid="status-market-chart-empty">
             No market-cap history is available for this call yet.
           </div>
         ) : (
-          <div className="mt-6 rounded-xl border border-slate-800 bg-slate-900/50 p-4" data-testid="chart-market-cap">
+          <div className="mt-6 rounded-xl border border-scanny-border bg-scanny-surface-muted p-4" data-testid="chart-market-cap">
             <div className="mb-3 flex items-center justify-between text-xs">
-              <span className="text-slate-400">{candles.length} samples · USD market cap</span>
-              <span className="font-mono text-cyan-200">{usd(closes[closes.length - 1]!)}</span>
+              <span className="text-scanny-muted">{candles.length} samples · USD market cap</span>
+              <span className="font-mono text-scanny-cyan">{usd(closes[closes.length - 1]!)}</span>
             </div>
             <svg
               viewBox="0 0 100 100"
@@ -127,18 +127,18 @@ export default function MarketChartDialog({
               className="h-64 w-full overflow-visible"
               preserveAspectRatio="none"
             >
-              <line x1="0" y1="10" x2="100" y2="10" stroke="#1e293b" strokeWidth="0.6" />
-              <line x1="0" y1="52" x2="100" y2="52" stroke="#1e293b" strokeWidth="0.6" />
-              <line x1="0" y1="94" x2="100" y2="94" stroke="#1e293b" strokeWidth="0.6" />
+              <line x1="0" y1="10" x2="100" y2="10" stroke="var(--scanny-border)" strokeWidth="0.6" />
+              <line x1="0" y1="52" x2="100" y2="52" stroke="var(--scanny-border)" strokeWidth="0.6" />
+              <line x1="0" y1="94" x2="100" y2="94" stroke="var(--scanny-border)" strokeWidth="0.6" />
               <polyline
                 points={points}
                 fill="none"
-                stroke="#22d3ee"
+                stroke="var(--scanny-accent)"
                 strokeWidth="1.4"
                 vectorEffect="non-scaling-stroke"
               />
             </svg>
-            <div className="mt-2 flex justify-between font-mono text-[10px] text-slate-500">
+            <div className="mt-2 flex justify-between font-mono text-[11px] text-scanny-faint">
               <span>{new Date(candles[0]!.timeSec * 1000).toLocaleString()}</span>
               <span>{new Date(candles[candles.length - 1]!.timeSec * 1000).toLocaleString()}</span>
             </div>

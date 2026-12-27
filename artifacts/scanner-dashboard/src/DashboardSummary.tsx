@@ -57,7 +57,7 @@ export default function DashboardSummary({
           </p>
           <h2
             id="dashboard-summary-title"
-            className="scanny-display mt-1 text-lg font-bold text-white"
+            className="scanny-display mt-1 text-lg font-bold text-scanny-text"
           >
             Caller summary
           </h2>

@@ -1,32 +1,49 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="guide-shell" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="How Scanny records calls, counts wins, certifies callers and handles rewards.">
-  <meta name="theme-color" content="#faf8ff">
   <title>Rules Sheet | Scanny</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/scanny-docs.js"></script>
+  <link rel="stylesheet" href="/guide.css">
   <link rel="stylesheet" href="/scanny-docs.css">
 </head>
 <body class="rules-sheet">
-  <div class="shell">
-    <header>
-      <a class="brand" href="/">Scanny</a>
-      <a class="back" href="/">← Back to Scanny</a>
+  <div class="guide-frame">
+    <header class="guide-header">
+      <a class="guide-brand" href="/">Scanny</a>
+      <div class="guide-controls">
+        <a class="guide-pill" href="/">← Back to Scanny</a>
+        <button type="button" class="guide-icon-btn" data-testid="button-theme-toggle"
+          hidden aria-label="Switch to dark mode">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path class="moon" d="M20.96 13A9 9 0 0 1 11 3.04 9 9 0 1 0 20.96 13Z"/>
+            <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+          </svg>
+        </button>
+      </div>
     </header>
     <main>
-      <p class="eyebrow">Caller Rewards</p>
-      <h1>Rules Sheet</h1>
-      <p class="intro">Call coins. Be honest about the entry. Build a track record. These rules explain what gets counted, how callers qualify, and when a reward can actually be earned.</p>
+      <div class="doc-intro">
+        <div>
+          <p class="eyebrow">Caller Rewards</p>
+          <h1>Rules Sheet</h1>
+          <p class="intro">Call coins. Be honest about the entry. Build a track record. These rules explain what gets counted, how callers qualify, and when a reward can actually be earned.</p>
+        </div>
+        <img src="/images/scanny-shades-bag.webp" width="760" height="695" alt="">
+      </div>
       <div class="metrics" aria-label="Standard certification requirements">
         <div class="metric"><strong>10</strong><span>counted calls</span></div>
         <div class="metric"><strong>60%</strong><span>minimum hit rate</span></div>
         <div class="metric"><strong>1.5×</strong><span>peak for a hit</span></div>
       </div>
+      <div class="doc-layout">
       <nav class="toc" aria-label="Rules sections">
         <a href="#calling">Calls</a><a href="#scoring">Scoring</a><a href="#certification">Certification</a><a href="#rewards">Rewards</a><a href="#conduct">Conduct</a><a href="#support">Support</a>
       </nav>
+      <div class="doc-content">
       <section class="rule" id="quick-sheet">
         <h2>Caller rules at a glance</h2>
         <ol class="quick-list">
@@ -94,6 +111,8 @@
         </ul>
         <p class="small">The public <a href="https://github.com/scanny-cash/scanny">scanner code</a> and <a href="https://github.com/scanny-cash/scanny-algorithms">scoring and reward algorithms</a> are available for scrutiny.</p>
       </section>
+      </div>
+      </div>
     </main>
     <footer>
       <p>Trading and tokens involve risk. Scanny's scans cannot catch everything, and past results do not guarantee future performance. Nothing here is financial advice.</p>

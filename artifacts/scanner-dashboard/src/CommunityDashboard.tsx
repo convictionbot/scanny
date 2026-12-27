@@ -7,7 +7,7 @@ import {
   Server,
   TrendingUp,
 } from "lucide-react";
-import type { CommunityTradingAnalytics } from "./types";
+import ActivityBars from "./ActivityBars";
 
 type Props = {
   account: string;
@@ -16,44 +16,6 @@ type Props = {
 
 function formatPct(value: number) {
   return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
-}
-
-function ActivityBars({ data }: { data: CommunityTradingAnalytics["daily"] }) {
-  const points = data.slice(-14);
-  const maxCalls = Math.max(1, ...points.map((point) => point.calls));
-  if (!points.length) {
-    return (
-      <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-scanny-border text-sm text-scanny-faint">
-        No call history in this range
-      </div>
-    );
-  }
-  return (
-    <div
-      className="flex h-40 items-end gap-2 border-b border-scanny-border px-1 pb-2"
-      aria-label="Calls by day"
-    >
-      {points.map((point) => (
-        <div
-          key={point.day}
-          className="flex h-full min-w-0 flex-1 flex-col justify-end gap-1"
-          title={`${point.day}: ${point.calls} calls, ${point.positiveCalls} reached 1.5×`}
-        >
-          <div className="flex h-full items-end">
-            <span
-              className="w-full rounded-t-sm bg-gradient-to-t from-scanny-accent/35 to-scanny-cyan"
-              style={{
-                height: `${point.calls ? Math.max(8, (point.calls / maxCalls) * 100) : 3}%`,
-              }}
-            />
-          </div>
-          <span className="truncate text-center font-mono text-[9px] text-scanny-faint">
-            {point.day.slice(5)}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function Stat({
@@ -68,7 +30,7 @@ function Stat({
   return (
     <div className="min-w-0 border-l border-scanny-border pl-4 first:border-0 first:pl-0">
       <p className="scanny-label">{label}</p>
-      <p className="scanny-num scanny-display mt-2 truncate text-2xl font-bold text-white sm:text-3xl">
+      <p className="scanny-num scanny-display mt-2 truncate text-2xl font-bold text-scanny-text sm:text-3xl">
         {value}
       </p>
       <p className="mt-1 text-xs text-scanny-faint">{hint}</p>
@@ -95,7 +57,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
     <section className="mt-6 space-y-5" data-testid="community-dashboard">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="scanny-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
+          <h1 className="scanny-display text-3xl font-bold tracking-tight text-scanny-text sm:text-4xl">
             Community dashboard
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-scanny-muted">
@@ -144,7 +106,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
           <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-scanny-accent/25 bg-scanny-accent/10 text-scanny-accent">
             <Server className="h-5 w-5" />
           </div>
-          <h2 className="scanny-display mt-5 text-2xl font-semibold text-white">
+          <h2 className="scanny-display mt-5 text-2xl font-semibold text-scanny-text">
             Connect your first community
           </h2>
           <p className="mt-2 max-w-xl text-sm leading-6 text-scanny-muted">
@@ -166,10 +128,10 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
               <div className="min-w-0">
                 <p className="scanny-label">Selected community</p>
                 <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <h2 className="scanny-display max-w-full truncate text-2xl font-bold text-white">
+                  <h2 className="scanny-display max-w-full truncate text-2xl font-bold text-scanny-text">
                     {selected?.name ?? "Choose a community"}
                   </h2>
-                  <span className="rounded-md border border-scanny-border bg-scanny-surface-muted px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-scanny-muted">
+                  <span className="rounded-md border border-scanny-border bg-scanny-surface-muted px-2 py-1 font-mono text-[11px] uppercase tracking-wider text-scanny-muted">
                     {selected?.platform}
                   </span>
                 </div>
@@ -195,7 +157,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                     <button
                       key={value}
                       onClick={() => setRange(value)}
-                      className={`min-h-9 rounded-lg px-3 font-mono text-[11px] uppercase tracking-wider transition ${range === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-white"}`}
+                      className={`min-h-9 rounded-lg px-3 font-mono text-[11px] uppercase tracking-wider transition ${range === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-scanny-text"}`}
                     >
                       {value === "all" ? "All" : value}
                     </button>
@@ -253,7 +215,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
             <section className="scanny-panel rounded-2xl p-5 sm:p-6">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="scanny-display text-lg font-semibold text-white">
+                  <h2 className="scanny-display text-lg font-semibold text-scanny-text">
                     Call activity
                   </h2>
                   <p className="mt-1 text-xs text-scanny-muted">
@@ -270,7 +232,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
               <div>
                 <div className="flex items-center gap-2 text-scanny-accent">
                   <TrendingUp className="h-4 w-4" />
-                  <h2 className="scanny-display text-lg font-semibold text-white">
+                  <h2 className="scanny-display text-lg font-semibold text-scanny-text">
                     A quick read
                   </h2>
                 </div>
@@ -281,7 +243,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                 </p>
               </div>
               <button
-                className="mt-6 inline-flex min-h-11 items-center justify-between border-t border-scanny-border pt-4 text-left text-sm font-medium text-scanny-accent hover:text-white"
+                className="mt-6 inline-flex min-h-11 items-center justify-between border-t border-scanny-border pt-4 text-left text-sm font-medium text-scanny-accent hover:text-scanny-text"
                 onClick={() => onNavigate("trading")}
               >
                 Open full performance view
@@ -293,7 +255,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
           <section className="scanny-panel rounded-2xl p-5 sm:p-6">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <h2 className="scanny-display text-lg font-semibold text-white">
+                <h2 className="scanny-display text-lg font-semibold text-scanny-text">
                   Latest counted calls
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
@@ -301,7 +263,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                 </p>
               </div>
               <button
-                className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-scanny-accent hover:text-white"
+                className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-scanny-accent hover:text-scanny-text"
                 onClick={() => onNavigate("trading")}
               >
                 View all
@@ -316,8 +278,8 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                     className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0"
                   >
                     <div className="min-w-0">
-                      <p className="font-semibold text-white">${call.symbol}</p>
-                      <p className="mt-1 truncate font-mono text-[10px] text-scanny-faint">
+                      <p className="font-semibold text-scanny-text">${call.symbol}</p>
+                      <p className="mt-1 truncate font-mono text-[11px] text-scanny-faint">
                         {call.mint}
                       </p>
                     </div>

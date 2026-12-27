@@ -23,7 +23,7 @@ type Summary = ReturnType<typeof summarizeGuild>;
 function SummaryRow({ label, summary }: { label: string; summary: Summary }) {
   return (
     <div className="scanny-panel rounded-xl p-4">
-      <p className="text-[10px] uppercase tracking-[0.18em] text-scanny-faint">{label}</p>
+      <p className="text-[11px] uppercase tracking-[0.18em] text-scanny-faint">{label}</p>
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div>
           <p className="text-xs text-scanny-muted">Caller profiles</p>

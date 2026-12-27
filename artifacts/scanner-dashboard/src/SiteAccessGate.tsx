@@ -7,15 +7,13 @@ import {
   useLogoutAdminWalletSession,
   useVerifyAdminWalletSignature,
 } from "@workspace/api-client-react";
-import { LogOut } from "lucide-react";
+import { LogOut, Send } from "lucide-react";
+import GlimmeringBillsStage from "./GlimmeringBillsStage";
+import { MotionToggle, SiteBrand, ThemeToggle, useSiteTheme } from "./SiteChrome";
 import { canOpenWorkspace, signedOutSession } from "./workspaceAccess";
-import LandingPage from "./LandingPage";
+import LandingPage, { TELEGRAM_BOT_URL } from "./LandingPage";
 import LoginPage from "./LoginPage";
-
-function isLoginPathname(pathname: string, search: string): boolean {
-  const normalized = pathname.replace(/\/+$/, "") || "/";
-  return normalized === "/login" || window.location.hash === "#scan-cards" || new URLSearchParams(search).has("discord_error");
-}
+import { isWorkspaceRoute, signedInDestination } from "./siteRoutes";
 
 const ROLE_LABEL: Record<string, string> = {
   team: "Scanny team",
@@ -24,6 +22,8 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 export default function SiteAccessGate({ children }: { children: ReactNode }) {
+  const { theme, onToggleTheme } = useSiteTheme();
+  const [motionPaused, setMotionPaused] = useState(false);
   const client = useQueryClient();
   const session = useGetAdminWalletSession({
     query: {
@@ -40,14 +40,14 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   const [connectedWallet, setConnectedWallet] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showLogin, setShowLogin] = useState(() =>
-    isLoginPathname(window.location.pathname, window.location.search),
+  const [workspaceRequested, setWorkspaceRequested] = useState(() =>
+    isWorkspaceRoute(window.location),
   );
   const generation = useRef(0);
 
   useEffect(() => {
     const syncRoute = () => {
-      setShowLogin(isLoginPathname(window.location.pathname, window.location.search));
+      setWorkspaceRequested(isWorkspaceRoute(window.location));
     };
     window.addEventListener("popstate", syncRoute);
     window.addEventListener("hashchange", syncRoute);
@@ -91,6 +91,8 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
     client.setQueryData(getGetAdminWalletSessionQueryKey(), signedOutSession);
     try {
       await logout.mutateAsync();
+      window.history.replaceState(null, "", "/");
+      setWorkspaceRequested(false);
     } catch {
       setError(
         "Access is locked here. The server could not confirm sign-out; retry before leaving this device.",
@@ -188,47 +190,67 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    if (permitted && (window.location.pathname.replace(/\/+$/, "") === "/login" || new URLSearchParams(window.location.search).has("discord_signed_in"))) {
-      window.history.replaceState(null, "", window.location.hash === "#scan-cards" ? "/#scan-cards" : "/");
-      setShowLogin(false);
-    }
-  }, [permitted]);
+    if (!permitted || !workspaceRequested) return;
+    const destination = signedInDestination(window.location);
+    if (destination) window.history.replaceState(null, "", destination);
+  }, [permitted, workspaceRequested]);
 
+  if (!workspaceRequested) return <LandingPage signedIn={permitted} />;
   if (!permitted) {
-    if (showLogin) {
-      return (
+    return (
+      <div className="guide-shell" data-theme={theme} data-testid="site-access-gate">
         <LoginPage
+          theme={theme}
+          onToggleTheme={onToggleTheme}
           onWalletSignIn={() => void signIn()}
           onBackToSite={() => {
             window.history.pushState(null, "", "/");
-            setShowLogin(false);
+            setWorkspaceRequested(false);
           }}
           busy={busy}
           isLoading={session.isLoading}
           error={error}
           sessionError={session.isError}
         />
-      );
-    }
-    return <LandingPage />;
+      </div>
+    );
   }
 
-  if (preparedIdentity !== identity) return <p role="status" className="p-4 text-scanny-muted">Opening workspace…</p>;
   const role = session.data?.role ?? "viewer";
-  return (
-    <>
-      <div className="flex items-center justify-end gap-4 border-b border-scanny-border/70 bg-scanny-bg-elevated/80 px-4 py-2 text-[11px] text-scanny-muted sm:px-6">
-        <span data-testid="text-site-session-role">
-          {session.data?.discordUserId ? `Discord · ${session.data.discordUsername ?? "Discord user"} · ${ROLE_LABEL[role] ?? role}` : `Wallet verified · ${ROLE_LABEL[role] ?? role}`}
-        </span>
-        <button
-          className="inline-flex min-h-9 items-center gap-1.5 text-scanny-muted transition hover:text-scanny-cyan"
-          onClick={() => void signOut()}
-        >
-          <LogOut className="h-3.5 w-3.5" /> Sign out
-        </button>
+  if (preparedIdentity !== identity) {
+    return (
+      <div className="guide-shell" data-theme={theme}>
+        <p role="status" className="guide-frame py-8">Opening workspace…</p>
       </div>
-      <Fragment key={identity}>{children}</Fragment>
-    </>
+    );
+  }
+
+  return (
+    <div className="guide-shell workspace" data-theme={theme}>
+      <GlimmeringBillsStage theme={theme} paused={motionPaused} className="guide-bills-stage" />
+      <div className="guide-frame">
+        <header className="guide-header workspace-header">
+          <SiteBrand homeLink />
+          <div className="guide-controls">
+            <a href="/rules.html" className="guide-pill workspace-rules">Rules</a>
+            <a href={TELEGRAM_BOT_URL} target="_blank" rel="noopener noreferrer"
+              className="guide-pill workspace-telegram" data-testid="dashboard-telegram" aria-label="Open Telegram commands">
+              <Send aria-hidden="true" /> Telegram
+            </a>
+            <MotionToggle paused={motionPaused} onToggleMotion={() => setMotionPaused(p => !p)} />
+            <ThemeToggle theme={theme} onToggleTheme={onToggleTheme} />
+          </div>
+          <div className="workspace-account">
+            <span data-testid="text-site-session-role">
+              {session.data?.discordUserId ? `Discord · ${session.data.discordUsername ?? "Discord user"} · ${ROLE_LABEL[role] ?? role}` : `Wallet verified · ${ROLE_LABEL[role] ?? role}`}
+            </span>
+            <button type="button" onClick={() => void signOut()} className="guide-pill">
+              <LogOut aria-hidden="true" /> Sign out
+            </button>
+          </div>
+        </header>
+        <Fragment key={identity}>{children}</Fragment>
+      </div>
+    </div>
   );
 }

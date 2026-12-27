@@ -16,7 +16,7 @@ const standing = {
 function Pnl({ value }: { value: string | null }) {
   if (value === null) return <span className="text-scanny-muted">—</span>;
   const n = BigInt(value);
-  const color = n > 0n ? "text-scanny-accent" : n < 0n ? "text-scanny-rose" : "text-scanny-text";
+  const color = n > 0n ? "text-scanny-positive" : n < 0n ? "text-scanny-rose" : "text-scanny-text";
   const sign = n > 0n ? "+" : n < 0n ? "−" : "";
   const digits = (n < 0n ? -n : n).toString().padStart(10, "0");
   const full = sign + digits.slice(0, -9) + "." + digits.slice(-9);
@@ -130,14 +130,14 @@ export default function CallerPerformancePanel() {
             <option value="calls">Most calls</option>
           </select>
         </div>
-        {visible.length ? <table className="block w-full lg:table">
+        {visible.length ? <div className="overflow-x-auto"><table className="block w-full lg:table">
           <thead className="sr-only lg:not-sr-only lg:table-header-group">
             <tr className="bg-scanny-surface-muted/70">
               {fields.map((field, i) => <th scope="col" key={field} className={`whitespace-nowrap px-3 py-3 text-xs font-medium text-scanny-muted first:pl-5 last:pr-5 ${i < 2 ? "text-left" : "text-right"}`}>{field}</th>)}
             </tr>
           </thead>
           <tbody className="block lg:table-row-group">{visible.map(c => <CallerRow caller={c} key={c.callerId} />)}</tbody>
-        </table> : <p className="p-6 text-center text-sm text-scanny-muted">No callers match your filters.</p>}
+        </table></div> : <p className="p-6 text-center text-sm text-scanny-muted">No callers match your filters.</p>}
         <div className="space-y-1 border-t border-scanny-border p-4 text-xs leading-5 text-scanny-muted sm:px-6">
           {totals.pending > 0 && <p className="text-scanny-amber">{totals.pending} pending or uncertain trades excluded.</p>}
           <p>Hit rate counts calls that reached 1.5× the entry market cap within 24 hours. Win rate counts profitable closed trades. Realized P&amp;L includes fees on completed trades.</p>

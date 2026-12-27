@@ -216,7 +216,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
     <section className="mt-6 space-y-5" data-testid="community-settings">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="scanny-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
+          <h1 className="scanny-display text-3xl font-bold tracking-tight text-scanny-text sm:text-4xl">
             Communities
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-scanny-muted">
@@ -259,7 +259,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
                 <Link2 className="h-4 w-4" />
               </div>
               <div className="min-w-0">
-                <h2 className="scanny-display text-lg font-semibold text-white">
+                <h2 className="scanny-display text-lg font-semibold text-scanny-text">
                   Connect Telegram
                 </h2>
                 <p role="status" className="mt-1 break-all text-sm text-scanny-cyan">
@@ -337,7 +337,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-scanny-border pb-3">
         <div>
-          <h2 className="scanny-display text-lg font-semibold text-white">
+          <h2 className="scanny-display text-lg font-semibold text-scanny-text">
             Connected communities
           </h2>
           <p className="mt-1 text-xs text-scanny-muted">
@@ -350,7 +350,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
               <button
                 key={value}
                 onClick={() => setFilter(value)}
-                className={`min-h-9 rounded-lg px-3 text-xs font-medium capitalize transition ${filter === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-white"}`}
+                className={`min-h-9 rounded-lg px-3 text-xs font-medium capitalize transition ${filter === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-scanny-text"}`}
               >
                 {value === "all" ? "All" : value}
               </button>
@@ -366,7 +366,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
       ) : visible.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-scanny-border p-8 text-center">
           <Shield className="mx-auto h-5 w-5 text-scanny-faint" />
-          <h3 className="scanny-display mt-3 text-lg font-semibold text-white">
+          <h3 className="scanny-display mt-3 text-lg font-semibold text-scanny-text">
             {communities.length
               ? "Nothing in this filter"
               : "No communities connected yet"}
@@ -409,10 +409,10 @@ export default function CommunitySettings({ onManageServers }: Props) {
                     </div>
                   )}
                   <div className="min-w-0">
-                    <h3 className="truncate font-semibold text-white">
+                    <h3 className="truncate font-semibold text-scanny-text">
                       {community.name}
                     </h3>
-                    <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-scanny-faint">
+                    <p className="mt-1 font-mono text-[11px] uppercase tracking-wider text-scanny-faint">
                       {community.platform}
                       {community.chatType ? ` · ${community.chatType}` : ""}
                       {community.memberCount
@@ -466,7 +466,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
                         className={`relative flex h-11 w-[60px] shrink-0 items-center rounded-full border p-1 transition ${checked ? "border-scanny-accent/40 bg-scanny-accent/15" : "border-scanny-border bg-scanny-surface-muted"}`}
                       >
                         <span
-                          className={`flex h-8 w-8 items-center justify-center rounded-full transition ${checked ? "translate-x-[16px] bg-scanny-accent text-[#04221a]" : "translate-x-0 bg-scanny-surface-raised text-scanny-faint"}`}
+                          className={`flex h-8 w-8 items-center justify-center rounded-full transition ${checked ? "translate-x-[16px] bg-scanny-accent text-scanny-bg" : "translate-x-0 bg-scanny-surface-raised text-scanny-faint"}`}
                         >
                           {isBusy ? (
                             <LoaderCircle className="h-4 w-4 animate-spin" />

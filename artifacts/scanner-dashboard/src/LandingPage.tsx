@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Moon, Pause, Play, Send, Sun } from "lucide-react";
+import { Send } from "lucide-react";
+import { MotionToggle, SiteBrand, ThemeToggle, useSiteTheme } from "./SiteChrome";
 import GlimmeringBillsStage from "./GlimmeringBillsStage";
 import VaultMeter from "./VaultMeter";
 import DocumentLinks from "./DocumentLinks";
@@ -453,8 +454,8 @@ function ShareButton() {
   );
 }
 
-export default function LandingPage() {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+export default function LandingPage({ signedIn = false }: { signedIn?: boolean }) {
+  const { theme, onToggleTheme } = useSiteTheme();
   const [motionPaused, setMotionPaused] = useState(false);
 
   return (
@@ -471,11 +472,11 @@ export default function LandingPage() {
 
       <div className="guide">
         <header className="guide-header">
-          <div className="guide-brand">Scanny</div>
+          <SiteBrand />
 
           <div className="guide-controls">
             <a className="guide-pill" href="/rules.html" data-testid="link-rules-header">Rules</a>
-            <a className="guide-pill" href="/login" data-testid="link-dashboard">Dashboard</a>
+            <a className="guide-pill" href={signedIn ? "/dashboard" : "/login"} data-testid="link-dashboard">Dashboard</a>
             <a
               className="guide-icon-btn"
               href={X_URL}
@@ -487,33 +488,8 @@ export default function LandingPage() {
             >
               <XIcon />
             </a>
-            <button
-              type="button"
-              className="guide-icon-btn"
-              onClick={() => setMotionPaused((prev) => !prev)}
-              aria-label={motionPaused ? "Resume motion" : "Pause motion"}
-              title={motionPaused ? "Resume motion" : "Pause motion"}
-            >
-              {motionPaused ? (
-                <Play size={16} aria-hidden="true" />
-              ) : (
-                <Pause size={16} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="guide-icon-btn"
-              onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme === "dark" ? "Light mode" : "Dark mode"}
-              data-testid="button-theme-toggle"
-            >
-              {theme === "dark" ? (
-                <Sun size={16} aria-hidden="true" />
-              ) : (
-                <Moon size={16} aria-hidden="true" />
-              )}
-            </button>
+            <MotionToggle paused={motionPaused} onToggleMotion={() => setMotionPaused(p => !p)} />
+            <ThemeToggle theme={theme} onToggleTheme={onToggleTheme} />
           </div>
         </header>
 
