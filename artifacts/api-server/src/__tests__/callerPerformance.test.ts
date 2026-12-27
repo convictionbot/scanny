@@ -19,7 +19,7 @@ describe("caller performance", () => {
         [2, { state: "ledger", points: -12, suspended: true }]]), pilot, now);
     expect(result.callers).toMatchObject([
       { status: "recovering", hits: 1, calls: 1, trades: { closed: 1, wins: 1, realizedLamports: "48" } },
-      { status: "suspended", hits: 0, calls: 0, trades: { closed: 0, wins: 0 } },
+      { status: "suspended", hits: 0, calls: 0, unverifiedCallsCount: 1, trades: { closed: 0, wins: 0 } },
       { status: "unavailable", calls: 0, trades: { closed: 0 } },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/signature|token_delta|mint|retry/);

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EvidenceReviewNotice } from "./CallerEvidence";
 import {
   getGetAdminCallerPerformanceQueryKey, useGetAdminCallerPerformance,
   type CallerPerformance,
@@ -10,7 +11,7 @@ const standing = {
   recovering: ["Recovering", "text-scanny-amber"],
   suspended: ["Suspended", "text-scanny-rose"],
   paper: ["Paper", "text-scanny-cyan"],
-  unavailable: ["Unverified", "text-scanny-muted"],
+  unavailable: ["Standing unavailable", "text-scanny-muted"],
 } as const;
 
 function Pnl({ value }: { value: string | null }) {
@@ -30,7 +31,7 @@ function rate(wins: number, total: number) {
   return total ? `${(100 * wins / total).toFixed(1)}%` : "—";
 }
 
-const fields = ["Caller", "Standing", "Calls", "Hit rate", "Open", "Closed", "Win rate", "Open est.", "Realized"];
+const fields = ["Caller", "Standing", "Counted calls", "Hit rate", "Open", "Closed", "Win rate", "Open est.", "Realized"];
 function CallerRow({ caller }: { caller: CallerPerformance }) {
   const { trades, status, points } = caller;
   const [label, tone] = standing[status];
@@ -42,7 +43,8 @@ function CallerRow({ caller }: { caller: CallerPerformance }) {
     <div key="standing" className={tone}>{label}
       {points !== null && <p className="font-mono text-xs text-scanny-muted">{points.toLocaleString("en-US", { maximumFractionDigits: 9 })} pts</p>}
     </div>,
-    caller.calls, rate(caller.hits, caller.calls), trades?.open ?? "—", trades?.closed ?? "—",
+    <div key="calls">{caller.calls}<EvidenceReviewNotice compact evaluation={caller} /></div>,
+    rate(caller.hits, caller.calls), trades?.open ?? "—", trades?.closed ?? "—",
     trades ? rate(trades.wins, trades.closed) : "—",
     <Pnl key="estimate" value={trades?.estimatedLamports ?? null} />,
     <Pnl key="realized" value={trades?.closed ? trades.realizedLamports : null} />,
@@ -93,8 +95,8 @@ export default function CallerPerformancePanel() {
     <section className="scanny-panel mt-5 overflow-hidden rounded-2xl" aria-label="Caller performance">
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-6">
         <div>
-          <h2 className="font-display text-xl font-semibold tracking-tight sm:text-2xl">Monetized callers</h2>
-          <p className="mt-1 text-xs leading-5 text-scanny-muted">All-time results across currently certified groups. Trade P&amp;L in SOL, before reward splits.</p>
+          <h2 className="font-display text-xl font-semibold tracking-tight sm:text-2xl">Certified callers · Trade P&amp;L</h2>
+          <p className="mt-1 text-xs leading-5 text-scanny-muted">All-time results across currently certified groups. Trade P&amp;L in SOL, before reward splits. Certification and wallet proof are not payment approval.</p>
         </div>
         <div className="flex items-center gap-3">
           {data && <span className="text-xs text-scanny-muted">Updated {new Date(data.checkedAt).toLocaleTimeString()} · every 30s</span>}
@@ -140,8 +142,8 @@ export default function CallerPerformancePanel() {
         </table></div> : <p className="p-6 text-center text-sm text-scanny-muted">No callers match your filters.</p>}
         <div className="space-y-1 border-t border-scanny-border p-4 text-xs leading-5 text-scanny-muted sm:px-6">
           {totals.pending > 0 && <p className="text-scanny-amber">{totals.pending} pending or uncertain trades excluded.</p>}
-          <p>Hit rate counts calls that reached 1.5× the entry market cap within 24 hours. Win rate counts profitable closed trades. Realized P&amp;L includes fees on completed trades.</p>
-          <p>Open estimates use sell quotes up to 90 seconds old, before exit fees. A dash means no result or no fresh quote. Unverified means the reward ledger could not confirm standing.</p>
+          <p>Hit rate counts only completed 24-hour windows with verified evidence and a 1.5× market-cap hit. Older calls awaiting review and unverified calls are excluded, not losses. The review counts can overlap. Win rate counts profitable closed trades; realized P&amp;L includes fees.</p>
+          <p>Open estimates use sell quotes up to 90 seconds old, before exit fees. A dash means no counted result or no fresh quote. Standing unavailable means the reward ledger could not confirm standing.</p>
         </div>
       </>}
     </section>

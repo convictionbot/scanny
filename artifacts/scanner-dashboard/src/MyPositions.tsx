@@ -279,11 +279,16 @@ export default function MyPositions({
             Finalized wallet swaps, open balances, and latest public-market
             quotes.
           </p>
-          <p className="mt-2 max-w-xl text-xs text-scanny-muted">
-            For rewards, request this verified address with <code>/wallet</code> in a private chat.
-            For Telegram, use the private link here first. Payments require separate human approval.{" "}
-            <a className="text-scanny-cyan underline" href="/rules.html#support">Wallet help</a>
-          </p>
+          <div className="mt-3 max-w-xl rounded-xl border border-scanny-border bg-scanny-surface-muted p-3 text-xs text-scanny-muted">
+            <p className="font-semibold text-scanny-text">Payout wallet verification</p>
+            <p className="mt-1">
+              {linkedWallet ? "This wallet is available for your positions. " : "Start by linking the wallet you control. "}
+              Use the same platform identity you called with; link Telegram here if needed.
+              Then request that exact verified address with <code>/wallet</code> in a private Scanny chat, even if you registered an older address.
+              Linking or requesting a wallet does not approve payment.{" "}
+              <a className="text-scanny-cyan underline" href="/rules.html#support">Wallet help</a>
+            </p>
+          </div>
           {linkedWallet && (
             <p className="mt-2 break-all font-mono text-[11px] text-scanny-faint">
               {linkedWallet}

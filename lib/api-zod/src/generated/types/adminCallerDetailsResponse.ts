@@ -7,12 +7,15 @@
  */
 import type { AdminCall } from './adminCall';
 import type { AdminCaller } from './adminCaller';
+import type { AdminCallerDetailsResponsePayoutWalletStatus } from './adminCallerDetailsResponsePayoutWalletStatus';
 import type { AdminCallerEvaluation } from './adminCallerEvaluation';
 import type { AdminCertificationAudit } from './adminCertificationAudit';
 import type { AdminScanSnapshot } from './adminScanSnapshot';
 
 export interface AdminCallerDetailsResponse {
   caller: AdminCaller;
+  /** Same-platform verified ownership for the displayed request only; not payout eligibility or approval. */
+  payoutWalletStatus?: AdminCallerDetailsResponsePayoutWalletStatus;
   evaluation: AdminCallerEvaluation;
   calls: AdminCall[];
   scans: AdminScanSnapshot[];

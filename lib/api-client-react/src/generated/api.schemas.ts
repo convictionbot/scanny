@@ -383,6 +383,10 @@ export interface AdminCaller {
 }
 
 export interface AdminCallerEvaluation {
+  /** Older calls requiring evidence review; may overlap unverified calls. */
+  legacyReviewCount?: number;
+  /** Unverified calls excluded from counted results. */
+  unverifiedCallsCount?: number;
   totalCallsCount: number;
   positiveCallsCount: number;
   hitRatePct: number;
@@ -567,6 +571,10 @@ export interface CallerPerformance {
   calls: number;
   hits: number;
   groups: number;
+  /** Older calls requiring evidence review; may overlap unverified calls. */
+  legacyReviewCount?: number;
+  /** Unverified calls excluded from counted results. */
+  unverifiedCallsCount?: number;
   trades: CallerTradeTotals | null;
 }
 
@@ -699,8 +707,24 @@ export interface AdminCertificationAudit {
   createdAt: string;
 }
 
+/**
+ * Same-platform verified ownership for the displayed request only; not payout eligibility or approval.
+ */
+export type AdminCallerDetailsResponsePayoutWalletStatus = typeof AdminCallerDetailsResponsePayoutWalletStatus[keyof typeof AdminCallerDetailsResponsePayoutWalletStatus];
+
+
+export const AdminCallerDetailsResponsePayoutWalletStatus = {
+  missing: 'missing',
+  unverified: 'unverified',
+  mismatch: 'mismatch',
+  verified: 'verified',
+  unavailable: 'unavailable',
+} as const;
+
 export interface AdminCallerDetailsResponse {
   caller: AdminCaller;
+  /** Same-platform verified ownership for the displayed request only; not payout eligibility or approval. */
+  payoutWalletStatus?: AdminCallerDetailsResponsePayoutWalletStatus;
   evaluation: AdminCallerEvaluation;
   calls: AdminCall[];
   scans: AdminScanSnapshot[];

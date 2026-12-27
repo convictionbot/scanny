@@ -7,6 +7,10 @@
  */
 
 export interface AdminCallerEvaluation {
+  /** Older calls requiring evidence review; may overlap unverified calls. */
+  legacyReviewCount?: number;
+  /** Unverified calls excluded from counted results. */
+  unverifiedCallsCount?: number;
   totalCallsCount: number;
   positiveCallsCount: number;
   hitRatePct: number;

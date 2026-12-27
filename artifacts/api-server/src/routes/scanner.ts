@@ -38,6 +38,7 @@ import {
   syncCallerEligibility,
 } from "../services/certificationEngine";
 import { notifyCallerMonetized } from "../services/certificationNotifications";
+import { getCallerPayoutWalletStatus } from "../services/callerWalletEvidence";
 import { sendManualPayoutCard } from "../services/manualPayoutCardNotifications";
 import { recordOperationSignal } from "../services/operationsHealth";
 
@@ -159,7 +160,7 @@ router.get("/callers/:id", requireAdminRole("team"), async (req, res, next) => {
       ({ triggeredVaultBuy: _legacyBuyFlag, ...call }) => call,
     );
     const evaluation = evaluateCallerCertification(calls);
-    res.json({ caller, evaluation, calls: safeCalls, auditLog });
+    res.json({ caller, payoutWalletStatus: await getCallerPayoutWalletStatus(caller), evaluation, calls: safeCalls, auditLog });
   } catch (err) {
     next(err);
   }
