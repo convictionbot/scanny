@@ -1,5 +1,7 @@
 export interface CallerRecord {
   id: number;
+  callerId?: number;
+  guildId?: string;
   discordUserId: string;
   username: string;
   displayName: string;
@@ -54,6 +56,7 @@ export interface CalloutFeedEntry {
   netReturnPct: number | null;
   calledAt: string;
   caller: {
+    profileId?: number | null;
     username: string;
     displayName: string;
     certificationStatus: CallerRecord["certificationStatus"];
