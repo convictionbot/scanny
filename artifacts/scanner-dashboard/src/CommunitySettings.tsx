@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Check,
   Copy,
+  ExternalLink,
   Link2,
   LoaderCircle,
   RefreshCw,
@@ -13,6 +14,7 @@ import type { CommunityFeatureKey, DashboardCommunity } from "./types";
 
 type Props = { onManageServers?: () => void };
 type LinkCode = { command: string; expiresAt: string; botTag: string | null };
+type TelegramBot = { connected: boolean; botTag: string | null };
 type Filter = "all" | "discord" | "telegram";
 
 const FEATURES: Array<{
@@ -58,7 +60,8 @@ export default function CommunitySettings({ onManageServers }: Props) {
   const [communities, setCommunities] = useState<DashboardCommunity[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
   const [loading, setLoading] = useState(true);
-  const [canLinkTelegram, setCanLinkTelegram] = useState(false);
+  const [canLinkTelegram, setCanLinkTelegram] = useState<boolean | null>(null);
+  const [telegramBot, setTelegramBot] = useState<TelegramBot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState("");
   const [linkCode, setLinkCode] = useState<LinkCode | null>(null);
@@ -66,13 +69,16 @@ export default function CommunitySettings({ onManageServers }: Props) {
 
   async function load() {
     setLoading(true);
+    setTelegramBot(null);
     try {
       const payload = await api<{
         communities: DashboardCommunity[];
         canLinkTelegram: boolean;
+        telegramBot?: TelegramBot;
       }>("/api/dashboard/communities");
       setCommunities(payload.communities ?? []);
-      setCanLinkTelegram(payload.canLinkTelegram);
+      setCanLinkTelegram(payload.canLinkTelegram ?? null);
+      setTelegramBot(payload.telegramBot ?? null);
       setError(null);
     } catch (requestError) {
       setError(
@@ -196,6 +202,16 @@ export default function CommunitySettings({ onManageServers }: Props) {
   const visible = communities.filter(
     (community) => filter === "all" || community.platform === filter,
   );
+  const botName = typeof telegramBot?.botTag === "string"
+    ? telegramBot.botTag.match(/^@?([a-z][a-z0-9_]{1,28}bot)$/i)?.[1]
+    : undefined;
+  const botStatus = loading
+    ? "Checking Telegram bot…"
+    : telegramBot?.connected === false
+      ? "Telegram bot offline"
+      : telegramBot?.connected === true && botName
+        ? `@${botName} · Online`
+        : "Telegram bot status unavailable";
   return (
     <section className="mt-6 space-y-5" data-testid="community-settings">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -220,7 +236,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
           {onManageServers && (
             <button className="scanny-btn min-h-11" onClick={onManageServers}>
               <Server className="h-4 w-4" />
-              Install Scanny
+              Add to Discord
             </button>
           )}
         </div>
@@ -235,37 +251,56 @@ export default function CommunitySettings({ onManageServers }: Props) {
         </div>
       )}
 
-      {canLinkTelegram && (
+      {canLinkTelegram !== false && (
         <section className="scanny-panel rounded-2xl p-5 sm:p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-scanny-cyan/20 bg-scanny-cyan/10 text-scanny-cyan">
                 <Link2 className="h-4 w-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="scanny-display text-lg font-semibold text-white">
                   Connect Telegram
                 </h2>
+                <p role="status" className="mt-1 break-all text-sm text-scanny-cyan">
+                  {botStatus}
+                </p>
                 <p className="mt-1 max-w-2xl text-sm leading-6 text-scanny-muted">
-                  Generate a one-time code, then post{" "}
+                  Add Scanny to your group or channel first. Generate a one-time code, then post{" "}
                   <span className="font-mono text-scanny-text">/link CODE</span>{" "}
                   in the target group or channel as an admin. Codes expire after
                   ten minutes.
                 </p>
               </div>
             </div>
-            <button
-              className="scanny-btn scanny-btn-primary min-h-11 shrink-0"
-              onClick={() => void createLinkCode()}
-              disabled={busyKey === "link-code"}
-            >
-              {busyKey === "link-code" ? (
-                <LoaderCircle className="h-4 w-4 animate-spin" />
-              ) : (
-                <Link2 className="h-4 w-4" />
-              )}
-              Generate link code
-            </button>
+            {canLinkTelegram && (
+              <div className="flex shrink-0 flex-col gap-2">
+                {telegramBot?.connected === true && botName && (
+                  <a
+                    className="scanny-btn scanny-btn-primary min-h-11"
+                    href={`https://t.me/${botName}?startgroup=true`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="link-telegram-community"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    Add to Telegram
+                  </a>
+                )}
+                <button
+                  className="scanny-btn min-h-11"
+                  onClick={() => void createLinkCode()}
+                  disabled={busyKey === "link-code"}
+                >
+                  {busyKey === "link-code" ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Link2 className="h-4 w-4" />
+                  )}
+                  Generate link code
+                </button>
+              </div>
+            )}
           </div>
           {linkCode && (
             <div className="mt-5 flex flex-col gap-3 rounded-xl border border-scanny-accent/25 bg-scanny-accent/5 p-4 sm:flex-row sm:items-center sm:justify-between">
