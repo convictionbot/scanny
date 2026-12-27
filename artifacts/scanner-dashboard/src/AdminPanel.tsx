@@ -1,3 +1,4 @@
+import CallerDirectorySearch from "./CallerDirectorySearch";
 import { manualActionScope, scopedManualActions } from "./callerProfileLinks";
 import { peakText, verifiedPeak } from "./callOutcomes";
 import { countedPct, countedPeak, EvidenceReviewNotice, PayoutWalletEvidence } from "./CallerEvidence";
@@ -150,7 +151,7 @@ function SectionHeading({
   );
 }
 
-export default function AdminPanel({ initialProfileId = null, onProfileSelect }: { initialProfileId?: number | null; onProfileSelect?: (id: number) => void }) {
+export default function AdminPanel({ initialProfileId = null, onProfileSelect, callerSearch = "", setCallerSearch = () => {} }: { initialProfileId?: number | null; onProfileSelect?: (id: number) => void; callerSearch?: string; setCallerSearch?: (value: string) => void }) {
   const queryClient = useQueryClient();
   const [adminView, setAdminView] = useState<"callers" | "operations">("callers");
   const [selectedId, setSelectedId] = useState<number | null>(initialProfileId);
@@ -216,6 +217,11 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect }:
       retry: false,
     },
   });
+  useEffect(() => {
+    if (!isAuthenticated || !initialProfileId || details.isError || details.data?.caller.id !== initialProfileId) return;
+    const frame = window.requestAnimationFrame(() => document.getElementById("caller-profile-detail")?.scrollIntoView({block: "start", behavior:"auto"}));
+    return () => window.cancelAnimationFrame(frame);
+  }, [isAuthenticated, initialProfileId, details.isError, details.data?.caller.id]);
   const actionScope = details.isError ? null : manualActionScope(details.data, activeId);
   const actionCallerId = actionScope?.callerId;
   const manualActions = useGetAdminManualActions(
@@ -593,6 +599,8 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect }:
         />
       ) : (
       <>
+      <CallerDirectorySearch entries={callers.isError ? [] : callers.data?.entries ?? []} query={callerSearch} setQuery={setCallerSearch}
+        loading={callers.isLoading} error={callers.isError} refreshing={callers.isFetching} onRetry={() => void callers.refetch()} />
       {certificationFeedback && (
         <div
           role="status"
@@ -946,7 +954,11 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect }:
               </div>
             ) : (
               <>
-                <div className={`${panel} p-4 sm:p-5`}>
+                <div id="caller-profile-detail" className={`${panel} scroll-mt-4 p-4 sm:p-5`}>
+                  {callerSearch.trim() && <button type="button" className="scanny-btn mb-3 min-h-10" onClick={() => {
+                    document.getElementById("caller-directory-search")?.scrollIntoView({block: "start", behavior:"auto"});
+                    document.getElementById("caller-directory-query")?.focus({preventScroll:true});
+                  }}>Back to caller search</button>}
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="flex min-w-0 items-center gap-3">
                       {data.caller.avatarUrl ? (
