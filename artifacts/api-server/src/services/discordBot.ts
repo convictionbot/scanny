@@ -1,7 +1,9 @@
-import { syncDiscordCommandMenu } from "./discordCommandMenu";
+import { discordHelpMessage, readDiscordCommandMenu, syncDiscordCommandMenu } from "./discordCommandMenu";
 import { invalidEntry } from "./entryReview";
 import {
   ActionRowBuilder,
+  ApplicationIntegrationType,
+  InteractionContextType,
   ButtonBuilder,
   ButtonStyle,
   Client,
@@ -1772,8 +1774,16 @@ export function createDiscordScanActionRows(
   return [actionRow];
 }
 
+function standardCommand() {
+  // Support server installs and personal installs in bot DMs. A private
+  // channel with other people is not a private conversation with the bot.
+  return new SlashCommandBuilder()
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
+    .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM);
+}
+
 export const SLASH_COMMANDS = [
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("display")
     .setDescription("Choose scan fields for your DMs or a server you own")
     .addStringOption((opt) =>
@@ -1782,13 +1792,13 @@ export const SLASH_COMMANDS = [
         { name: "This server (owner only)", value: "server" },
       ),
     ),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("scan")
     .setDescription("Scan a token; counts as caller activity unless dismissed")
     .addStringOption((opt) =>
       opt.setName("mint").setDescription("Solana token mint address").setRequired(true),
     ),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("pnl")
     .setDescription("Show live coin PnL attributed to the first caller")
     .addStringOption((opt) =>
@@ -1797,25 +1807,25 @@ export const SLASH_COMMANDS = [
         .setDescription("Solana mint address (optional)")
         .setRequired(false),
     ),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("status")
     .setDescription("Check caller status; hits require a 1.5x peak"),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("callstatus")
     .setDescription("Privately see your last 10 calls, win rate and monetization eligibility"),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("wallet")
     .setDescription("Privately set or check your payout wallet")
     .addStringOption((opt) =>
       opt.setName("address").setDescription("Solana wallet address"),
     ),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("treasury")
     .setDescription("Open treasury on Solscan"),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("help")
     .setDescription("Show all available bot commands"),
-  new SlashCommandBuilder()
+  standardCommand()
     .setName("commands")
     .setDescription("List all available bot commands"),
   TICKET_PANEL_COMMAND,
@@ -2043,6 +2053,35 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
     });
     activeDiscordClient = client;
 
+    const rest = new REST({ version: "10" }).setToken(token);
+    const definitions = SLASH_COMMANDS.map(command => command.toJSON());
+    let commandIds = new Map<string, string>();
+    let checking = false;
+    let lastCheck: number | undefined;
+    async function checkCommands(applicationId: string, startup: boolean) {
+      // Early guild events must never preempt the startup write.
+      if (!startup && (lastCheck === undefined || checking || Date.now() - lastCheck < 60_000)) return;
+      checking = true;
+      lastCheck = Date.now();
+      try {
+        const check = startup ? syncDiscordCommandMenu : readDiscordCommandMenu;
+        const { ids, ...menu } = await check(rest, applicationId, definitions);
+        commandIds = ids;
+        if (menu.missing.length || menu.mismatched.length) {
+          logger.warn(menu, "Discord slash command verification incomplete");
+          recordOperationSignal("discord", false, "Discord slash command verification incomplete.");
+        } else {
+          logger.info(menu, "Verified Discord slash commands");
+        }
+      } catch (error) {
+        const status = (error as { status?: unknown } | null)?.status;
+        logger.error({ status: typeof status === "number" ? status : undefined }, "Could not verify Discord slash commands");
+        recordOperationSignal("discord", false, "Discord slash command sync failed.");
+      } finally {
+        checking = false;
+      }
+    }
+
     client.once("ready", async (readyClient) => {
       botStatus = {
         connected: true,
@@ -2060,21 +2099,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
         "Discord bot connected",
       );
 
-      try {
-        const rest = new REST({ version: "10" }).setToken(token);
-        const menu = await syncDiscordCommandMenu(
-          rest, readyClient.user.id, SLASH_COMMANDS.map((command) => command.toJSON()),
-        );
-        if (menu.missing.length) {
-          logger.warn(menu, "Discord slash command verification incomplete");
-          recordOperationSignal("discord", false, "Discord slash command verification incomplete.");
-        } else {
-          logger.info(menu, "Verified Discord slash commands");
-        }
-      } catch {
-        logger.error("Could not register and verify Discord slash commands");
-        recordOperationSignal("discord", false, "Discord slash command sync failed.");
-      }
+      await checkCommands(readyClient.user.id, true);
 
       // /ticket is per server: only where a ticket category exists.
       const ticketGuilds = await syncTicketCommands(
@@ -2104,6 +2129,8 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
         logger.warn({ err }, "Could not refresh Discord server ownership"));
     });
     client.on("guildCreate", () => {
+      logger.info({ guilds: client.guilds.cache.size }, "Discord server joined");
+      if (client.isReady()) void checkCommands(client.user.id, false);
       void refreshInstalledGuilds(client).catch((err) =>
         logger.warn({ err }, "Could not refresh installed Discord servers"),
       );
@@ -2154,11 +2181,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
       if ((mention && mention[1] === client.user?.id) || (dm && /^[!/]?(?:help|commands|start)$/i.test(input))) {
         // A plain response needs no embed permissions. Never treat help as a
         // token scan, and do not repeat the incoming text or ping the sender.
-        const content = [
-          `**${SCANNY_HELP_TITLE}**`,
-          ...buildHelpEmbedFields().map(field => `**${field.name}**\n${field.value}`),
-          "Missing slash commands? Ask a server admin to check Scanny under Integrations and your channel’s Use Application Commands permission.",
-        ].join("\n\n");
+        const content = discordHelpMessage(commandIds);
         try {
           await message.reply({ content, allowedMentions: { parse: [], repliedUser: false } });
         } catch {
@@ -2343,6 +2366,15 @@ async function handleSlashInteraction(
   interaction: ChatInputCommandInteraction,
 ) {
   const cmd = interaction.commandName;
+  // A personal installation alone cannot authorize access to server records.
+  if (interaction.guildId && interaction.authorizingIntegrationOwners.guildId !== interaction.guildId
+      && !["help", "commands", "treasury"].includes(cmd)) {
+    await interaction.reply({
+      content: "Use this command in a direct message with Scanny or in a server where Scanny is installed.",
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
   if (cmd === TICKET_PANEL_COMMAND_NAME) {
     await handleTicketPanelCommand(interaction);
     return;

@@ -1,4 +1,11 @@
-import { ApplicationCommandType, Routes, type REST, type RESTPostAPIChatInputApplicationCommandsJSONBody } from "discord.js";
+import {
+  ApplicationCommandType,
+  chatInputApplicationCommandMention,
+  Routes,
+  type REST,
+  type RESTPostAPIChatInputApplicationCommandsJSONBody,
+} from "discord.js";
+import { buildHelpEmbedFields, SCANNY_HELP_TITLE } from "./botPresentation";
 
 function transient(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -21,33 +28,76 @@ async function retryOnce<T>(run: () => Promise<T>, incomplete?: (value: T) => bo
   return run();
 }
 
+type Definition = RESTPostAPIChatInputApplicationCommandsJSONBody;
+
+function matchesContexts(actual: unknown, expected: readonly number[] | undefined): boolean {
+  return Array.isArray(actual) && !!expected && actual.length === expected.length
+    && expected.every(value => actual.includes(value));
+}
+
+// This is the global catalog. A healthy catalog does not imply that Discord
+// permits any given member to invoke a command in a particular channel.
+export async function readDiscordCommandMenu(
+  rest: Pick<REST, "get">,
+  applicationId: string,
+  commands: readonly Definition[],
+) {
+  return retryOnce(async () => {
+    const response = await rest.get(Routes.applicationCommands(applicationId));
+    const items = Array.isArray(response) ? response : [];
+    const verified: string[] = [];
+    const missing: string[] = [];
+    const mismatched: string[] = [];
+    const ids = new Map<string, string>();
+    for (const command of commands) {
+      const { name } = command;
+      const item = items.find(row => row?.name === name && row.type === ApplicationCommandType.ChatInput);
+      if (!item) {
+        missing.push(name);
+      } else if (item.application_id !== applicationId || item.guild_id != null ||
+          typeof item.id !== "string" || !/^\d{17,20}$/.test(item.id) ||
+          !matchesContexts(item.integration_types, command.integration_types) ||
+          !matchesContexts(item.contexts, command.contexts) ||
+          (item.default_member_permissions ?? null) !== (command.default_member_permissions ?? null)) {
+        mismatched.push(name);
+      } else {
+        verified.push(name);
+        ids.set(name, item.id);
+      }
+    }
+    return { verified, missing, mismatched, ids };
+  }, result => result.missing.length > 0 || result.mismatched.length > 0);
+}
+
 export async function syncDiscordCommandMenu(
   rest: Pick<REST, "get" | "put">,
   applicationId: string,
-  commands: readonly RESTPostAPIChatInputApplicationCommandsJSONBody[],
-): Promise<{ verified: string[]; missing: string[] }> {
+  commands: readonly Definition[],
+) {
   const names = commands.map(command => command.name);
   if (!names.length || new Set(names).size !== names.length) {
     throw new Error("Expected a nonempty list of unique Discord slash commands");
   }
+  // Update options and contexts even if Discord already knows each name.
+  await retryOnce(() => rest.put(Routes.applicationCommands(applicationId), { body: commands }));
+  return readDiscordCommandMenu(rest, applicationId, commands);
+}
 
-  // Always publish the full definitions so changes to options, descriptions
-  // and contexts reach Discord even if the command names stayed the same.
-  const route = Routes.applicationCommands(applicationId);
-  await retryOnce(() => rest.put(route, { body: commands }));
-  return retryOnce(async () => {
-    const response = await rest.get(route);
-    const registered = new Set<string>();
-    if (Array.isArray(response)) {
-      for (const item of response) {
-        if (typeof item?.name === "string" && (item.type === undefined || item.type === ApplicationCommandType.ChatInput)) {
-          registered.add(item.name);
-        }
-      }
-    }
-    return {
-      verified: names.filter(name => registered.has(name)),
-      missing: names.filter(name => !registered.has(name)),
-    };
-  }, result => result.missing.length > 0);
+export function discordHelpMessage(ids: ReadonlyMap<string, string>): string {
+  // Native mentions open the real command with Discord's access checks intact.
+  // Keep the plain command and its arguments if verification is unavailable.
+  const fields = buildHelpEmbedFields().map(({ name, value }) => {
+    const linked = value.replace(/`\/([a-z]+)([^`]*)`/g, (original, command, args) => {
+      const id = ids.get(command);
+      if (!id) return original;
+      const hint = args.trim() ? ` \`${args.trim()}\`` : "";
+      return chatInputApplicationCommandMention(command, id) + hint;
+    });
+    return `**${name}**\n${linked}`;
+  });
+  return [
+    `**${SCANNY_HELP_TITLE}**`,
+    ...fields,
+    "You can also open the App Launcher beside the chat box and select Scanny.",
+  ].join("\n\n");
 }
