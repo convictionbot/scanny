@@ -1,3 +1,5 @@
+import { summarizeGuild } from "./callOutcomes";
+import type { LeaderboardEntry } from "./types";
 import { useCallback, useEffect, useState } from "react";
 import { Check, Globe2, LoaderCircle, Plus, Server, Trash2, Users } from "lucide-react";
 
@@ -16,62 +18,31 @@ interface GuildsResponse {
   joined: GuildEntry[];
 }
 
-interface EntryRow {
-  caller: { displayName: string; username: string; certificationStatus: string };
-  totalCalls: number;
-  hitRatePct: number;
-  aggregateReturnPct: number;
-  bestAthMultiplier: number;
-}
-
-interface Summary {
-  calls: number;
-  hitRatePct: number;
-  aggregateReturnPct: number;
-  bestAth: number;
-  callers: number;
-}
-
-function summarize(entries: EntryRow[]): Summary {
-  const calls = entries.reduce((total, entry) => total + entry.totalCalls, 0);
-  const callers = entries.length;
-  const hitRatePct = callers
-    ? entries.reduce((total, entry) => total + entry.hitRatePct, 0) / callers
-    : 0;
-  const aggregateReturnPct = entries.reduce(
-    (total, entry) => total + entry.aggregateReturnPct,
-    0,
-  );
-  const bestAth = entries.reduce(
-    (best, entry) => Math.max(best, entry.bestAthMultiplier),
-    0,
-  );
-  return { calls, hitRatePct, aggregateReturnPct, bestAth, callers };
-}
+type Summary = ReturnType<typeof summarizeGuild>;
 
 function SummaryRow({ label, summary }: { label: string; summary: Summary }) {
   return (
     <div className="scanny-panel rounded-xl p-4">
-      <p className="text-[10px] uppercase tracking-[0.18em] text-scanny-faint">{label}</p>
+      <p className="text-[11px] uppercase tracking-[0.18em] text-scanny-faint">{label}</p>
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div>
-          <p className="text-xs text-scanny-muted">Callers</p>
+          <p className="text-xs text-scanny-muted">Caller profiles</p>
           <p className="font-mono text-lg font-bold text-scanny-text">{summary.callers}</p>
         </div>
         <div>
-          <p className="text-xs text-scanny-muted">Calls</p>
+          <p className="text-xs text-scanny-muted">Counted calls</p>
           <p className="font-mono text-lg font-bold text-scanny-text">{summary.calls}</p>
         </div>
         <div>
-          <p className="text-xs text-scanny-muted">Hit rate ≥1.5×</p>
+          <p className="text-xs text-scanny-muted">Hit rate · 1.5× in 24h</p>
           <p className="font-mono text-lg font-bold text-scanny-accent">
-            {summary.hitRatePct.toFixed(1)}%
+            {summary.hitRatePct === null ? "—" : `${summary.hitRatePct.toFixed(1)}%`}
           </p>
         </div>
         <div>
-          <p className="text-xs text-scanny-muted">Best ATH</p>
+          <p className="text-xs text-scanny-muted">Best 24h peak</p>
           <p className="font-mono text-lg font-bold text-scanny-cyan">
-            {summary.bestAth.toFixed(2)}×
+            {summary.calls ? `${summary.bestAth.toFixed(2)}×` : "—"}
           </p>
         </div>
       </div>
@@ -194,8 +165,8 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
       try {
         const response = await fetch("/api/callers/leaderboard?timeframe=all&sortBy=hitRate");
         if (!response.ok) return;
-        const payload = (await response.json()) as { entries?: EntryRow[] };
-        setGlobalStats(summarize(payload.entries ?? []));
+        const payload = (await response.json()) as { entries?: LeaderboardEntry[] };
+        setGlobalStats(summarizeGuild(payload.entries ?? []));
       } catch {
         /* stats are best-effort */
       }
@@ -210,10 +181,10 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
           `/api/callers/leaderboard?timeframe=all&sortBy=hitRate&guildId=${encodeURIComponent(selectedGuildId)}`,
         );
         if (!response.ok) return;
-        const payload = (await response.json()) as { entries?: EntryRow[] };
+        const payload = (await response.json()) as { entries?: LeaderboardEntry[] };
         setGuildStats((current) => ({
           ...current,
-          [selectedGuildId]: summarize(payload.entries ?? []),
+          [selectedGuildId]: summarizeGuild(payload.entries ?? []),
         }));
       } catch {
         /* stats are best-effort */
@@ -357,7 +328,7 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
           {role === "team" && globalStats && (
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-scanny-muted">
-                <Globe2 className="h-3.5 w-3.5" /> Your statistics — all servers
+                <Globe2 className="h-3.5 w-3.5" /> All servers
               </h3>
               <SummaryRow label="Global" summary={globalStats} />
             </div>

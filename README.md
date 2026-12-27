@@ -10,12 +10,14 @@
 
 Scanny turns contract-address callouts into trackable events. It combines token market data and risk indicators with caller histories, performance metrics and shareable cards.
 
-- **Scan:** Review Solana tokens from Discord or Telegram.
+- **Scan:** Preview Solana tokens in Discord or Telegram. Only the original sender can press **Submit** to record a call at a fresh entry. Wait 120 seconds between submissions across groups and verified linked accounts. Refresh updates the display without creating a call.
 - **Track:** Follow callout activity, caller performance and market-cap peaks.
 - **Share:** Generate PnL cards and earnings cards from recorded results.
 - **Recognize:** Review qualifying callers for the Scanny rewards program.
 
-The documented standard eligibility gate is at least 10 recorded calls and a 60% hit rate, where a hit is a market-cap peak of at least 1.5× from entry. Certification is reviewed by an administrator; exceptions may apply. Scanny does not execute token purchases, and eligibility does not guarantee payment.
+The standard gate is 10 counted calls and a 60% hit rate in a group. A hit requires a verified market-cap peak of at least 1.5× the entry within 24 hours. Pending and unverified results stay outside the rate. Certification can be automatic or reviewed by staff. A peak is a scanner observation. It does not establish a realized profit or guarantee payment.
+
+Register a payout address privately with `/wallet` and verify that wallet for the same platform identity through the dashboard. Telegram users can link through the private Positions flow. Matching typed addresses never merge accounts. Payouts require separate review.
 
 ## Repository map
 

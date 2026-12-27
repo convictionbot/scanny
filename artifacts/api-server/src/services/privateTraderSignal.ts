@@ -1,12 +1,11 @@
-import { CALL_WINDOW_MS } from "./certificationEngine";
-import { inPriorCallWindow, isPriorCheckpoint } from "./priorCallEvidence";
+import { priorCallEvidence, HIT_THRESHOLD_MULTIPLIER, type PriorCall } from "./priorCallEvidence";
 import { invalidEntry } from "./entryReview";
 /** Read-only Scanny decision snapshot delivered to an independently operated private service. */
 import { createHmac } from "node:crypto";
 import { and, asc, eq, gt, gte, inArray, isNotNull, lt, lte, not } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { callOutcomeSnapshotsTable, callPeakObservationsTable, callsTable, callThesesTable,
-  privateTraderSignalOutboxTable, type Call, type CallOutcomeSnapshot } from "@workspace/db/schema";
+  privateTraderSignalOutboxTable, type Call, type CallOutcomeSnapshot, type CallPeakObservation } from "@workspace/db/schema";
 import type { GroupCaller } from "./callerGroupService";
 import type { LiveTokenAnalytics } from "./solanaScanner";
 import { getSmartMoneyConfluence, getConfiguredSmartMoneyWallets } from "./smartMoneyWatcher";
@@ -23,34 +22,35 @@ export interface PriorCallerStats {
 
 export function calculatePriorCallerStats(input: {
   at: Date;
-  history: Array<Pick<Call, "id" | "calledAt" | "mint"> & { entryPriceUsd?: number }>;
-  snapshots: Array<Pick<CallOutcomeSnapshot,
-    "callId" | "mint" | "targetAt" | "capturedAt" | "pairDead" | "athMultipleSoFar">>;
-  peaks?: Array<{ callId: number; observedAt: Date; athMultiplier: number }>;
+  history: PriorCall[];
+  snapshots: CallOutcomeSnapshot[];
+  peaks?: CallPeakObservation[];
   multiCallerCount1h: number;
 }): PriorCallerStats {
   const atMs = input.at.getTime();
   const recentMs = atMs - 7 * 86400_000;
   const latestAth = new Map<number, number>();
-  const priced = new Set<number>();
-  const calls = new Map(input.history.map(call => [call.id, call]));
-  for (const snap of input.snapshots) {
-    const call = calls.get(snap.callId);
-    if (!call || !isPriorCheckpoint(call, snap, atMs)) continue;
-    priced.add(snap.callId);
-    latestAth.set(snap.callId, Math.max(latestAth.get(snap.callId) ?? 1, snap.athMultipleSoFar ?? 1));
+  function byCall<T extends { callId: number }>(rows: T[]) {
+    const grouped = new Map<number, T[]>();
+    for (const row of rows) {
+      const group = grouped.get(row.callId) ?? [];
+      group.push(row);
+      grouped.set(row.callId, group);
+    }
+    return grouped;
   }
-  for (const peak of input.peaks ?? []) {
-    const call = calls.get(peak.callId);
-    if (!call || !inPriorCallWindow(call, peak.observedAt, atMs)) continue;
-    latestAth.set(peak.callId, Math.max(latestAth.get(peak.callId) ?? 1, peak.athMultiplier));
-  }
-  const previous = input.history.filter((call) =>
-    call.calledAt.getTime() < atMs && (call.entryPriceUsd === undefined || call.entryPriceUsd > 0) &&
-    (atMs - call.calledAt.getTime() < CALL_WINDOW_MS || priced.has(call.id) || (latestAth.get(call.id) ?? 1) >= 1.5));
-  const hits = previous.filter((call) => (latestAth.get(call.id) ?? 1) >= 1.5).length;
+  const snapshots = byCall(input.snapshots);
+  const peaks = byCall(input.peaks ?? []);
+  const previous = input.history.filter(call => {
+    if (+call.calledAt >= atMs) return false;
+    const evidence = priorCallEvidence(call, snapshots.get(call.id) ?? [], peaks.get(call.id) ?? [], atMs);
+    if (!evidence) return false;
+    latestAth.set(call.id, evidence.best);
+    return true;
+  });
+  const hits = previous.filter((call) => (latestAth.get(call.id) ?? 1) >= HIT_THRESHOLD_MULTIPLIER).length;
   const recent = previous.filter((call) => call.calledAt.getTime() >= recentMs);
-  const recentHits = recent.filter((call) => (latestAth.get(call.id) ?? 1) >= 1.5).length;
+  const recentHits = recent.filter((call) => (latestAth.get(call.id) ?? 1) >= HIT_THRESHOLD_MULTIPLIER).length;
   return {
     priorCalls: previous.length,
     priorHits: hits,
@@ -63,26 +63,22 @@ export function calculatePriorCallerStats(input: {
   };
 }
 
-export async function loadPriorCallerStats(call: Call): Promise<PriorCallerStats> {
-  const history = await db.select({ id: callsTable.id, mint: callsTable.mint,
-    calledAt: callsTable.calledAt, entryPriceUsd: callsTable.entryPriceUsd })
+export async function loadPriorCallerStats(call: Call, reader: Pick<typeof db, "select"> = db): Promise<PriorCallerStats> {
+  const history = await reader.select({ id: callsTable.id, mint: callsTable.mint,
+    calledAt: callsTable.calledAt, entryPriceUsd: callsTable.entryPriceUsd, entryMarketCapUsd: callsTable.entryMarketCapUsd })
     .from(callsTable)
     .where(and(eq(callsTable.callerId, call.callerId), eq(callsTable.guildId, call.guildId), lt(callsTable.calledAt, call.calledAt), not(invalidEntry)));
   const [snapshots, peaks] = history.length
     ? await Promise.all([
-      db.select({ callId: callOutcomeSnapshotsTable.callId, capturedAt: callOutcomeSnapshotsTable.capturedAt,
-        mint: callOutcomeSnapshotsTable.mint, targetAt: callOutcomeSnapshotsTable.targetAt,
-        pairDead: callOutcomeSnapshotsTable.pairDead, athMultipleSoFar: callOutcomeSnapshotsTable.athMultipleSoFar })
-      .from(callOutcomeSnapshotsTable)
+      reader.select().from(callOutcomeSnapshotsTable)
       .where(and(inArray(callOutcomeSnapshotsTable.callId, history.map((item) => item.id)), lte(callOutcomeSnapshotsTable.capturedAt, call.calledAt),
         gt(callOutcomeSnapshotsTable.priceUsd, 0), gt(callOutcomeSnapshotsTable.liquidityUsd, 0),
         isNotNull(callOutcomeSnapshotsTable.returnMultiple), eq(callOutcomeSnapshotsTable.pairDead, false))),
-      db.select({ callId: callPeakObservationsTable.callId, observedAt: callPeakObservationsTable.observedAt,
-        athMultiplier: callPeakObservationsTable.athMultiplier }).from(callPeakObservationsTable)
+      reader.select().from(callPeakObservationsTable)
         .where(and(inArray(callPeakObservationsTable.callId, history.map((item) => item.id)),
           lte(callPeakObservationsTable.observedAt, call.calledAt))),
     ]) : [[], []];
-  const sameMint = await db.select({ callerId: callsTable.callerId }).from(callsTable)
+  const sameMint = await reader.select({ callerId: callsTable.callerId }).from(callsTable)
     .where(and(eq(callsTable.mint, call.mint), gte(callsTable.calledAt, new Date(call.calledAt.getTime() - 3600_000)),
       lt(callsTable.calledAt, call.calledAt)));
   return calculatePriorCallerStats({ at: call.calledAt, history, snapshots, peaks,
@@ -130,7 +126,10 @@ export function buildPrivateTraderSignal(input: {
       },
     },
     thesisText: input.thesisText,
-    caller: { certifiedAtCall: caller.certificationStatus === "certified", ...stats },
+    // Current certification cannot retroactively qualify a quote requested
+    // before a promotion or reinstatement. Never infer a missing grant time.
+    caller: { ...stats, certifiedAtCall: caller.certificationStatus === "certified" &&
+      caller.certifiedAt != null && caller.certifiedAt.getTime() <= call.calledAt.getTime() },
     smartMoney: input.smartMoney ?? { walletsInMint5m: null, walletsInMint1h: null, netSol1h: null },
   };
 }
@@ -162,35 +161,73 @@ export async function postPrivateTraderSignal(signal: ReturnType<typeof buildPri
   } catch { return false; }
 }
 
-export async function sendNewCallPrivateSignal(call: Call, caller: GroupCaller, scan: LiveTokenAnalytics): Promise<boolean> {
+// v1 consumers measure execution age from calledAt. Anchor that field and
+// all prior features to the selected provider request, not response completion,
+// the end of a lock wait, or the time of a delivery retry.
+const SIGNAL_WINDOW_MS = 10_000;
+function freshQuote(requestedAtMs: number): boolean {
+  const age = Date.now() - requestedAtMs;
+  return age >= 0 && age <= SIGNAL_WINDOW_MS;
+}
+
+// Prepare and persist exactly one event alongside the submitted call. Never
+// issue a network request until the transaction has successfully committed.
+export async function enqueuePrivateTraderSignal(
+  tx: Pick<typeof db, "insert" | "select" | "delete">,
+  call: Call,
+  caller: GroupCaller,
+  scan: LiveTokenAnalytics,
+): Promise<boolean> {
   if (!process.env["PRIVATE_TRADER_WEBHOOK_URL"]) return false;
+  const requested = scan.quoteRequestedAtMs;
+  if (requested === undefined || !Number.isSafeInteger(requested) ||
+      requested > call.calledAt.getTime() || !freshQuote(requested)) return false;
+  // Preserve the durable call and cooldown timestamps, even for slow quotes.
+  const decision = { ...call, calledAt: new Date(requested) };
   const [stats, theses, smartMoney] = await Promise.all([
-    loadPriorCallerStats(call),
-    db.select({ thesis: callThesesTable.thesis }).from(callThesesTable)
-      .where(and(eq(callThesesTable.callId, call.id), lte(callThesesTable.createdAt, call.calledAt))).limit(1),
-    getConfiguredSmartMoneyWallets().length ? getSmartMoneyConfluence(call.mint, call.calledAt) : Promise.resolve(undefined),
+    loadPriorCallerStats(decision, tx),
+    tx.select({ thesis: callThesesTable.thesis }).from(callThesesTable)
+      .where(and(eq(callThesesTable.callId, call.id), lte(callThesesTable.createdAt, decision.calledAt))).limit(1),
+    getConfiguredSmartMoneyWallets().length ? getSmartMoneyConfluence(call.mint, decision.calledAt, tx) : Promise.resolve(undefined),
   ]);
-  const payload = buildPrivateTraderSignal({ call, caller, scan, stats,
+  const payload = buildPrivateTraderSignal({ call: decision, caller, scan, stats,
     thesisText: theses[0]?.thesis ?? null, smartMoney });
-  await db.insert(privateTraderSignalOutboxTable).values({ callId: call.id, payload })
-    .onConflictDoNothing();
-  void deliverPrivateTraderOutboxCall(call.id).catch(() => {});
+  if (!freshQuote(requested)) return false;
+  const [inserted] = await tx.insert(privateTraderSignalOutboxTable).values({ callId: call.id, payload })
+    .onConflictDoNothing().returning({ callId: privateTraderSignalOutboxTable.callId });
+  if (!inserted) return false;
+  // INSERT itself can block. Undo only our still-uncommitted insert, never
+  // a conflicting event or the caller's durable submission.
+  if (!freshQuote(requested)) {
+    await tx.delete(privateTraderSignalOutboxTable).where(eq(privateTraderSignalOutboxTable.callId, inserted.callId));
+    return false;
+  }
   return true;
 }
 
-async function deliverPrivateTraderOutboxCall(callId: number): Promise<boolean> {
-  const [row] = await db.select().from(privateTraderSignalOutboxTable)
-    .where(eq(privateTraderSignalOutboxTable.callId, callId)).limit(1);
-  if (!row || row.status === "sent") return false;
+export async function deliverPrivateTraderOutboxCall(callId: number, now = new Date()): Promise<boolean> {
+  // Lease the row before sending. An immediate delivery and the background
+  // poller can race. A crashed process leaves the same call ID retryable.
+  const leaseUntil = new Date(Math.max(now.getTime(), Date.now()) + 30_000);
+  const [row] = await db.update(privateTraderSignalOutboxTable)
+    .set({ nextAttemptAt: leaseUntil })
+    .where(and(eq(privateTraderSignalOutboxTable.callId, callId),
+      eq(privateTraderSignalOutboxTable.status, "pending"),
+      lte(privateTraderSignalOutboxTable.nextAttemptAt, now)))
+    .returning();
+  if (!row) return false;
+  const ownsLease = and(eq(privateTraderSignalOutboxTable.callId, callId),
+    eq(privateTraderSignalOutboxTable.status, "pending"),
+    eq(privateTraderSignalOutboxTable.nextAttemptAt, leaseUntil));
   const delivered = await postPrivateTraderSignal(row.payload as ReturnType<typeof buildPrivateTraderSignal>);
   if (delivered) {
     await db.update(privateTraderSignalOutboxTable).set({ status: "sent", sentAt: new Date(), attempts: row.attempts + 1 })
-      .where(eq(privateTraderSignalOutboxTable.callId, callId));
+      .where(ownsLease);
   } else {
     const delayMs = Math.min(3600_000, 30_000 * 2 ** Math.min(row.attempts, 7));
     await db.update(privateTraderSignalOutboxTable).set({ attempts: row.attempts + 1,
       nextAttemptAt: new Date(Date.now() + delayMs) })
-      .where(eq(privateTraderSignalOutboxTable.callId, callId));
+      .where(ownsLease);
   }
   return delivered;
 }
@@ -207,7 +244,7 @@ export async function pollPrivateTraderOutboxOnce(now = new Date()): Promise<num
         lte(privateTraderSignalOutboxTable.nextAttemptAt, now)))
       .orderBy(asc(privateTraderSignalOutboxTable.nextAttemptAt)).limit(100);
     let sent = 0;
-    for (const item of pending) if (await deliverPrivateTraderOutboxCall(item.callId)) sent += 1;
+    for (const item of pending) if (await deliverPrivateTraderOutboxCall(item.callId, now)) sent += 1;
     return sent;
   } finally { outboxInFlight = false; }
 }

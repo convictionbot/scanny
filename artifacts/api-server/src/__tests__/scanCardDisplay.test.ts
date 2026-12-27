@@ -4,9 +4,10 @@ import { DEFAULT_FIELDS, SCAN_FIELDS } from "../../../../shared/scanDisplay.mjs"
 import {
   SLASH_COMMANDS,
   executeDiscordCommand,
-  recordLiveScanAndCall,
+  previewLiveScan,
   startDiscordBotIfConfigured,
 } from "../services/discordBot";
+import { handleTelegramCallbackQuery } from "../services/telegramBot";
 import { buildScanCardContainer, withThesesOnContainer } from "../services/scanCard";
 import { buildCanonicalScanCard, renderScanCardDiscordEmbed } from "../services/scanCardModel";
 import { scanSolanaTokenLive, type LiveTokenAnalytics } from "../services/solanaScanner";
@@ -48,7 +49,12 @@ vi.mock("../services/certificationEngine", async (load) => ({
   syncCallerEligibility: eligibility,
 }));
 
-vi.mock("../services/privateTraderSignal", () => ({ sendNewCallPrivateSignal: privateSignal }));
+vi.mock("../services/callSubmission", () => ({
+  createCallPreview: async (input: { scan: LiveTokenAnalytics }) => ({ ...input, id: 99 }),
+  submitCall: privateSignal,
+  getPreviewFeature: async () => "scan",
+  checkCallPreview: async () => ({ status: "forbidden" }),
+}));
 vi.mock("../services/monetizationWebhook", () => ({ postMonetizedCallWebhook: monetized }));
 
 const scan: LiveTokenAnalytics = {
@@ -86,7 +92,7 @@ const interact = (event: unknown) => listeners.get("interactionCreate")!(event);
 function interaction(kind: "slash" | "select" | "button") {
   return {
     authorizingIntegrationOwners: { guildId, userId: null },
-    user, guildId, channelId: "444", applicationId: bot.id, client: { application: bot, user: bot },
+    id: "3339", user, guildId, channelId: "444", applicationId: bot.id, client: { application: bot, user: bot },
     message: {
       author: bot, applicationId: bot.id, interactionMetadata: { user }, components: [],
       flags: new MessageFlagsBitField(MessageFlags.Ephemeral),
@@ -229,7 +235,7 @@ describe("Discord scan audiences", () => {
     saved.set("guild:333", ["liquidity"]);
     const reply = vi.fn().mockResolvedValue({ id: "555" });
     await listeners.get("messageCreate")!({
-      author: user, content: scan.mint, guildId: guild, channelId: "444",
+      id: "789", author: user, content: scan.mint, guildId: guild, channelId: "444",
       channel: { isDMBased: () => !guild }, reply,
     });
     expect(scanSolanaTokenLive).toHaveBeenCalledWith(scan.mint, { includeWebacyDetails: true });
@@ -238,9 +244,10 @@ describe("Discord scan audiences", () => {
     expect(json).not.toContain(guild ? "Price:" : "Liquidity:");
     expect(json).toContain("HIGH · Score 73");
     expect(json).toContain("scan:refresh:");
-    const snapshot = query.mock.calls.find(([sql]) => sql.startsWith('insert into "token_scans"'));
-    expect(snapshot?.[1]).toContainEqual(expect.stringContaining('"webacyRisk":14.14213562373095'));
-    expect(snapshot?.[1]).toContainEqual(expect.stringContaining('"entryCallId":1'));
+    expect(json).toContain("scan:submit:99");
+    expect(json).toContain("Preview only");
+    expect(query.mock.calls.some(([sql]) => sql.startsWith("insert"))).toBe(false);
+    expect(privateSignal).not.toHaveBeenCalled();
   });
 
   it("re-reads settings for slash scans and refresh, preserving private replies", async () => {
@@ -266,12 +273,12 @@ describe("Discord scan audiences", () => {
   it("refreshes the same Discord card twice without crediting the viewer or publishing a call", async () => {
     const slash = interaction("slash");
     await interact({ ...slash, commandName: "scan", options: { getString: () => scan.mint } });
-    expect(query.mock.calls.filter(([sql]) => sql.startsWith('insert into "calls"'))).toHaveLength(1);
+    expect(query.mock.calls.filter(([sql]) => sql.startsWith('insert into "calls"'))).toHaveLength(0);
     let components = slash.editReply.mock.calls[0]![0].components;
-    const controls = (card: typeof components) => card[0].toJSON().components.at(-1);
+    const controls = (card: typeof components) => card[0].toJSON().components.filter((row: {type: number}) => row.type === 1);
     const original = controls(components);
-    expect(JSON.stringify(original)).toContain("call:thesis:1");
-    for (const effect of [eligibility, privateSignal, monetized]) expect(effect).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(original)).toContain("scan:submit:99");
+    for (const effect of [eligibility, privateSignal, monetized]) expect(effect).not.toHaveBeenCalled();
 
     const defaultQuery = query.getMockImplementation()!;
     const scannedAt = scan.fetchedAt.slice(0, -1); // PostgreSQL timestamp without time zone
@@ -306,11 +313,85 @@ describe("Discord scan audiences", () => {
       expect(JSON.stringify(params)).not.toContain("viewer");
       expect(JSON.stringify(params)).not.toContain("entryCallId");
     }
-    for (const effect of [eligibility, privateSignal, monetized]) expect(effect).toHaveBeenCalledTimes(1);
+    for (const effect of [eligibility, privateSignal, monetized]) expect(effect).not.toHaveBeenCalled();
+  });
+
+  it("uses the authenticated button sender and preserves the original card on rejection", async () => {
+    const click = interaction("button");
+    privateSignal.mockResolvedValueOnce({ status: "forbidden" });
+    await interact({ ...click, customId: "scan:submit:99", message: { ...click.message, id: "555" } });
+    expect(privateSignal).toHaveBeenCalledWith(expect.objectContaining({
+      previewId: 99, senderId: user.id, guildId, channelId: "444", messageId: "555",
+    }));
+    expect(click.followUp).toHaveBeenCalledWith(expect.objectContaining({
+      flags: MessageFlags.Ephemeral, content: expect.stringContaining("original sender"),
+    }));
+    expect(click.editReply).not.toHaveBeenCalled();
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(monetized).not.toHaveBeenCalled();
+  });
+
+  it("replaces Submit with a confirmed entry and publishes only once on replay", async () => {
+    privateSignal.mockResolvedValueOnce({
+      status: "submitted", scan, caller: { id: 1 }, call: { id: 17, channelId: "444", isFirstCall: true },
+    }).mockResolvedValueOnce({ status: "duplicate", callId: 17 });
+    const click = interaction("button");
+    const event = { ...click, customId: "scan:submit:99", message: { ...click.message, id: "555" } };
+    await interact(event);
+    await interact(event);
+    expect(eligibility).toHaveBeenCalledOnce();
+    expect(monetized).toHaveBeenCalledOnce();
+    expect(click.editReply).toHaveBeenCalledOnce();
+    const updated = JSON.stringify(click.editReply.mock.calls);
+    expect(updated).toContain("call:thesis:17");
+    expect(updated).not.toContain("scan:submit:");
+    expect(JSON.stringify(click.followUp.mock.calls)).toContain("already been submitted");
+  });
+
+  it.each(["Discord", "Telegram"])("restores the saved entry after a failed %s card edit", async platform => {
+    const call = { id: 17, channelId: "444", isFirstCall: true };
+    privateSignal.mockResolvedValueOnce({ status: "submitted", scan, caller: { id: 1 }, call })
+      .mockResolvedValueOnce({ status: "duplicate", callId: call.id, call, scan });
+    const edits: unknown[] = [];
+    if (platform === "Discord") {
+      const click = interaction("button");
+      click.editReply.mockRejectedValueOnce(new Error("Edit failed"));
+      const event = { ...click, customId: "scan:submit:99", message: { ...click.message, id: "555" } };
+      await interact(event);
+      await interact(event);
+      edits.push(...click.editReply.mock.calls.map(([card]) => card));
+    } else {
+      vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+        if (url.endsWith("/editMessageText")) {
+          edits.push(JSON.parse(String(options.body)));
+          if (edits.length === 1) return Response.json({ ok: false }, { status: 500 });
+        }
+        return Response.json({ ok: true, result: true });
+      });
+      const click = (id: string) => handleTelegramCallbackQuery("offline", {
+        id, data: "submit:99", from: { id: 111, first_name: "Viewer" },
+        message: { message_id: 555, chat: { id: -44, type: "group" } },
+      });
+      try {
+        await expect(click("first")).rejects.toThrow("editMessageText");
+        await click("retry");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+    expect(edits).toHaveLength(2);
+    const restored = JSON.stringify(edits[1]);
+    expect(restored).toContain(platform === "Discord" ? "call:thesis:17" : "thesis:c:17");
+    expect(restored).toContain("Call submitted");
+    expect(restored).toContain("900.0K");
+    expect(restored).not.toMatch(/Preview only|submit:99/);
+    expect(eligibility).toHaveBeenCalledOnce();
+    expect(monetized).toHaveBeenCalledOnce();
+    expect(scanSolanaTokenLive).not.toHaveBeenCalled();
   });
 
   it("leaves Telegram on defaults without reading Discord preferences", async () => {
-    const result = await recordLiveScanAndCall({
+    const result = await previewLiveScan({
       mint: scan.mint, ctx: { discordUserId: "telegram:111", username: "alice", guildId: "telegram:333" },
     });
     expect(result.scanCard).toEqual(buildCanonicalScanCard(scan, undefined, undefined, DEFAULT_FIELDS));
@@ -437,12 +518,12 @@ describe("Discord server /display", () => {
 
 describe("PnL display and official call window", () => {
   it.each([
-    { scanMs: -60_000, chartMs: -30_000, write: true, scoreChart: true },
-    { scanMs: 0, chartMs: 0, write: true, scoreChart: true },
-    { scanMs: -60_000, chartMs: 60_000, write: true, scoreChart: false },
-    { scanMs: 1, chartMs: 1, write: false, scoreChart: false },
-    { scanMs: 60_000, chartMs: 60_000, write: false, scoreChart: false },
-  ])("scan $scanMs ms and chart $chartMs ms relative to expiry", async ({ scanMs, chartMs, write, scoreChart }) => {
+    { scanMs: -60_000, chartMs: -30_000 },
+    { scanMs: 0, chartMs: 0 },
+    { scanMs: -60_000, chartMs: 60_000 },
+    { scanMs: 1, chartMs: 1 },
+    { scanMs: 60_000, chartMs: 60_000 },
+  ])("scan $scanMs ms and chart $chartMs ms relative to expiry", async ({ scanMs, chartMs }) => {
     const calledAt = "2026-01-01 00:00:00.000";
     const expiry = Date.parse("2026-01-02T00:00:00Z");
     const high = 1_700_000;
@@ -473,9 +554,8 @@ describe("PnL display and official call window", () => {
       });
       expect(result.data?.peakMarketCapUsd).toBe(high); // display remains lifetime
       const updates = query.mock.calls.filter(([sql]) => sql.startsWith('update "calls"'));
-      expect(updates).toHaveLength(Number(write));
-      if (write) expect(updates[0]![1].includes(high)).toBe(scoreChart);
-      expect(profile).toHaveBeenCalledTimes(Number(write));
+      expect(updates).toHaveLength(0);
+      expect(profile).not.toHaveBeenCalled();
       expect(query.mock.calls.some(([sql]) => sql.startsWith('insert into "token_scans"'))).toBe(true);
     } finally {
       vi.useRealTimers();

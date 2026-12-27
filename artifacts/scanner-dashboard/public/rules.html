@@ -1,39 +1,56 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="guide-shell" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="How Scanny records calls, counts wins, certifies callers and handles rewards.">
-  <meta name="theme-color" content="#faf8ff">
   <title>Rules Sheet | Scanny</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/scanny-docs.js"></script>
+  <link rel="stylesheet" href="/guide.css">
   <link rel="stylesheet" href="/scanny-docs.css">
 </head>
 <body class="rules-sheet">
-  <div class="shell">
-    <header>
-      <a class="brand" href="/">Scanny</a>
-      <a class="back" href="/">← Back to Scanny</a>
+  <div class="guide-frame">
+    <header class="guide-header">
+      <a class="guide-brand" href="/">Scanny</a>
+      <div class="guide-controls">
+        <a class="guide-pill" href="/">← Back to Scanny</a>
+        <button type="button" class="guide-icon-btn" data-testid="button-theme-toggle"
+          hidden aria-label="Switch to dark mode">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path class="moon" d="M20.96 13A9 9 0 0 1 11 3.04 9 9 0 1 0 20.96 13Z"/>
+            <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+          </svg>
+        </button>
+      </div>
     </header>
     <main>
-      <p class="eyebrow">Caller Rewards</p>
-      <h1>Rules Sheet</h1>
-      <p class="intro">Call coins. Be honest about the entry. Build a track record. These rules explain what gets counted, how callers qualify, and when a reward can actually be earned.</p>
+      <div class="doc-intro">
+        <div>
+          <p class="eyebrow">Caller Rewards</p>
+          <h1>Rules Sheet</h1>
+          <p class="intro">Call coins. Be honest about the entry. Build a track record. These rules explain what gets counted, how callers qualify, and when a reward can actually be earned.</p>
+        </div>
+        <img src="/images/scanny-shades-bag.webp" width="760" height="695" alt="">
+      </div>
       <div class="metrics" aria-label="Standard certification requirements">
         <div class="metric"><strong>10</strong><span>counted calls</span></div>
         <div class="metric"><strong>60%</strong><span>minimum hit rate</span></div>
         <div class="metric"><strong>1.5×</strong><span>peak for a hit</span></div>
       </div>
+      <div class="doc-layout">
       <nav class="toc" aria-label="Rules sections">
         <a href="#calling">Calls</a><a href="#scoring">Scoring</a><a href="#certification">Certification</a><a href="#rewards">Rewards</a><a href="#conduct">Conduct</a><a href="#support">Support</a>
       </nav>
+      <div class="doc-content">
       <section class="rule" id="quick-sheet">
         <h2>Caller rules at a glance</h2>
         <ol class="quick-list">
-          <li><strong>Use the original entry.</strong> Submit the token mint in an enabled group. You have 15 seconds to undo your own scan; a repost does not reset the clock.</li>
-          <li><strong>Score the call, not the card.</strong> A verified peak of at least 1.5× entry within 24 hours is a hit. Unverified calls do not count as losses.</li>
+          <li><strong>Preview first.</strong> Only the original sender can press Submit. Wait 120 seconds between calls across groups and verified linked accounts. Refresh only updates the preview.</li>
+          <li><strong>Check the market cap.</strong> A verified market-cap peak of at least 1.5× the submission entry within 24 hours is a hit. Unverified calls are excluded.</li>
           <li><strong>Qualify in your community.</strong> The standard is 10 counted calls and at least a 60% hit rate. Certification is eligibility, not a payment.</li>
-          <li><strong>Rewards follow real results.</strong> Only eligible, accepted, closed real trades can contribute. Paper trades pay nothing; losses and costs matter.</li>
+          <li><strong>Rewards follow real results.</strong> Eligible callers receive 50% of realized profit after costs on qualifying closed trades. Losses use pending rewards first. Paper trades pay nothing.</li>
           <li><strong>Call honestly.</strong> Disclose paid promotions and affiliations. No fake history, coordinated manipulation, harassment or misrepresented returns.</li>
           <li><strong>Dispute privately.</strong> Use the support panel or <code>/ticket</code> where available. Bring the mint, call time and message link. Never share wallet secrets.</li>
         </ol>
@@ -42,8 +59,9 @@
       <section class="rule" id="calling">
         <h2>1. Making a call</h2>
         <ul>
-          <li>Drop a Solana token's contract address (CA) into a group with Scanny enabled, or use <code>/scan</code>. Scanny records the caller, token, time and available entry data.</li>
-          <li>You have 15 seconds to undo a scan you made. After that, a losing or unsuccessful call is not a reason to erase your record.</li>
+          <li>Use <code>/scan</code> with a Solana contract address (CA) in Discord or Telegram, or paste the address where automatic scans are enabled. The scan is a preview. Only the original sender can press <strong>Submit</strong> to record a call. Scanny records the entry at submission time.</li>
+          <li>Wait at least <strong>120 seconds</strong> between submissions across groups and verified linked accounts. If blocked, check the remaining time and try again. Blocked submissions are never queued.</li>
+          <li>Refresh updates the preview only. Refreshing, editing or reposting a card cannot create a second call. Pressing Submit again on a submitted card cannot change the entry.</li>
           <li>Use the original entry when discussing a result. Reposting a token later does not make you its original caller or rewrite the earlier entry.</li>
           <li>Addresses shared in private support tickets do not count as calls.</li>
         </ul>
@@ -51,9 +69,9 @@
       <section class="rule" id="scoring">
         <h2>2. What counts as a win</h2>
         <ul>
-          <li>A hit is a recorded peak of at least 1.5× the entry market cap during the 24-hour tracking window. If market-cap data is unavailable, Scanny can use the recorded price multiple instead.</li>
-          <li>A call still inside the tracking window can still become a hit. A verified call that finishes below the target is a miss.</li>
-          <li>Invalid entries or calls that finish without sufficient valid price evidence are marked Unverified. Unverified calls are excluded from the certification count and hit rate, not treated as losses.</li>
+          <li>A hit is a recorded peak of at least 1.5× the entry market cap during the 24-hour tracking window. The window starts at submission. A price multiple or a peak after the deadline cannot establish a hit.</li>
+          <li>You can see a hit as soon as it happens. Hits and misses count toward rates and certification only after the full 24 hours. A verified call that finishes below the target is a miss.</li>
+          <li>Scanny marks invalid entries and calls that finish without sufficient comparable market-cap data as Unverified. These calls count toward neither the certification total nor the hit rate.</li>
           <li>Hit rate is wins divided by counted calls. Your all-time record in a server or group is used for certification.</li>
         </ul>
         <p class="example">Example: A call at $20,000 market cap that reaches $30,000 within the window is a 1.5× hit. It does not mean anyone bought or sold there.</p>
@@ -62,16 +80,17 @@
         <h2>3. Getting certified</h2>
         <p>The standard gate is at least 10 counted calls and an all-time hit rate of 60% or better. Six hits from ten counted calls meet the numerical requirement.</p>
         <p>Scanny may certify callers automatically when the gate is cleared; staff may also review eligibility, approve exceptions for individual groups, or revoke certification. Exceptions do not change the rules for everyone else. Revoked certification requires an administrator's review before it can be restored.</p>
+        <p>Older calls that lack verifiable market-cap evidence stay in your history for review. They can reduce the number of counted calls shown after the update. They never count as losses. Existing certifications stay in place.</p>
         <p class="small">Use <code>/callstatus</code> in Discord to check your recent calls, all-time qualification progress and available reward standing.</p>
       </section>
       <section class="rule" id="rewards">
         <h2>4. How rewards work</h2>
         <ul>
           <li>Certification makes you eligible to participate; it does not mean every call is traded or paid.</li>
-          <li>Only eligible, accepted, closed real trades can contribute to caller rewards. Rewards depend on the actual net result, including losses and recorded transaction costs, not the peak on a PnL card.</li>
+          <li>For an eligible trade with a confirmed entry and finalized exit, your share is 50% of positive realized profit in SOL after costs. An unfilled call or a peak on a card earns nothing by itself.</li>
           <li>Paper trades are simulations. They earn no SOL and never change reward points.</li>
-          <li>When live reward accounting is active, losses can reduce your points. Suspension starts at −10 points. Your share of subsequent accepted-trade profits restores your points to zero before new rewards can be earned.</li>
-          <li>Reward amounts vary and are not guaranteed. Payments are reviewed and sent manually after confirmation. A call, certification, or share card is not a promise of payment.</li>
+          <li>Losses reduce pending rewards first. Any uncovered loss reduces your points. While you owe points, a 10% positive net return on a qualifying trade restores 5 points. At −10 points, rewards are suspended until you return to zero.</li>
+          <li>Your certification, private point standing and payable balance are separate. Payment requires verification of the recipient and approval of the exact current balance, wallet and ledger revision. Rewards are never guaranteed.</li>
         </ul>
         <p class="example">A good call can count toward certification without producing any reward. The call score and the trade result are separate.</p>
       </section>
@@ -86,16 +105,19 @@
       <section class="rule" id="support">
         <h2>6. Wallets, disputes and corrections</h2>
         <ul>
-          <li>Set or update your Solana payout address using <code>/wallet</code> in a private chat with Scanny. Check the masked confirmation. Never send anyone your seed phrase or private key.</li>
+          <li>In <a href="/docs.html#dashboard">Dashboard → Positions</a>, verify the wallet you control. For Telegram, follow the private link from Positions to connect your account.</li>
+          <li>Use <code>/wallet</code> in a private chat with Scanny to request a payout destination. The private command updates your requested address across groups on that platform. It must match your verified wallet. Check the masked address. Entering an address never links accounts or approves a payment. Each payment requires separate human approval. Never share a seed phrase or private key.</li>
           <li>If a call looks wrong, or you have a reward question, use the Discord support panel or <code>/ticket</code> where available. Include the CA, approximate call time and relevant message link or screenshot.</li>
           <li>Staff can review incorrect entries and missing data using the original record. A correction is not an opportunity to choose a better entry after the fact.</li>
         </ul>
         <p class="small">The public <a href="https://github.com/scanny-cash/scanny">scanner code</a> and <a href="https://github.com/scanny-cash/scanny-algorithms">scoring and reward algorithms</a> are available for scrutiny.</p>
       </section>
+      </div>
+      </div>
     </main>
     <footer>
       <p>Trading and tokens involve risk. Scanny's scans cannot catch everything, and past results do not guarantee future performance. Nothing here is financial advice.</p>
-      <p>Updated December 26, 2026 · <a href="/">Scanny.cash</a></p>
+      <p>Updated December 27, 2026 · <a href="/">Scanny.cash</a></p>
       <nav class="doc-nav" aria-label="Documents">
           <a href="/docs.html">Docs</a>
           <a href="/privacy.html">Privacy Policy</a>

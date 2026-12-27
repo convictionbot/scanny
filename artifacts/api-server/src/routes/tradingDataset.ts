@@ -33,6 +33,7 @@ import {
   getConfiguredTradingWallets,
   pollTradingWalletsOnce,
 } from "../services/tradingWalletWatcher";
+import { scoredCallFields, isResolvedCall, callPeakMultiplier } from "../services/certificationEngine";
 import { pollCallOutcomesOnce } from "../services/callOutcomeTracker";
 import {
   loadRlDecisionDataset,
@@ -166,7 +167,7 @@ router.get(
         trade: tradingWalletTradesTable,
         callSymbol: callsTable.symbol,
         callEntryMarketCapUsd: callsTable.entryMarketCapUsd,
-        callAthMultiplier: callsTable.athMultiplier,
+        call: scoredCallFields,
         callerUsername: callersTable.username,
       })
       .from(tradingWalletTradesTable)
@@ -184,7 +185,7 @@ router.get(
         ...r.trade,
         callSymbol: r.callSymbol,
         callEntryMarketCapUsd: r.callEntryMarketCapUsd,
-        callAthMultiplier: r.callAthMultiplier,
+        callAthMultiplier: r.call && isResolvedCall(r.call, Date.now()) ? callPeakMultiplier(r.call) : null,
         callerUsername: r.callerUsername,
       })),
     });

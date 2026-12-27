@@ -1,3 +1,4 @@
+import { hasCompleteWindow, positive } from "./priorCallEvidence";
 import { invalidEntry } from "./entryReview";
 import { quotesFor } from "./marketData";
 /**
@@ -19,7 +20,6 @@ import {
 } from "@workspace/db/schema";
 import { logger } from "../lib/logger";
 import {
-  isNetPositiveCall,
   CALL_WINDOW_MS,
   syncCallerEligibility,
 } from "./certificationEngine";
@@ -68,6 +68,10 @@ export interface DueHorizonTask {
 }
 
 export interface TokenMarketQuote {
+  source: "jupiter" | "geckoterminal";
+  pairAddress: string | null;
+  marketCapBasis: "market_cap" | "fdv" | "unknown";
+  requestedAtMs: number;
   receivedAt: Date;
   mint: string;
   priceUsd: number;
@@ -129,12 +133,27 @@ export function selectDueCallHorizons(
   return due;
 }
 
-export async function fetchBatchTokenQuotes(mints: string[], fetcher = fetch) {
+type Entry = { source: string; pairAddress: string; marketCapBasis: string };
+
+export function quoteQuality(entry: Entry | null, quote: TokenMarketQuote) {
+  if (!entry || !entry.pairAddress || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(entry.pairAddress)) return "missing_entry";
+  if (entry.marketCapBasis !== "market_cap" || quote.marketCapBasis !== "market_cap" ||
+      !positive(quote.marketCapUsd)) return "unsupported_basis";
+  if (entry.pairAddress !== quote.pairAddress) return "pool_mismatch";
+  if (entry.source !== quote.source) return "source_mismatch";
+  if (!positive(quote.liquidityUsd) || !positive(quote.priceUsd)) return "unexecutable";
+  return "verified";
+}
+
+export async function fetchBatchTokenQuotes(mints: string[], fetcher = fetch, preferGecko = false) {
   const quotes = new Map<string, TokenMarketQuote>();
-  for (const [mint, item] of await quotesFor(mints, fetcher, "outcomes")) {
+  for (const [mint, item] of await quotesFor(mints, fetcher, preferGecko ? "scan" : "outcomes")) {
     if (!item.liquidityUsd) continue;
     quotes.set(mint, {
-      mint, receivedAt: item.receivedAt, priceUsd: item.priceUsd, marketCapUsd: item.marketCap ?? item.fdv ?? null,
+      mint, requestedAtMs: item.requestedAtMs, receivedAt: item.receivedAt,
+      priceUsd: item.priceUsd, marketCapUsd: item.marketCap ?? null,
+      source: item.source, pairAddress: item.pairAddress ?? null,
+      marketCapBasis: item.marketCap ? "market_cap" : item.fdv ? "fdv" : "unknown",
       liquidityUsd: item.liquidityUsd, volume5mUsd: item.volume.m5 ?? null,
       volume1hUsd: item.volume.h1 ?? null,
     });
@@ -142,10 +161,40 @@ export async function fetchBatchTokenQuotes(mints: string[], fetcher = fetch) {
   return quotes;
 }
 
-async function syncCrossings(targets: Iterable<CallerToSync>) {
+// One rescore per caller/group when a window closes, even if every provider
+// is offline. Restarting rechecks only the mature portion of the 32h lookback.
+// Keep just the newest completed call ID per group, rotating attempts to the
+// back so a failed lookup or a busy caller cannot starve other groups.
+const maturityChecks = new Map<string, number | null>();
+const MAX_MATURITY_CHECKS_PER_POLL = 32;
+type TrackedCall = CallerToSync & { id: number; calledAt: Date };
+
+async function syncMatureCalls(calls: TrackedCall[], recovered: CallerToSync[], nowMs: number) {
+  const latest = new Map<string, TrackedCall>();
+  for (const call of calls) {
+    if (!hasCompleteWindow(call.calledAt, nowMs)) continue;
+    const key = `${call.callerId}:${call.guildId}`;
+    // Calls arrive newest first. A single evaluation covers the full history.
+    if (!latest.has(key)) latest.set(key, call);
+    if (!maturityChecks.has(key)) maturityChecks.set(key, null);
+  }
+  for (const key of maturityChecks.keys()) {
+    if (!latest.has(key)) maturityChecks.delete(key);
+  }
+  for (const target of recovered) {
+    const key = `${target.callerId}:${target.guildId}`;
+    if (latest.has(key)) maturityChecks.set(key, null);
+  }
   let callersSynced = 0;
   let callersAutoCertified = 0;
-  for (const target of targets) {
+  let remaining = MAX_MATURITY_CHECKS_PER_POLL;
+  for (const [key, checkedId] of [...maturityChecks]) {
+    const target = latest.get(key)!;
+    if (checkedId === target.id) continue;
+    if (remaining === 0) break;
+    remaining -= 1;
+    maturityChecks.delete(key);
+    maturityChecks.set(key, target.id);
     try {
       const [profile] = await db
         .select({ id: callerGroupProfilesTable.id })
@@ -154,6 +203,7 @@ async function syncCrossings(targets: Iterable<CallerToSync>) {
           and(
             eq(callerGroupProfilesTable.callerId, target.callerId),
             eq(callerGroupProfilesTable.guildId, target.guildId),
+            inArray(callerGroupProfilesTable.certificationStatus, ["unqualified", "eligible"]),
           ),
         )
         .limit(1);
@@ -168,10 +218,11 @@ async function syncCrossings(targets: Iterable<CallerToSync>) {
             guildId: target.guildId,
             profileId: profile.id,
           },
-          "Background tracker auto-certified caller after call crossed 1.5x",
+          "Background tracker auto-certified caller after a verified outcome",
         );
       }
     } catch (syncErr) {
+      maturityChecks.set(key, null);
       logger.warn(
         {
           err: syncErr,
@@ -208,11 +259,21 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       logger.warn({ err }, "Scan peak reconciliation failed, retrying next poll");
       return [];
     });
-    const recovered = await syncCrossings(targets);
     const liveRefreshCutoffMs = now.getTime() - LIVE_ATH_REFRESH_WINDOW_MS;
     const recentCalls = await db
       .select({
         id: callsTable.id,
+        entry: sql<Entry | null>`(
+          select jsonb_build_object('source', e.raw_snapshot #>> '{dataSources,0}',
+            'pairAddress', e.pair_address, 'marketCapBasis', e.raw_snapshot ->> 'marketCapBasis')
+          from token_scans e
+          where e.guild_id = "calls"."guild_id" and e.mint = "calls"."mint"
+            and e.scanned_at = "calls"."called_at"
+            and e.raw_snapshot #>> '{_botContext,entryCallId}' = "calls"."id"::text
+            and e.price_usd = "calls"."entry_price_usd" and e.market_cap_usd = "calls"."entry_market_cap_usd"
+            and e.liquidity_usd > 0 and e.liquidity_usd < 'Infinity'::float8
+          order by e.id limit 1
+        )`.as("entry"),
         callerId: callsTable.callerId,
         guildId: callsTable.guildId,
         mint: callsTable.mint,
@@ -224,19 +285,27 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         athMultiplier: callsTable.athMultiplier,
       })
       .from(callsTable)
-      .where(and(gte(callsTable.calledAt, windowStart), sql`not ${invalidEntry}`))
-      .orderBy(desc(callsTable.calledAt));
+      .where(and(gte(callsTable.calledAt, windowStart), sql`not ${invalidEntry}`,
+        sql`exists (select 1 from call_previews p where p.call_id = "calls"."id")`))
+      .orderBy(desc(callsTable.calledAt), desc(callsTable.id));
 
     if (recentCalls.length === 0) {
+      maturityChecks.clear();
       recordOperationSignal("callOutcomeTracker", true);
       return {
         snapshotsRecorded: 0,
         callsChecked: 0,
-        ...recovered,
+        callersSynced: 0,
+        callersAutoCertified: 0,
       };
     }
 
     const callIds = recentCalls.map((c) => c.id);
+    // Retry explicit diagnostics while the horizon is open. Preserve priced
+    // legacy rows with no quality tag and completed verified or late marks.
+    const emptyCheckpoint = sql`(${callOutcomeSnapshotsTable.priceUsd} is null and ${callOutcomeSnapshotsTable.returnMultiple} is null)`;
+    const retryableCheckpoint = sql`(${emptyCheckpoint} or coalesce(${callOutcomeSnapshotsTable.quoteQuality} in
+      ('missing_entry','unsupported_basis','pool_mismatch','source_mismatch','unexecutable'), false))`;
     const existingRows = await db
       .select({
         callId: callOutcomeSnapshotsTable.callId,
@@ -245,7 +314,7 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       .from(callOutcomeSnapshotsTable)
       .where(and(
         inArray(callOutcomeSnapshotsTable.callId, callIds),
-        sql`${callOutcomeSnapshotsTable.priceUsd} is not null or ${callOutcomeSnapshotsTable.returnMultiple} is not null`,
+        sql`not ${retryableCheckpoint}`,
       ));
 
     const existingKeys = new Set(
@@ -256,52 +325,55 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       (call) => call.calledAt.getTime() >= liveRefreshCutoffMs,
     );
 
-    const mintsToFetch = [
-      ...due.map((task) => task.mint),
-      ...activeAthCalls.map((call) => call.mint),
-    ];
-
-    if (mintsToFetch.length === 0) {
+    if (!due.length && !activeAthCalls.length) {
+      const synced = await syncMatureCalls(recentCalls, targets, now.getTime());
       recordOperationSignal("callOutcomeTracker", true);
       return {
         snapshotsRecorded: 0,
         callsChecked: recentCalls.length,
-        ...recovered,
+        ...synced,
       };
     }
 
-    const quotes = await fetchBatchTokenQuotes(mintsToFetch);
+    // Keep each batch on the entry provider. Provider fallback can inform a
+    // diagnostic mark but cannot silently replace the submitted valuation.
+    const callsById = new Map(recentCalls.map(c => [c.id, c]));
+    const requested = [...due.map(task => callsById.get(task.callId)!), ...activeAthCalls];
+    const bySource = async (gecko: boolean) => {
+      const mints = requested.filter(c => (c.entry?.source === "geckoterminal") === gecko).map(c => c.mint);
+      return mints.length ? fetchBatchTokenQuotes(mints, fetch, gecko) : new Map<string, TokenMarketQuote>();
+    };
+    const [geckoQuotes, jupiterQuotes] = await Promise.allSettled([bySource(true), bySource(false)]);
+    const lookup = (call: (typeof recentCalls)[number]) => {
+      const batch = call.entry?.source === "geckoterminal" ? geckoQuotes : jupiterQuotes;
+      const quote = batch.status === "fulfilled" ? batch.value.get(call.mint) : undefined;
+      // A preview request may already be in flight at submission time.
+      if (quote && quote.requestedAtMs > call.calledAt.getTime() &&
+          quote.requestedAtMs <= quote.receivedAt.getTime()) return quote;
+      return undefined;
+    };
     // A paced run can span multiple batches. Preserve each batch's receipt time.
     let snapshotsRecorded = 0;
     const refreshedCallIds = new Set<number>();
-    const callersToSync = new Map<string, CallerToSync>();
 
     const updateCallPeak = async (call: (typeof recentCalls)[number]) => {
       if (refreshedCallIds.has(call.id)) return;
-      const quote = quotes.get(call.mint);
-      if (!quote || quote.priceUsd <= 0 || quote.liquidityUsd <= 0) return;
+      const quote = lookup(call);
+      if (!quote || quoteQuality(call.entry, quote) !== "verified" || !positive(quote.marketCapUsd) ||
+          !positive(call.entryMarketCapUsd)) return;
       if (call.entryPriceUsd <= 0 || !inPeakWindow(call.calledAt, quote.receivedAt)) return;
 
       const capturedAt = quote.receivedAt;
       refreshedCallIds.add(call.id);
       const returnMultiple = quote.priceUsd / call.entryPriceUsd;
-      const marketCapUsd =
-        quote.marketCapUsd ??
-        (call.entryMarketCapUsd > 0
-          ? call.entryMarketCapUsd * returnMultiple
-          : 0);
+      const marketCapUsd = quote.marketCapUsd;
       const nextAthPrice = Math.max(call.athPriceUsd, quote.priceUsd);
       const nextAthMcap = Math.max(call.athMarketCapUsd, marketCapUsd);
-      const priceAthMult = nextAthPrice / call.entryPriceUsd;
-      const mcapAthMult =
-        call.entryMarketCapUsd > 0 ? nextAthMcap / call.entryMarketCapUsd : 0;
-      const nextAthMult = Math.max(
-        call.athMultiplier,
-        priceAthMult,
-        mcapAthMult,
-      );
+      const nextAthMult = nextAthMcap / call.entryMarketCapUsd;
 
-      await db
+      // A failed evidence insert must not advance the watermark and make
+      // this peak unrecoverable on retry. Ordinary marks need no transaction.
+      const writeMark = (writer: Pick<typeof db, "update">) => writer
         .update(callsTable)
         .set({
           currentPriceUsd: quote.priceUsd,
@@ -310,56 +382,50 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
           netReturnPct: (returnMultiple - 1) * 100,
           athPriceUsd: sql`greatest(${callsTable.athPriceUsd}, ${nextAthPrice})`,
           athMarketCapUsd: sql`greatest(${callsTable.athMarketCapUsd}, ${nextAthMcap})`,
-          athMultiplier: sql`greatest(${callsTable.athMultiplier}, ${nextAthMult})`,
+          athMultiplier: sql`greatest(${callsTable.athMarketCapUsd}, ${nextAthMcap}) / ${callsTable.entryMarketCapUsd}`,
           lastUpdatedAt: capturedAt,
         })
         .where(eq(callsTable.id, call.id));
 
-      if (nextAthMult > call.athMultiplier + 1e-9) {
-        await db.insert(callPeakObservationsTable).values({
-          callId: call.id, observedAt: capturedAt, priceUsd: quote.priceUsd,
-          marketCapUsd, athMultiplier: nextAthMult,
+      if (marketCapUsd > call.athMarketCapUsd) {
+        await db.transaction(async tx => {
+          await writeMark(tx);
+          await tx.insert(callPeakObservationsTable).values({
+            callId: call.id, observedAt: capturedAt, priceUsd: quote.priceUsd,
+            marketCapUsd, athMultiplier: nextAthMult,
+            source: quote.source, pairAddress: quote.pairAddress,
+            marketCapBasis: quote.marketCapBasis, quoteQuality: "verified",
+          });
         });
-      }
-
-      // Trigger background eligibility check whenever a call crosses the 1.5x hit threshold
-      const crossedHitGate =
-        !isNetPositiveCall(call) && isNetPositiveCall({
-          entryMarketCapUsd: call.entryMarketCapUsd,
-          athMarketCapUsd: nextAthMcap,
-          athMultiplier: nextAthMult,
-        });
-      if (crossedHitGate) {
-        callersToSync.set(`${call.callerId}:${call.guildId}`, {
-          callerId: call.callerId,
-          guildId: call.guildId,
-        });
+      } else {
+        await writeMark(db);
       }
     };
 
     for (const task of due) {
-      const quote = quotes.get(task.mint);
+      const parentCall = callsById.get(task.callId)!;
+      const quote = lookup(parentCall);
       // A missing market is not a verified loss. Leave it due for a bounded retry.
-      if (!quote || task.entryPriceUsd <= 0) continue;
+      if (!quote || quote.requestedAtMs < task.targetAt.getTime() || task.entryPriceUsd <= 0) continue;
       const capturedAt = quote.receivedAt;
       const lag = (capturedAt.getTime() - task.targetAt.getTime()) / 1000;
       if (lag < 0 || lag > OUTCOME_HORIZONS.find(spec => spec.name === task.horizon)!.maxLagSec) continue;
       const priceUsd = quote.priceUsd;
       const returnMultiple = priceUsd / task.entryPriceUsd;
       const returnPct = (returnMultiple - 1) * 100;
-      const marketCapUsd = quote.marketCapUsd ??
-        (task.entryMarketCapUsd > 0 ? task.entryMarketCapUsd * returnMultiple : null);
-      // A delayed checkpoint is still a raw price observation. Freeze the
-      // scored peak at the pre-existing value once the call window has ended.
-      const parentCall = recentCalls.find((c) => c.id === task.callId);
-      const nextAthMult = parentCall && inPeakWindow(parentCall.calledAt, capturedAt)
-        ? Math.max(task.athMultiplier, Math.max(priceUsd, task.athPriceUsd) / task.entryPriceUsd)
-        : task.athMultiplier;
+      const marketCapUsd = quote.marketCapUsd;
+      const quality = quoteQuality(parentCall.entry, quote);
+      const inside = inPeakWindow(parentCall.calledAt, capturedAt);
+      const nextAthMult = quality === "verified" && positive(task.entryMarketCapUsd)
+        ? Math.max(task.athMarketCapUsd, inside ? marketCapUsd! : 0) / task.entryMarketCapUsd
+        : null;
 
       const checkpoint = {
         callId: task.callId,
         mint: task.mint,
         horizon: task.horizon,
+        source: quote.source, pairAddress: quote.pairAddress, marketCapBasis: quote.marketCapBasis,
+        quoteQuality: !inside && quality === "verified" ? "late" : quality,
         targetAt: task.targetAt,
         capturedAt,
         captureLagSec: lag,
@@ -379,7 +445,8 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         .onConflictDoUpdate({
           target: [callOutcomeSnapshotsTable.callId, callOutcomeSnapshotsTable.horizon],
           set: checkpoint,
-          setWhere: sql`${callOutcomeSnapshotsTable.priceUsd} is null and ${callOutcomeSnapshotsTable.returnMultiple} is null`,
+          // A second diagnostic cannot overwrite the first or race a recovery.
+          setWhere: quality === "verified" ? retryableCheckpoint : emptyCheckpoint,
         })
         .returning({ id: callOutcomeSnapshotsTable.id });
 
@@ -387,20 +454,17 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         snapshotsRecorded += 1;
       }
 
-      if (parentCall) {
-        await updateCallPeak(parentCall);
-      }
+      await updateCallPeak(parentCall);
     }
 
-    // Also keep live ATH fresh for all calls in the last 24h so newly hitting calls
-    // trigger monetization checks within 60 seconds without waiting for /pnl.
+    // Keep individual peaks visible while their windows are still open.
     for (const call of activeAthCalls) {
       await updateCallPeak(call);
     }
 
-    const synced = await syncCrossings(callersToSync.values());
-    const callersSynced = recovered.callersSynced + synced.callersSynced;
-    const callersAutoCertified = recovered.callersAutoCertified + synced.callersAutoCertified;
+    const { callersSynced, callersAutoCertified } = await syncMatureCalls(recentCalls, targets, now.getTime());
+    if (geckoQuotes.status === "rejected") throw geckoQuotes.reason;
+    if (jupiterQuotes.status === "rejected") throw jupiterQuotes.reason;
     recordOperationSignal("callOutcomeTracker", true);
     if (snapshotsRecorded > 0 || callersAutoCertified > 0) {
       logger.info(
@@ -443,6 +507,7 @@ export function startCallOutcomeTracker(): void {
 }
 
 export function stopCallOutcomeTracker(): void {
+  maturityChecks.clear();
   if (!trackerTimer) return;
   clearInterval(trackerTimer);
   trackerTimer = null;

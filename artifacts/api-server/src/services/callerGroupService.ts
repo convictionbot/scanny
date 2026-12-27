@@ -24,7 +24,16 @@ export type GroupCaller = {
   updatedAt: Date;
 };
 
-function combineCallerAndProfile(
+// The DM destination is an account default, not proof of ownership. Resolve
+// it at read time so an explicit group request always takes precedence.
+export function requestedPayoutWallet(
+  caller: Pick<Caller, "payoutWallet">,
+  profile?: Pick<CallerGroupProfile, "payoutWallet"> | null,
+) {
+  return profile?.payoutWallet ?? caller.payoutWallet;
+}
+
+export function combineCallerAndProfile(
   caller: Caller,
   profile: CallerGroupProfile,
 ): GroupCaller {
@@ -36,7 +45,7 @@ function combineCallerAndProfile(
     displayName: caller.displayName,
     avatarUrl: caller.avatarUrl,
     guildId: profile.guildId,
-    payoutWallet: profile.payoutWallet,
+    payoutWallet: requestedPayoutWallet(caller, profile),
     certificationStatus: profile.certificationStatus,
     certifiedAt: profile.certifiedAt,
     certifiedBy: profile.certifiedBy,

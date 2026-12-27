@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
@@ -8,11 +9,12 @@ import { createServer } from "vite";
 test("both public invite pairs install the intended bots and explain missing menus", async (t) => {
   const vite = await createServer({
     root: new URL("../", import.meta.url).pathname,
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   });
   t.after(() => vite.close());
   const { default: LandingPage } = await vite.ssrLoadModule("/src/LandingPage.tsx");
-  const home = renderToStaticMarkup(createElement(LandingPage));
+  const home = renderToStaticMarkup(createElement(QueryClientProvider,
+    { client: new QueryClient() }, createElement(LandingPage)));
   const { default: LoginPage } = await vite.ssrLoadModule("/src/LoginPage.tsx");
   const login = renderToStaticMarkup(createElement(LoginPage, {
     onWalletSignIn() {}, onBackToSite() {}, busy: false, isLoading: false,

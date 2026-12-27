@@ -161,10 +161,19 @@ describe("summarizeCallStatus", () => {
     });
     expect(summary.recentWins).toBe(2);
     expect(summary.recentTracking).toBe(1);
-    expect(summary.recentWinRatePct).toBe(40);
+    expect(summary.recentWinRatePct).toBe(50);
   });
 
-  it("uses the market-cap peak, falling back to the stored multiplier", () => {
+  it("shows an early hit on its own line while both rates wait for the full window", () => {
+    const summary = summarize([win({ hoursAgo: 1 }), call({ hoursAgo: 2 }), call({ hoursAgo: 24 })]);
+    expect(summary.recent[0]?.outcome).toBe("win");
+    expect(summary).toMatchObject({
+      recentTracking: 2, recentWins: 0, recentWinRatePct: 0,
+      totalCalls: 1, totalWins: 0, allTimeWinRatePct: 0,
+    });
+  });
+
+  it("uses only the market-cap peak, rejecting a generic stored multiplier", () => {
     const summary = summarize([
       call({
         symbol: "CAP",
@@ -185,8 +194,8 @@ describe("summarizeCallStatus", () => {
     expect(summary.recent[0]!.peakMultiplier).toBeCloseTo(1.2);
     expect(summary.recent[1]).toMatchObject({
       symbol: "FALLBACK",
-      outcome: "win",
-      peakMultiplier: 3,
+      outcome: "unverified",
+      peakMultiplier: Number.NaN,
     });
   });
 
@@ -246,8 +255,8 @@ describe("buildCallStatusEmbed", () => {
       call({ symbol: "OPEN", hoursAgo: 23, hasPricedCheckpoint: false }),
     ];
     const summary = summarize(rows);
-    expect(summary).toMatchObject({ totalCalls: 3, totalWins: 1, allTimeWinRatePct: 33.33,
-      recentUnverified: 2, recentWinRatePct: 33.33, recentTracking: 1 });
+    expect(summary).toMatchObject({ totalCalls: 2, totalWins: 1, allTimeWinRatePct: 50,
+      recentUnverified: 2, recentWinRatePct: 50, recentTracking: 1 });
     const embed = embedFor(rows);
     expect(embed.fields[1]!.value).toContain("$GAP** · Unverified");
     expect(embed.fields[1]!.value).toContain("$BAD** · Unverified");
@@ -382,6 +391,7 @@ describe("buildCallStatusEmbed", () => {
     const embed = embedFor([call({ symbol: "NEW", hoursAgo: 1 })]);
 
     expect(embed.fields[1]!.value).toContain("1 still tracking");
+    expect(embed.fields[0]!.value).toContain("Win rate pending");
     expect(embed.fields[1]!.value).toContain("⏳ **$NEW**");
     expect(embed.fields[1]!.value).toContain("1h ago");
   });

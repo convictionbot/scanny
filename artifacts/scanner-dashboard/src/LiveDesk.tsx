@@ -1,3 +1,4 @@
+import { peakText, verifiedPeak } from "./callOutcomes";
 import { useState } from "react";
 import { workspaceAccess } from "./workspaceAccess";
 import { useGetAdminRecommendations, useGetAdminWalletSession } from "@workspace/api-client-react";
@@ -23,6 +24,7 @@ type LiveDeskProps = {
   onOpenAdmin: () => void;
   lastUpdatedAt: Date | null;
   refreshing: boolean;
+  stale: boolean;
 };
 
 const panel =
@@ -72,6 +74,7 @@ export default function LiveDesk({
   onOpenAdmin,
   lastUpdatedAt,
   refreshing,
+  stale,
 }: LiveDeskProps) {
   const [marketChartCallId, setMarketChartCallId] = useState<number | null>(null);
   const session = useGetAdminWalletSession({
@@ -102,14 +105,14 @@ export default function LiveDesk({
     <section className="mt-3" data-testid="live-desk">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="scanny-display text-base font-semibold tracking-tight text-white">Live desk</h2>
+          <h2 className="scanny-display text-base font-semibold tracking-tight text-scanny-text">Live desk</h2>
           <p className="mt-0.5 text-[11px] text-scanny-faint">
-            Dense ops view · refreshes every 30 seconds
+            Refreshes every 30 seconds
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 text-[10px] text-scanny-faint">
-          <span className={`h-1.5 w-1.5 rounded-full ${refreshing ? "animate-pulse bg-scanny-amber" : "bg-scanny-accent"}`} />
-          {refreshing
+        <div className="inline-flex items-center gap-2 text-[11px] text-scanny-faint">
+          <span className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-scanny-amber" : refreshing ? "animate-pulse bg-scanny-amber" : "bg-scanny-positive"}`} />
+          {stale ? "Stale data" : refreshing
             ? "Refreshing"
             : lastUpdatedAt
               ? `Updated ${lastUpdatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
@@ -126,14 +129,14 @@ export default function LiveDesk({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Activity className="h-3.5 w-3.5 text-scanny-accent" />
-                <h3 className="text-xs font-semibold text-scanny-text">Live callouts</h3>
-                <span className="rounded-full border border-scanny-border bg-scanny-surface-raised px-1.5 py-0.5 font-mono text-[9px] text-scanny-muted">
+                <h3 className="text-xs font-semibold text-scanny-text">{stale ? "Last known callouts" : "Live callouts"}</h3>
+                <span className="rounded-full border border-scanny-border bg-scanny-surface-raised px-1.5 py-0.5 font-mono text-[11px] text-scanny-muted">
                   {visibleCallouts.length}
                 </span>
               </div>
-              <p className="mt-0.5 text-[10px] text-scanny-faint">Discord and Telegram · newest first</p>
+              <p className="mt-0.5 text-[11px] text-scanny-faint">Discord and Telegram · newest first</p>
             </div>
-            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[10px] text-scanny-muted">
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-scanny-muted">
               <input
                 type="checkbox"
                 checked={certifiedOnly}
@@ -157,17 +160,17 @@ export default function LiveDesk({
                         ${callout.symbol}
                         <span className="ml-1.5 text-[11px] font-normal text-scanny-faint">{callout.name}</span>
                       </p>
-                      <p className="mt-0.5 truncate text-[10px] text-scanny-muted">
+                      <p className="mt-0.5 truncate text-[11px] text-scanny-muted">
                         {callout.caller
                           ? `${callout.caller.displayName} · @${callout.caller.username}`
                           : "Caller unavailable"}
                       </p>
                     </div>
-                    <time className="shrink-0 text-[9px] text-scanny-faint" title={new Date(callout.calledAt).toLocaleString()}>
+                    <time className="shrink-0 text-[11px] text-scanny-faint" title={new Date(callout.calledAt).toLocaleString()}>
                       {timeAgo(callout.calledAt)}
                     </time>
                   </div>
-                  <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-scanny-border/70 pt-2 text-[9px]">
+                  <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-scanny-border/70 pt-2 text-[11px]">
                     <span className="text-scanny-faint">
                       Entry <b className="mt-0.5 block font-mono text-scanny-muted">{formatUsd(callout.entryMarketCapUsd)}</b>
                     </span>
@@ -178,20 +181,18 @@ export default function LiveDesk({
                       Move <b className="mt-0.5 block font-mono text-scanny-cyan">{callout.currentMultiplier.toFixed(2)}×</b>
                     </span>
                     <span className="col-span-2 mt-1">
-                      <span className="scanny-meter block">
-                        <span
-                          style={{
-                            width: `${Math.min(100, Math.max(6, (callout.athMultiplier / 5) * 100))}%`,
-                          }}
-                        />
-                      </span>
+                      {verifiedPeak(callout) !== null && (
+                        <span className="scanny-meter block">
+                          <span style={{ width: `${Math.min(100, callout.athMultiplier * 20)}%` }} />
+                        </span>
+                      )}
                     </span>
-                    <span className="text-right text-[9px] text-scanny-faint">
-                      ATH <b className="font-mono text-scanny-cyan">{callout.athMultiplier.toFixed(2)}×</b>
+                    <span className="text-right text-[11px] text-scanny-faint">
+                      24h peak <b className="font-mono text-scanny-cyan">{peakText(callout)}</b>
                     </span>
                   </div>
                   <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <code className="min-w-0 truncate font-mono text-[9px] text-scanny-faint">
+                    <code className="min-w-0 truncate font-mono text-[11px] text-scanny-faint">
                       {callout.mint}
                     </code>
                     <div className="flex shrink-0 gap-1">
@@ -229,7 +230,7 @@ export default function LiveDesk({
               <div className="flex h-full flex-col items-center justify-center px-4 text-center">
                 <TrendingUp className="h-5 w-5 text-scanny-faint" />
                 <p className="mt-2 text-xs text-scanny-muted">No matching callouts</p>
-                <p className="mt-1 text-[10px] text-scanny-faint">New activity appears here as bots receive it.</p>
+                <p className="mt-1 text-[11px] text-scanny-faint">New activity appears here as bots receive it.</p>
               </div>
             )}
           </div>
@@ -244,12 +245,12 @@ export default function LiveDesk({
               <Users className="h-3.5 w-3.5 text-scanny-amber" />
               <h3 className="text-xs font-semibold text-scanny-text">Monetization queue</h3>
               {isTeam && (
-                <span className="rounded-full bg-scanny-surface-raised px-1.5 py-0.5 font-mono text-[9px] text-scanny-faint">
+                <span className="rounded-full bg-scanny-surface-raised px-1.5 py-0.5 font-mono text-[11px] text-scanny-faint">
                   {monetizationCandidates.length}
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-[10px] text-scanny-faint">People ready for your review</p>
+            <p className="mt-0.5 text-[11px] text-scanny-faint">People ready for your review</p>
           </div>
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-1.5">
             {session.isLoading || (isTeam && recommendations.isLoading) ? (
@@ -281,13 +282,13 @@ export default function LiveDesk({
                         <span className="mr-1.5 font-mono text-scanny-cyan">#{index + 1}</span>
                         {entry.caller.displayName || entry.caller.username}
                       </p>
-                      <p className="mt-0.5 truncate text-[9px] text-scanny-faint">
+                      <p className="mt-0.5 truncate text-[11px] text-scanny-faint">
                         @{entry.caller.username}
                       </p>
                     </div>
                     <Award className="h-3.5 w-3.5 shrink-0 text-scanny-accent" />
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between border-t border-scanny-border/80 pt-1.5 text-[10px]">
+                  <div className="mt-1.5 flex items-center justify-between border-t border-scanny-border/80 pt-1.5 text-[11px]">
                     <span className="text-scanny-muted">{entry.allTimeCalls} calls</span>
                     <span className="font-mono text-scanny-accent">{entry.certification.hitRatePct.toFixed(1)}% hit rate (1.5×+)</span>
                   </div>
@@ -312,12 +313,12 @@ export default function LiveDesk({
                 {isTeam ? "Recommended calls to buy" : "Certified caller feed"}
               </h3>
               {isTeam && (
-                <span className="rounded-full bg-scanny-surface-raised px-1.5 py-0.5 font-mono text-[9px] text-scanny-faint">
+                <span className="rounded-full bg-scanny-surface-raised px-1.5 py-0.5 font-mono text-[11px] text-scanny-faint">
                   {buyCallRecommendations.length}
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-[10px] text-scanny-faint">
+            <p className="mt-0.5 text-[11px] text-scanny-faint">
               {isTeam
                 ? "Ranked recent calls · last 24 hours"
                 : "Recent caller activity · last 24 hours"}
@@ -354,20 +355,20 @@ export default function LiveDesk({
                         ${item.symbol}
                         <span className="ml-1.5 font-normal text-scanny-faint">{item.name}</span>
                       </p>
-                      <p className="mt-0.5 truncate text-[9px] text-scanny-muted">
+                      <p className="mt-0.5 truncate text-[11px] text-scanny-muted">
                         {item.caller.displayName || item.caller.username} · {item.caller.hitRatePct.toFixed(1)}% hits (1.5×+)
                       </p>
                     </div>
-                    <time className="shrink-0 text-[9px] text-scanny-faint" title={new Date(item.calledAt).toLocaleString()}>
+                    <time className="shrink-0 text-[11px] text-scanny-faint" title={new Date(item.calledAt).toLocaleString()}>
                       {timeAgo(item.calledAt)}
                     </time>
                   </div>
-                  <p className="mt-1.5 text-[9px] text-scanny-faint">
+                  <p className="mt-1.5 text-[11px] text-scanny-faint">
                     {item.currentMultiplier.toFixed(2)}× · {item.scan ? `${item.scan.riskLevel} risk` : "No post-call scan"}
                     {item.scan ? ` · ${formatUsd(item.scan.liquidityUsd)} liquidity` : ""}
                   </p>
                   <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-scanny-border/80 pt-1.5">
-                    <code className="min-w-0 truncate font-mono text-[9px] text-scanny-faint">
+                    <code className="min-w-0 truncate font-mono text-[11px] text-scanny-faint">
                       {item.mint}
                     </code>
                     <div className="flex shrink-0 items-center gap-1">
@@ -398,7 +399,7 @@ export default function LiveDesk({
                     </div>
                   </div>
                   {item.scan?.riskFlags.length ? (
-                    <p className="mt-1.5 line-clamp-2 text-[9px] text-scanny-rose/80">
+                    <p className="mt-1.5 line-clamp-2 text-[11px] text-scanny-rose/80">
                       {item.scan.riskFlags.join(" · ")}
                     </p>
                   ) : null}
@@ -408,7 +409,7 @@ export default function LiveDesk({
               <div className="flex h-full flex-col items-center justify-center px-4 text-center">
                 <Clock3 className="h-5 w-5 text-scanny-faint" />
                 <p className="mt-2 text-xs text-scanny-muted">No recent certified calls</p>
-                <p className="mt-1 text-[10px] text-scanny-faint">New recommendations appear as calls arrive.</p>
+                <p className="mt-1 text-[11px] text-scanny-faint">New recommendations appear as calls arrive.</p>
               </div>
             )}
           </div>

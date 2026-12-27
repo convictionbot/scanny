@@ -66,9 +66,13 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
 
   it("isolates list, mutations and all analytics queries to managed guilds", async () => {
     const [caller] = await pg.db.insert(pg.callersTable).values({ discordUserId: callerId, username: "fixture", displayName: "Fixture" }).returning();
-    await pg.db.insert(pg.callsTable).values([ownGuild, otherGuild].map(guildId => ({ guildId, callerId: caller!.id, mint: guildId,
+    const fixtureCalls = await pg.db.insert(pg.callsTable).values([ownGuild, otherGuild].map(guildId => ({ guildId, callerId: caller!.id, mint: guildId,
       name: "test", symbol: "T", entryPriceUsd: 1, entryMarketCapUsd: 1, currentPriceUsd: 1, currentMarketCapUsd: 1,
-      athPriceUsd: 2, athMarketCapUsd: 2, athMultiplier: 2 })));
+      athPriceUsd: 2, athMarketCapUsd: 2, athMultiplier: 99, calledAt: new Date(Date.now() - 2 * 86_400_000) }))).returning();
+    await pg.db.insert(pg.callPeakObservationsTable).values(fixtureCalls.map(call => ({
+      callId: call.id, observedAt: new Date(+call.calledAt + 1000), marketCapUsd: 2, priceUsd: 1,
+      athMultiplier: 99, source: "jupiter", marketCapBasis: "market_cap", pairAddress: "P".repeat(32), quoteQuality: "verified",
+    })));
     expect((await request("/communities")).status).toBe(401);
     const list = await request("/communities", owner);
     expect(list.headers.get("cache-control")).toBe("private, no-store");
@@ -91,8 +95,99 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
     const analytics = (id: string) => `/trading?platform=discord&communityId=${id}&range=7d`;
     expect((await request(analytics(otherGuild), owner)).status).toBe(403);
     const data = await (await request(analytics(ownGuild), owner)).json();
-    expect(data).toMatchObject({ communityId: ownGuild, summary: { calls: 1, positiveCalls: 1 }, daily: [{ calls: 1 }], recent: [{ mint: ownGuild }] });
+    expect(data).toMatchObject({ communityId: ownGuild, summary: { calls: 1, positiveCalls: 1, bestAth: 2, averageAth: 2 }, daily: [{ calls: 1 }], recent: [{ mint: ownGuild }] });
     expect(JSON.stringify(data)).not.toContain(otherGuild);
+  });
+
+  it("keeps an early hit and a priced non-hit out of every result until exactly 24 hours", async () => {
+    const guildId = randomUUID();
+    const start = Date.now() - 3_600_000;
+    const end = start + 86_400_000;
+    await pg.db.transaction(async tx => {
+      const [caller] = await tx.insert(pg.callersTable).values({
+        discordUserId: randomUUID(), username: "timing", displayName: "Timing",
+      }).returning();
+      const rows = await tx.insert(pg.callsTable).values(["win", "miss", "unknown"].map(symbol => ({
+        guildId, callerId: caller!.id, mint: guildId + symbol, symbol, name: symbol,
+        calledAt: new Date(start), entryPriceUsd: 1, entryMarketCapUsd: 100,
+        currentPriceUsd: 1, currentMarketCapUsd: 100, athPriceUsd: 9, athMarketCapUsd: 900,
+      }))).returning();
+      const observed = new Date(start + 300_000);
+      await tx.insert(pg.callOutcomeSnapshotsTable).values(rows.slice(0, 2).map((call, i) => ({
+        callId: call.id, mint: call.mint, horizon: "5m", targetAt: observed, capturedAt: observed,
+        captureLagSec: 0, source: "jupiter", marketCapBasis: "market_cap", pairAddress: "P".repeat(32),
+        quoteQuality: "verified", liquidityUsd: 200, priceUsd: 1, marketCapUsd: i ? 110 : 150, returnMultiple: i ? 1.1 : 1.5,
+      })));
+      const clock = vi.spyOn(Date, "now").mockReturnValue(end - 1);
+      try {
+        expect(await svc.getCommunityTradingAnalytics(guildId, "7d", tx)).toMatchObject({
+          summary: { calls: 0, positiveCalls: 0, hitRatePct: 0 }, daily: [], recent: [],
+        });
+        clock.mockReturnValue(end);
+        expect(await svc.getCommunityTradingAnalytics(guildId, "7d", tx)).toMatchObject({
+          summary: { calls: 2, positiveCalls: 1, hitRatePct: 50 },
+          daily: [{ calls: 2, positiveCalls: 1 }], recent: [{ symbol: "miss" }, { symbol: "win" }],
+        });
+      } finally {
+        clock.mockRestore();
+      }
+      await tx.delete(pg.callersTable).where(eq(pg.callersTable.id, caller!.id));
+    });
+  });
+
+  it("aggregates all resolved calls in SQL but returns only the latest 30 verified details", async () => {
+    const { evaluateCallerCertification, scoredCallFields } = await import("../services/certificationEngine");
+    const guildId = randomUUID();
+    const day = 86_400_000;
+    const now = Date.now();
+    const evidence = { source: "jupiter", marketCapBasis: "market_cap", pairAddress: "P".repeat(32), quoteQuality: "verified" };
+    await pg.db.transaction(async tx => {
+      const [caller] = await tx.insert(pg.callersTable).values({
+        discordUserId: randomUUID(), username: "analyst", displayName: "Analyst",
+      }).returning();
+      // Keep the highest verified peak outside both the recent page and the 30-day range.
+      const ages = [...Array.from({ length: 31 }, (_, i) => day + (i + 1) * 60_000), 40 * day, 3 * day, day + 1_000, day + 2_000, day + 3_000];
+      const rows = await tx.insert(pg.callsTable).values(ages.map((age, i) => ({
+        callerId: caller!.id, guildId, mint: guildId + i, symbol: "T", name: "Test",
+        calledAt: new Date(now - age), entryPriceUsd: i === 35 ? 0 : 1, entryMarketCapUsd: 100,
+        currentPriceUsd: 1, currentMarketCapUsd: 100, netReturnPct: i === 32 ? -5 : 2.235,
+        athPriceUsd: 99, athMarketCapUsd: 9900, athMultiplier: 99,
+      }))).returning();
+      await tx.insert(pg.callPeakObservationsTable).values(rows.map((call, i) => ({
+        ...evidence, callId: call.id, observedAt: new Date(+call.calledAt + 100),
+        priceUsd: 1, marketCapUsd: i === 31 ? 500 : i === 32 || i === 33 ? 110 : 150,
+        quoteQuality: i === 34 ? null : "verified", athMultiplier: 99,
+      })));
+      const loss = rows[32]!;
+      const checkpoint = new Date(+loss.calledAt + 300_000);
+      await tx.insert(pg.callOutcomeSnapshotsTable).values({
+        ...evidence, callId: loss.id, mint: loss.mint, horizon: "5m", targetAt: checkpoint, capturedAt: checkpoint,
+        captureLagSec: 0, priceUsd: 1, liquidityUsd: 250, marketCapUsd: 125, returnMultiple: 1.25,
+      });
+      const reference = evaluateCallerCertification(await tx.select(scoredCallFields)
+        .from(pg.callsTable).where(eq(pg.callsTable.guildId, guildId)), now);
+      const query = vi.spyOn(tx, "execute");
+      const all = await svc.getCommunityTradingAnalytics(guildId, "all", tx);
+      expect(query).toHaveBeenCalledOnce();
+      // An application-side slice would return identical data while transferring the whole history.
+      const statement = query.mock.results[0]!.value.getQuery().sql;
+      expect(statement).toMatch(/group by/i);
+      expect(statement).toMatch(/limit 30\b[\s\S]+join callers/i);
+      expect(all.summary).toEqual({
+        calls: 33, positiveCalls: 32, bestAth: 5, averageAth: reference.avgAthMultiplier,
+        hitRatePct: reference.hitRatePct, averageReturnPct: reference.avgReturnPct,
+      });
+      expect(all.daily[0]).toEqual({ day: rows[31]!.calledAt.toISOString().slice(0, 10), calls: 1, positiveCalls: 1 });
+      expect(all.daily[1]).toMatchObject({ calls: 1, positiveCalls: 0 });
+      expect(all.daily.reduce((sum, bucket) => sum + bucket.calls, 0)).toBe(33);
+      expect(all.recent.map(c => c.id)).toEqual(rows.slice(0, 30).map(c => c.id));
+      expect(all.recent[0]).toMatchObject({ callerName: "Analyst", callerUsername: "analyst", athMultiplier: 1.5, calledAt: rows[0]!.calledAt });
+      expect((await svc.getCommunityTradingAnalytics(guildId, "30d", tx)).summary).toMatchObject({ calls: 32, bestAth: 1.5 });
+      expect(await svc.getCommunityTradingAnalytics(randomUUID(), "all", tx)).toMatchObject({
+        daily: [], recent: [], summary: { calls: 0, hitRatePct: 0, bestAth: 0, averageAth: 0, averageReturnPct: 0 },
+      });
+      await tx.delete(pg.callersTable).where(eq(pg.callersTable.id, caller!.id));
+    });
   });
 
   it("claims a chat once, scopes reads and atomic updates to its dashboard principal, revokes on unlink", async () => {

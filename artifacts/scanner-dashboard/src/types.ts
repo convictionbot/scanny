@@ -11,6 +11,7 @@ export interface CallerRecord {
 }
 
 export interface CertificationEval {
+  legacyReviewCount?: number;
   totalCallsCount: number;
   positiveCallsCount: number;
   hitRatePct: number;
@@ -38,6 +39,7 @@ export interface LeaderboardEntry {
 }
 
 export interface CalloutFeedEntry {
+  outcomeStatus?: "verified" | "tracking" | "unverified";
   id: number;
   mint: string;
   symbol: string;

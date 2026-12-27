@@ -1,3 +1,4 @@
+import { peakText, verifiedPeak } from "./callOutcomes";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -94,7 +95,7 @@ function Status({ value }: { value: string }) {
   return (
     <span
       data-testid={`status-certification-${value}`}
-      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${tone[value] ?? tone.unqualified}`}
+      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] ${tone[value] ?? tone.unqualified}`}
     >
       {value}
     </span>
@@ -114,11 +115,11 @@ function Metric({
 }) {
   return (
     <div className="border-l border-scanny-border pl-3 first:border-0 first:pl-0">
-      <p className="text-[10px] uppercase tracking-[0.16em] text-scanny-faint">
+      <p className="text-[11px] uppercase tracking-[0.16em] text-scanny-faint">
         {label}
       </p>
       <p className={`mt-1 font-mono text-lg font-semibold ${accent}`}>{value}</p>
-      {detail && <p className="mt-0.5 text-[10px] text-scanny-faint">{detail}</p>}
+      {detail && <p className="mt-0.5 text-[11px] text-scanny-faint">{detail}</p>}
     </div>
   );
 }
@@ -135,7 +136,7 @@ function SectionHeading({
   return (
     <div className="mb-3 flex items-end justify-between gap-3">
       <div>
-        <p className="text-[9px] font-semibold uppercase tracking-[0.2em] text-scanny-cyan/80">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-scanny-cyan/80">
           {eyebrow}
         </p>
         <h3 className="mt-1 text-sm font-semibold text-scanny-text">{title}</h3>
@@ -503,7 +504,7 @@ export default function AdminPanel() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] uppercase tracking-[0.18em] text-scanny-accent">Admin session confirmed</span>
+              <span className="text-[11px] uppercase tracking-[0.18em] text-scanny-accent">Admin session confirmed</span>
               <span className="h-1 w-1 rounded-full bg-scanny-accent" />
             </div>
             <div className="mt-1 flex items-center gap-2">
@@ -616,7 +617,7 @@ export default function AdminPanel() {
             count={recommendations.data?.monetizationCandidates.length ?? 0}
           />
           <p className="mb-4 text-[11px] leading-5 text-scanny-faint">
-            A hit requires a recorded market-cap peak at least 1.5× the entry market cap. Callers need 10 all-time calls and a 60% hit rate to qualify.
+            A hit requires a verified market-cap peak of at least 1.5× the submission entry within 24 hours. Callers need 10 counted calls and a 60% hit rate in their community to qualify.
             You still review and approve each person.
           </p>
           {recommendations.isLoading ? (
@@ -646,23 +647,23 @@ export default function AdminPanel() {
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[10px] text-scanny-cyan">#{index + 1}</span>
+                      <span className="font-mono text-[11px] text-scanny-cyan">#{index + 1}</span>
                       <b className="truncate text-xs text-scanny-text">
                         {entry.caller.displayName || entry.caller.username}
                       </b>
                       <Status value={entry.caller.certificationStatus} />
                     </div>
-                    <p className="mt-1 text-[10px] text-scanny-muted">
+                    <p className="mt-1 text-[11px] text-scanny-muted">
                       @{entry.caller.username} · {entry.allTimeCalls} calls · {pct(entry.certification.hitRatePct)} hit rate
                     </p>
-                    <p className="mt-1 text-[10px] text-scanny-faint">
-                      {entry.certification.positiveCallsCount} calls reached 1.5× market cap · {pct(entry.certification.aggregateReturnPct)} total return
+                    <p className="mt-1 text-[11px] text-scanny-faint">
+                      {entry.certification.positiveCallsCount} calls reached 1.5× market cap in 24 hours · {pct(entry.certification.aggregateReturnPct)} total return
                     </p>
                   </div>
                   <button
                     data-testid={`button-review-monetization-${entry.caller.id}`}
                     onClick={() => setSelectedId(entry.caller.id)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-scanny-accent/30 bg-scanny-accent/10 px-3 py-2 text-[10px] font-medium text-scanny-accent hover:bg-scanny-accent/20"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-scanny-accent/30 bg-scanny-accent/10 px-3 py-2 text-[11px] font-medium text-scanny-accent hover:bg-scanny-accent/20"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Review + qualify
                   </button>
@@ -724,28 +725,28 @@ export default function AdminPanel() {
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-[10px] text-scanny-cyan">#{index + 1}</span>
+                          <span className="font-mono text-[11px] text-scanny-cyan">#{index + 1}</span>
                           <b className="text-xs text-scanny-text">${item.symbol}</b>
-                          <span className="max-w-[220px] truncate text-[10px] text-scanny-faint">{item.name}</span>
+                          <span className="max-w-[220px] truncate text-[11px] text-scanny-faint">{item.name}</span>
                         </div>
-                        <p className="mt-1 text-[10px] text-scanny-muted">
+                        <p className="mt-1 text-[11px] text-scanny-muted">
                           {item.caller.displayName || item.caller.username} · @{item.caller.username}
                         </p>
-                        <p className="mt-1 text-[10px] text-scanny-faint">
+                        <p className="mt-1 text-[11px] text-scanny-faint">
                           {item.caller.allTimeCalls} calls · {pct(item.caller.hitRatePct)} all-time hit rate · {formatDate(item.calledAt)}
                         </p>
                       </div>
                       <div className="text-right">
-                        <p className={`text-[10px] font-semibold uppercase ${riskTone}`}>
+                        <p className={`text-[11px] font-semibold uppercase ${riskTone}`}>
                           {item.scan ? `${item.scan.riskLevel} risk` : "No scan"}
                         </p>
-                        <p className={`mt-1 font-mono text-[10px] ${item.netReturnPct >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}>
+                        <p className={`mt-1 font-mono text-[11px] ${item.netReturnPct >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}>
                           {item.currentMultiplier.toFixed(2)}× · {pct(item.netReturnPct)}
                         </p>
                       </div>
                     </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-scanny-border pt-2">
-                      <p className="text-[10px] text-scanny-faint">
+                      <p className="text-[11px] text-scanny-faint">
                         Current cap {usd(item.currentMarketCapUsd)}
                         {item.scan ? ` · Liquidity ${usd(item.scan.liquidityUsd)}` : " · No post-call scan"}
                       </p>
@@ -754,14 +755,14 @@ export default function AdminPanel() {
                           type="button"
                           data-testid={`button-chart-buy-call-${item.id}`}
                           onClick={() => setMarketChartCallId(item.id)}
-                          className="rounded-lg border border-scanny-cyan/30 px-2.5 py-1.5 text-[10px] text-scanny-cyan hover:bg-scanny-cyan/10"
+                          className="rounded-lg border border-scanny-cyan/30 px-2.5 py-1.5 text-[11px] text-scanny-cyan hover:bg-scanny-cyan/10"
                         >
                           View chart
                         </button>
                         <button
                           data-testid={`button-review-buy-caller-${item.id}`}
                           onClick={() => setSelectedId(item.caller.profileId)}
-                          className="rounded-lg border border-scanny-border-strong px-2.5 py-1.5 text-[10px] text-scanny-muted hover:bg-scanny-surface-raised"
+                          className="rounded-lg border border-scanny-border-strong px-2.5 py-1.5 text-[11px] text-scanny-muted hover:bg-scanny-surface-raised"
                         >
                           Review caller
                         </button>
@@ -770,14 +771,14 @@ export default function AdminPanel() {
                           target="_blank"
                           rel="noreferrer"
                           data-testid={`link-review-buy-token-${item.id}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-scanny-cyan/25 px-2.5 py-1.5 text-[10px] text-scanny-cyan hover:bg-scanny-cyan/10"
+                          className="inline-flex items-center gap-1 rounded-lg border border-scanny-cyan/25 px-2.5 py-1.5 text-[11px] text-scanny-cyan hover:bg-scanny-cyan/10"
                         >
                           Inspect token <ExternalLink className="h-3 w-3" />
                         </a>
                       </div>
                     </div>
                     {item.scan?.riskFlags.length ? (
-                      <p className="mt-2 text-[10px] text-scanny-rose/80">
+                      <p className="mt-2 text-[11px] text-scanny-rose/80">
                         Risk flags: {item.scan.riskFlags.slice(0, 3).join(" · ")}
                       </p>
                     ) : null}
@@ -800,7 +801,7 @@ export default function AdminPanel() {
           count={(callers.data?.entries ?? []).filter((entry) => entry.caller.certificationStatus === "certified" && entry.caller.certifiedBy === "system:auto-certify").length}
         />
         <p className="mb-4 text-[11px] leading-5 text-scanny-faint">
-          Callers monetized automatically when they hit the 10-call / 60% hit-rate gate. Discord team can still revoke or re-review any profile below.
+          Callers certified automatically when they hit the 10-call / 60% hit-rate gate. Discord team can still revoke or re-review any profile below.
         </p>
         {callers.isLoading ? (
           <div className="space-y-2">
@@ -822,9 +823,9 @@ export default function AdminPanel() {
                     <div className="flex flex-wrap items-center gap-2">
                       <b className="truncate text-xs text-scanny-text">{entry.caller.displayName || entry.caller.username}</b>
                       <Status value={entry.caller.certificationStatus} />
-                      <span className="rounded-full border border-scanny-accent/25 px-2 py-0.5 text-[9px] uppercase tracking-[0.14em] text-scanny-accent">auto</span>
+                      <span className="rounded-full border border-scanny-accent/25 px-2 py-0.5 text-[11px] uppercase tracking-[0.14em] text-scanny-accent">auto</span>
                     </div>
-                    <p className="mt-1 text-[10px] text-scanny-muted">
+                    <p className="mt-1 text-[11px] text-scanny-muted">
                       @{entry.caller.username} · {entry.allTimeCalls} calls · {pct(entry.hitRatePct)} hit rate
                       {entry.caller.certifiedAt ? ` · ${formatDate(entry.caller.certifiedAt)}` : ""}
                     </p>
@@ -832,7 +833,7 @@ export default function AdminPanel() {
                   <button
                     data-testid={`button-review-auto-certified-${entry.caller.id}`}
                     onClick={() => setSelectedId(entry.caller.id)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-scanny-accent/30 bg-scanny-accent/10 px-3 py-2 text-[10px] font-medium text-scanny-accent hover:bg-scanny-accent/20"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-scanny-accent/30 bg-scanny-accent/10 px-3 py-2 text-[11px] font-medium text-scanny-accent hover:bg-scanny-accent/20"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" /> Review
                   </button>
@@ -878,7 +879,7 @@ export default function AdminPanel() {
         <div className="grid gap-4 xl:grid-cols-[minmax(280px,0.34fr)_minmax(0,1fr)]">
           <aside className={`${panel} overflow-hidden`}>
             <div className="border-b border-scanny-border px-4 py-4">
-              <p className="text-[9px] uppercase tracking-[0.2em] text-scanny-cyan/80">Directory / {callers.data.entries.length}</p>
+              <p className="text-[11px] uppercase tracking-[0.2em] text-scanny-cyan/80">Directory / {callers.data.entries.length}</p>
               <h2 className="mt-1 text-sm font-semibold text-scanny-text">Caller review queue</h2>
             </div>
             <div className="max-h-[720px] overflow-auto p-2">
@@ -905,15 +906,15 @@ export default function AdminPanel() {
                         <b className="truncate text-xs font-medium text-scanny-text" data-testid={`text-caller-name-${entry.caller.id}`}>
                           {entry.caller.displayName || entry.caller.username}
                         </b>
-                        <span className="font-mono text-[10px] text-scanny-faint">#{entry.rank}</span>
+                        <span className="font-mono text-[11px] text-scanny-faint">#{entry.rank}</span>
                       </span>
                       <span className="mt-1 flex items-center justify-between gap-2">
-                        <span className="truncate text-[10px] text-scanny-faint">
+                        <span className="truncate text-[11px] text-scanny-faint">
                           @{entry.caller.username} · {short(entry.caller.guildId, 8)}
                         </span>
                         <Status value={entry.caller.certificationStatus} />
                       </span>
-                      <span className="mt-2 flex gap-3 font-mono text-[10px] text-scanny-muted">
+                      <span className="mt-2 flex gap-3 font-mono text-[11px] text-scanny-muted">
                         <span>{entry.allTimeCalls} calls</span>
                         <span>{pct(entry.hitRatePct)} hit</span>
                       </span>
@@ -988,9 +989,9 @@ export default function AdminPanel() {
                   </div>
                   <div className="mt-4 grid grid-cols-2 gap-y-4 border-t border-scanny-border pt-4 sm:grid-cols-4">
                     <Metric label="Call count" value={String(evaluation?.totalCallsCount ?? 0)} detail={`${evaluation?.positiveCallsCount ?? 0} reached 1.5×`} />
-                    <Metric label="Hit rate" value={pct(evaluation?.hitRatePct)} detail="1.5× peak, all-time" accent="text-scanny-accent" />
+                    <Metric label="Hit rate" value={pct(evaluation?.hitRatePct)} detail="1.5× market cap in 24 hours" accent="text-scanny-accent" />
                     <Metric label="Aggregate return" value={pct(evaluation?.aggregateReturnPct)} detail={`avg ${pct(evaluation?.avgReturnPct)}`} accent={(evaluation?.aggregateReturnPct ?? 0) >= 0 ? "text-scanny-accent" : "text-scanny-rose"} />
-                    <Metric label="Average / peak ATH" value={`${evaluation?.avgAthMultiplier.toFixed(2) ?? "—"}× / ${evaluation?.bestAthMultiplier.toFixed(2) ?? "—"}×`} detail={`avg entry ${evaluation?.avgMultiplier.toFixed(2) ?? "—"}×`} accent="text-scanny-cyan" />
+                    <Metric label="Average / best 24h peak" value={`${evaluation?.avgAthMultiplier.toFixed(2) ?? "—"}× / ${evaluation?.bestAthMultiplier.toFixed(2) ?? "—"}×`} detail={`avg current multiple ${evaluation?.avgMultiplier.toFixed(2) ?? "—"}×`} accent="text-scanny-cyan" />
                   </div>
                 </div>
 
@@ -1011,21 +1012,21 @@ export default function AdminPanel() {
                       </div>
                     </div>
                     <div className="min-w-[220px] flex-1 lg:max-w-sm">
-                      <label htmlFor="certification-reason" className="mb-1.5 block text-[10px] uppercase tracking-[0.15em] text-scanny-faint">Audit reason · optional</label>
+                      <label htmlFor="certification-reason" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-scanny-faint">Audit reason · optional</label>
                       <input id="certification-reason" data-testid="input-certification-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Add context to the audit entry" className="w-full rounded-lg border border-scanny-border-strong bg-scanny-surface-muted/90 px-3 py-2 text-xs text-scanny-text outline-none placeholder:text-scanny-faint focus:border-scanny-cyan/50" />
                     </div>
                   </div>
                   {evaluation?.failureReasons?.length ? (
                     <div className="mt-3 flex flex-wrap gap-2" data-testid="list-qualification-failures">
                       {evaluation.failureReasons.map((failure, index) => (
-                        <span key={`${index}-${failure}`} className="inline-flex items-center gap-1.5 rounded-md border border-scanny-amber/15 bg-scanny-amber/5 px-2 py-1 text-[10px] text-scanny-amber/80">
+                        <span key={`${index}-${failure}`} className="inline-flex items-center gap-1.5 rounded-md border border-scanny-amber/15 bg-scanny-amber/5 px-2 py-1 text-[11px] text-scanny-amber/80">
                           <AlertTriangle className="h-3 w-3" /> {failure}
                         </span>
                       ))}
                     </div>
                   ) : null}
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-scanny-border pt-3">
-                    <div className="min-w-0 text-[10px] leading-5 text-scanny-faint">
+                    <div className="min-w-0 text-[11px] leading-5 text-scanny-faint">
                       <div className="flex flex-wrap items-center gap-2">
                         <span>Wallet:</span>
                         {data.caller.payoutWallet ? (
@@ -1062,7 +1063,7 @@ export default function AdminPanel() {
                 >
                   <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="text-[9px] font-semibold uppercase tracking-[0.2em] text-scanny-amber">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-scanny-amber">
                         Discord team · primary control
                       </p>
                       <h3 className="mt-1 text-sm font-semibold text-scanny-text">Manual Monetize Override</h3>
@@ -1070,7 +1071,7 @@ export default function AdminPanel() {
                         One-time exception monetizes this caller without the call-count / hit-rate gate. Revoke removes monetization access. Auto-certify is the happy path elsewhere — these controls stay first-class for Discord developers.
                       </p>
                     </div>
-                    <span className="rounded-full border border-scanny-amber/30 bg-scanny-amber/10 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-scanny-amber">
+                    <span className="rounded-full border border-scanny-amber/30 bg-scanny-amber/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-scanny-amber">
                       Override
                     </span>
                   </div>
@@ -1104,8 +1105,8 @@ export default function AdminPanel() {
                   {data.calls.length ? (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[760px] text-left text-[11px]">
-                        <thead className="border-y border-scanny-border text-[9px] uppercase tracking-[0.14em] text-scanny-faint">
-                          <tr>{["Asset / mint", "Called", "Entry", "Current", "ATH", "Net return", "Route"].map((heading) => <th key={heading} className="px-3 py-2.5 font-medium">{heading}</th>)}</tr>
+                        <thead className="border-y border-scanny-border text-[11px] uppercase tracking-[0.14em] text-scanny-faint">
+                          <tr>{["Asset / mint", "Called", "Entry", "Current", "24h market-cap peak", "Scanner move", "Outcome"].map((heading) => <th key={heading} className="px-3 py-2.5 font-medium">{heading}</th>)}</tr>
                         </thead>
                         <tbody>
                           {data.calls.map((call) => (
@@ -1121,17 +1122,19 @@ export default function AdminPanel() {
                                   <b className="text-scanny-cyan underline decoration-scanny-cyan/30 underline-offset-2">{call.symbol}</b>
                                   <span className="ml-2 text-scanny-faint">{call.name}</span>
                                 </button>
-                                <span className="mt-1 flex items-center gap-1.5 font-mono text-[9px] text-scanny-faint">
+                                <span className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-scanny-faint">
                                   {short(call.mint, 8)}
                                   <CopyAddressButton address={call.mint} label="Copy contract address" compact />
                                 </span>
                               </td>
                               <td className="whitespace-nowrap px-3 py-3 text-scanny-muted">{formatDate(call.calledAt)}</td>
-                              <td className="px-3 py-3 font-mono text-scanny-muted">{usd(call.entryPriceUsd)}<span className="block text-[9px] text-scanny-faint">{usd(call.entryMarketCapUsd)} cap</span></td>
-                              <td className="px-3 py-3 font-mono text-scanny-muted">{usd(call.currentPriceUsd)}<span className="block text-[9px] text-scanny-faint">{call.currentMultiplier.toFixed(2)}×</span></td>
-                              <td className="px-3 py-3 font-mono text-scanny-cyan">{usd(call.athPriceUsd)}<span className="block text-[9px] text-scanny-cyan/70">{call.athMultiplier.toFixed(2)}×</span></td>
+                              <td className="px-3 py-3 font-mono text-scanny-muted">{usd(call.entryPriceUsd)}<span className="block text-[11px] text-scanny-faint">{usd(call.entryMarketCapUsd)} cap</span></td>
+                              <td className="px-3 py-3 font-mono text-scanny-muted">{usd(call.currentPriceUsd)}<span className="block text-[11px] text-scanny-faint">{call.currentMultiplier.toFixed(2)}×</span></td>
+                              <td className="px-3 py-3 font-mono text-scanny-cyan">
+                                {verifiedPeak(call) === null ? "—" : usd(call.athMarketCapUsd)}
+                              </td>
                               <td className={`px-3 py-3 font-mono ${(call.netReturnPct ?? 0) >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}>{pct(call.netReturnPct)}</td>
-                              <td className="px-3 py-3 text-scanny-faint">Tracked</td>
+                              <td className="px-3 py-3 text-scanny-faint">{peakText(call)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1144,11 +1147,11 @@ export default function AdminPanel() {
                   <summary className="cursor-pointer list-none">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <p className="text-[9px] font-semibold uppercase tracking-[0.2em] text-scanny-faint">Collapsed · secondary</p>
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-scanny-faint">Collapsed · secondary</p>
                         <h3 className="mt-1 text-sm font-semibold text-scanny-text">Buy / Sell / Reward audit &amp; manual payout card</h3>
                         <p className="mt-1 text-[11px] text-scanny-faint">Recording-only action log and payment-card send. Manual Monetize Override stays above.</p>
                       </div>
-                      <span className="rounded-full border border-scanny-border px-2.5 py-1 text-[10px] text-scanny-muted group-open:border-scanny-cyan/30 group-open:text-scanny-cyan">Expand</span>
+                      <span className="rounded-full border border-scanny-border px-2.5 py-1 text-[11px] text-scanny-muted group-open:border-scanny-cyan/30 group-open:text-scanny-cyan">Expand</span>
                     </div>
                   </summary>
                   <div className="mt-4 space-y-4 border-t border-scanny-border pt-4">
@@ -1162,7 +1165,7 @@ export default function AdminPanel() {
                     Record a manual Buy, Sell, or Caller Reward for one of this caller’s coins. Saving only creates an audit record; it never submits a trade, transfer, or payment notification.
                   </p>
                   <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                    <label className="text-[10px] text-scanny-faint">
+                    <label className="text-[11px] text-scanny-faint">
                       Call and coin
                       <select
                         data-testid="select-manual-action-call"
@@ -1178,7 +1181,7 @@ export default function AdminPanel() {
                         ))}
                       </select>
                     </label>
-                    <label className="text-[10px] text-scanny-faint">
+                    <label className="text-[11px] text-scanny-faint">
                       Action
                       <select
                         data-testid="select-manual-action-type"
@@ -1191,7 +1194,7 @@ export default function AdminPanel() {
                         <option value="caller_reward">Caller Reward</option>
                       </select>
                     </label>
-                    <label className="text-[10px] text-scanny-faint">
+                    <label className="text-[11px] text-scanny-faint">
                       Amount in USD
                       <input
                         type="number"
@@ -1205,7 +1208,7 @@ export default function AdminPanel() {
                         className="mt-1 block w-full rounded-lg border border-scanny-border-strong bg-scanny-surface-muted px-3 py-2 text-xs text-scanny-text"
                       />
                     </label>
-                    <label className="text-[10px] text-scanny-faint">
+                    <label className="text-[11px] text-scanny-faint">
                       Note · optional
                       <input
                         maxLength={500}
@@ -1226,7 +1229,7 @@ export default function AdminPanel() {
                         {manualActionFeedback.message}
                       </p>
                     ) : (
-                      <span className="text-[10px] text-scanny-faint">Actor and timestamp are recorded by the server.</span>
+                      <span className="text-[11px] text-scanny-faint">Actor and timestamp are recorded by the server.</span>
                     )}
                     <button
                       type="button"
@@ -1253,9 +1256,9 @@ export default function AdminPanel() {
                           <div className="text-xs text-scanny-text">
                             <b className="text-scanny-amber">{entry.action.replace("_", " ")}</b>
                             <span className="ml-2">${entry.symbol} · {usd(entry.amountUsd)}</span>
-                            {entry.note && <p className="mt-1 text-[10px] text-scanny-faint">{entry.note}</p>}
+                            {entry.note && <p className="mt-1 text-[11px] text-scanny-faint">{entry.note}</p>}
                           </div>
-                          <div className="text-right text-[9px] text-scanny-faint">
+                          <div className="text-right text-[11px] text-scanny-faint">
                             <time>{formatDate(entry.createdAt)}</time>
                             <span className="block font-mono">{short(entry.actorWallet, 10)}</span>
                           </div>
@@ -1271,7 +1274,7 @@ export default function AdminPanel() {
                       <p className="mb-4 text-[11px] leading-5 text-scanny-muted">
                         This sends a card only; it does not transfer funds. Use it after the payment has already been sent.
                       </p>
-                      <label htmlFor="manual-payout-amount" className="mb-1.5 block text-[10px] uppercase tracking-[0.15em] text-scanny-faint">
+                      <label htmlFor="manual-payout-amount" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-scanny-faint">
                         Amount in USD
                       </label>
                       <input
@@ -1356,23 +1359,23 @@ export default function AdminPanel() {
                           return (
                             <article key={scan.id} data-testid={`card-admin-scan-${scan.id}`} className="rounded-lg border border-scanny-border bg-scanny-surface-muted/60 p-3">
                               <div className="flex flex-wrap items-start justify-between gap-2">
-                                <div><b className="text-xs text-scanny-text">{scan.symbol}</b><span className="ml-2 text-[10px] text-scanny-faint">{scan.name}</span><p className="mt-1 flex items-center gap-1.5 font-mono text-[9px] text-scanny-faint">{short(scan.mint, 8)}<CopyAddressButton address={scan.mint} label="Copy contract address" compact /></p></div>
-                                <div className="text-right"><span className={`font-mono text-[10px] font-semibold uppercase ${riskTone}`}>{scan.riskLevel} risk</span><p className="mt-1 text-[9px] text-scanny-faint">{formatDate(scan.scannedAt)}</p></div>
+                                <div><b className="text-xs text-scanny-text">{scan.symbol}</b><span className="ml-2 text-[11px] text-scanny-faint">{scan.name}</span><p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-scanny-faint">{short(scan.mint, 8)}<CopyAddressButton address={scan.mint} label="Copy contract address" compact /></p></div>
+                                <div className="text-right"><span className={`font-mono text-[11px] font-semibold uppercase ${riskTone}`}>{scan.riskLevel} risk</span><p className="mt-1 text-[11px] text-scanny-faint">{formatDate(scan.scannedAt)}</p></div>
                               </div>
-                              <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-[10px]">
+                              <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-[11px]">
                                 <span className="text-scanny-muted">Price <b className="block mt-1 text-scanny-text">{usd(scan.priceUsd)}</b></span>
                                 <span className="text-scanny-muted">Liquidity <b className="block mt-1 text-scanny-text">{usd(scan.liquidityUsd)}</b></span>
                                 <span className="text-scanny-muted">Top 10 <b className="block mt-1 text-scanny-text">{pct(scan.top10HolderPct)}</b></span>
                               </div>
                               <div className="mt-3 flex flex-wrap gap-1.5">
-                                <span className="rounded border border-scanny-border px-1.5 py-1 text-[9px] text-scanny-muted">Risk {scan.riskScore ?? "N/A"}</span>
-                                <span className={`rounded border px-1.5 py-1 text-[9px] ${scan.mintAuthorityRevoked ? "border-scanny-accent/20 text-scanny-accent" : "border-scanny-amber/20 text-scanny-amber"}`}>Mint auth {scan.mintAuthorityRevoked === null ? "unknown" : scan.mintAuthorityRevoked ? "revoked" : "active"}</span>
-                                <span className={`rounded border px-1.5 py-1 text-[9px] ${scan.freezeAuthorityRevoked ? "border-scanny-accent/20 text-scanny-accent" : "border-scanny-amber/20 text-scanny-amber"}`}>Freeze auth {scan.freezeAuthorityRevoked === null ? "unknown" : scan.freezeAuthorityRevoked ? "revoked" : "active"}</span>
-                                <span className="rounded border border-scanny-border px-1.5 py-1 text-[9px] text-scanny-muted">LP burned {pct(scan.lpBurnedPct)}</span>
+                                <span className="rounded border border-scanny-border px-1.5 py-1 text-[11px] text-scanny-muted">Risk {scan.riskScore ?? "N/A"}</span>
+                                <span className={`rounded border px-1.5 py-1 text-[11px] ${scan.mintAuthorityRevoked ? "border-scanny-accent/20 text-scanny-accent" : "border-scanny-amber/20 text-scanny-amber"}`}>Mint auth {scan.mintAuthorityRevoked === null ? "unknown" : scan.mintAuthorityRevoked ? "revoked" : "active"}</span>
+                                <span className={`rounded border px-1.5 py-1 text-[11px] ${scan.freezeAuthorityRevoked ? "border-scanny-accent/20 text-scanny-accent" : "border-scanny-amber/20 text-scanny-amber"}`}>Freeze auth {scan.freezeAuthorityRevoked === null ? "unknown" : scan.freezeAuthorityRevoked ? "revoked" : "active"}</span>
+                                <span className="rounded border border-scanny-border px-1.5 py-1 text-[11px] text-scanny-muted">LP burned {pct(scan.lpBurnedPct)}</span>
                               </div>
                               {scan.riskFlags.length > 0 && (
                                 <div className="mt-2 flex flex-wrap gap-1.5">
-                                  {scan.riskFlags.map((flag, index) => <span key={`${index}-${flag}`} className="rounded bg-scanny-rose/10 px-1.5 py-1 text-[9px] text-scanny-rose/80">{flag}</span>)}
+                                  {scan.riskFlags.map((flag, index) => <span key={`${index}-${flag}`} className="rounded bg-scanny-rose/10 px-1.5 py-1 text-[11px] text-scanny-rose/80">{flag}</span>)}
                                 </div>
                               )}
                             </article>
@@ -1396,10 +1399,10 @@ export default function AdminPanel() {
                                   <p className="text-[11px] font-medium text-scanny-text">
                                     <span className="capitalize">{audit.previousStatus}</span><ArrowDownRight className="mx-1 inline h-3 w-3 text-scanny-faint" /><span className="capitalize">{audit.newStatus}</span>
                                   </p>
-                                  <span className="font-mono text-[9px] text-scanny-faint">{formatDate(audit.createdAt)}</span>
+                                  <span className="font-mono text-[11px] text-scanny-faint">{formatDate(audit.createdAt)}</span>
                                 </div>
-                                <p className="mt-1 text-[10px] text-scanny-faint">Actor <span className="text-scanny-muted">{audit.actor}</span>{audit.reason && <span> · {audit.reason}</span>}</p>
-                                {audit.metricsSnapshot && <p className="mt-1 text-[9px] text-scanny-faint">Metrics snapshot captured at action</p>}
+                                <p className="mt-1 text-[11px] text-scanny-faint">Actor <span className="text-scanny-muted">{audit.actor}</span>{audit.reason && <span> · {audit.reason}</span>}</p>
+                                {audit.metricsSnapshot && <p className="mt-1 text-[11px] text-scanny-faint">Metrics snapshot captured at action</p>}
                               </div>
                             </div>
                           ))}
@@ -1408,7 +1411,7 @@ export default function AdminPanel() {
                     </div>
                   </div>
                 </div>
-                <div className={`${panel} flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[10px] text-scanny-faint`}>
+                <div className={`${panel} flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[11px] text-scanny-faint`}>
                   <span className="inline-flex items-center gap-2"><KeyRound className="h-3.5 w-3.5 text-scanny-cyan" /> Caller records are served only within this authenticated session.</span>
                   <span className="inline-flex items-center gap-1.5 font-mono"><Clock3 className="h-3 w-3" /> Updated {formatDate(data.caller.updatedAt)}</span>
                 </div>

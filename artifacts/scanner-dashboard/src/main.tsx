@@ -3,14 +3,19 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./index.css";
 import App from "./App";
+import { restoreDiscordTab } from "./siteRoutes";
+import { SiteThemeProvider } from "./SiteChrome";
 import SiteAccessGate from "./SiteAccessGate";
 
+restoreDiscordTab();
 const queryClient = new QueryClient();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <SiteAccessGate><App /></SiteAccessGate>
+      <SiteThemeProvider>
+        <SiteAccessGate><App /></SiteAccessGate>
+      </SiteThemeProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

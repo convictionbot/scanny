@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Moon, Pause, Play, Send, Sun } from "lucide-react";
+import { Send } from "lucide-react";
+import { MotionToggle, SiteBrand, ThemeToggle, useSiteTheme } from "./SiteChrome";
 import GlimmeringBillsStage from "./GlimmeringBillsStage";
 import VaultMeter from "./VaultMeter";
 import DocumentLinks from "./DocumentLinks";
@@ -188,8 +189,9 @@ const scanRows = [
 ];
 
 function ScanExample() {
+  const [submitted, setSubmitted] = useState(false);
   return (
-    <Example caption="High top-holder and fresh-wallet numbers are warning signs.">
+    <Example caption="Demo only. High top-holder and fresh-wallet numbers are warning signs.">
       <div className="chat">
         <div className="chat-line">
           <span className="chat-avatar" aria-hidden="true">M</span>
@@ -229,6 +231,16 @@ function ScanExample() {
                   </div>
                 ))}
               </dl>
+              <button
+                type="button"
+                className="scan-demo"
+                onClick={() => setSubmitted(!submitted)}
+              >
+                {submitted ? "Reset example" : "Submit example"}
+              </button>
+              <p className="scan-demo-status" aria-live="polite">
+                {submitted ? "Example entry · $42.6K" : "Preview only · No call yet"}
+              </p>
             </div>
           </div>
         </div>
@@ -286,7 +298,7 @@ function MonetizedCard() {
         className="share-card"
         viewBox="0 0 1200 675"
         role="img"
-        aria-label="Example welcome card: Congratulations, you've been monetized"
+        aria-label="Example welcome card: Congratulations, you've been certified"
       >
         <defs>
           <linearGradient id="guide-gold" x2="0" y2="1">
@@ -347,7 +359,7 @@ function MonetizedCard() {
             strokeLinejoin="round"
             paintOrder="stroke"
           >
-            MONETIZED
+            CERTIFIED
           </text>
           <text className="ol" x="600" y="454" fontSize="28">Welcome to Scanny Caller Rewards</text>
         </g>
@@ -391,7 +403,7 @@ function PeakPlay() {
     <section className="peak" aria-labelledby="peak-title">
       <div className="peak-intro">
         <h2 id="peak-title">See how far it ran</h2>
-        <p>Scanny keeps track of your call&apos;s peak. Reach 1.5x and it counts as a hit.</p>
+        <p>A hit means the verified market cap reached at least 1.5× your entry within 24 hours. A peak alone earns no reward.</p>
       </div>
       <PnlCard peak={peak} />
       <div className="peak-control">
@@ -442,8 +454,8 @@ function ShareButton() {
   );
 }
 
-export default function LandingPage() {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+export default function LandingPage({ signedIn = false }: { signedIn?: boolean }) {
+  const { theme, onToggleTheme } = useSiteTheme();
   const [motionPaused, setMotionPaused] = useState(false);
 
   return (
@@ -460,11 +472,11 @@ export default function LandingPage() {
 
       <div className="guide">
         <header className="guide-header">
-          <div className="guide-brand">Scanny</div>
+          <SiteBrand />
 
           <div className="guide-controls">
             <a className="guide-pill" href="/rules.html" data-testid="link-rules-header">Rules</a>
-            <a className="guide-pill" href="/login" data-testid="link-dashboard">Dashboard</a>
+            <a className="guide-pill" href={signedIn ? "/dashboard" : "/login"} data-testid="link-dashboard">Dashboard</a>
             <a
               className="guide-icon-btn"
               href={X_URL}
@@ -476,33 +488,8 @@ export default function LandingPage() {
             >
               <XIcon />
             </a>
-            <button
-              type="button"
-              className="guide-icon-btn"
-              onClick={() => setMotionPaused((prev) => !prev)}
-              aria-label={motionPaused ? "Resume motion" : "Pause motion"}
-              title={motionPaused ? "Resume motion" : "Pause motion"}
-            >
-              {motionPaused ? (
-                <Play size={16} aria-hidden="true" />
-              ) : (
-                <Pause size={16} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="guide-icon-btn"
-              onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme === "dark" ? "Light mode" : "Dark mode"}
-              data-testid="button-theme-toggle"
-            >
-              {theme === "dark" ? (
-                <Sun size={16} aria-hidden="true" />
-              ) : (
-                <Moon size={16} aria-hidden="true" />
-              )}
-            </button>
+            <MotionToggle paused={motionPaused} onToggleMotion={() => setMotionPaused(p => !p)} />
+            <ThemeToggle theme={theme} onToggleTheme={onToggleTheme} />
           </div>
         </header>
 
@@ -529,24 +516,10 @@ export default function LandingPage() {
 
           <section className="step step-call" aria-labelledby="call-title">
             <div className="step-text">
-              <h2 id="call-title">Call</h2>
-              <p>Drop a coin&apos;s address in the chat. Scanny replies with a scan, and your call is on the record.</p>
-              <div className="timer">
-                <div className="timer-bar" aria-hidden="true">
-                  <span />
-                  <span />
-                </div>
-                <div className="timer-labels">
-                  <div>
-                    <strong>First 15 seconds</strong>
-                    Remove it and it won&apos;t count
-                  </div>
-                  <div className="pl-3">
-                    <strong>After that</strong>
-                    It counts as your call
-                  </div>
-                </div>
-              </div>
+              <h2 id="call-title">Submit a call</h2>
+              <p>Use /scan with a Solana address in Discord or Telegram to preview a token. Only the original sender can press <strong>Submit</strong> to record a call.</p>
+              <p className="note">Your entry starts when you submit. Refresh updates the preview without making a call.</p>
+              <p className="note">Wait <strong>120 seconds</strong> between submissions across groups and verified linked accounts.</p>
             </div>
             <Arrow />
             <div className="step-image">
@@ -558,9 +531,9 @@ export default function LandingPage() {
 
           <section className="step step-monetized" aria-labelledby="monetized-title">
             <div className="step-text">
-              <h2 id="monetized-title">Get monetized</h2>
-              <p>Monetized callers can earn rewards for their calls.</p>
-              <p className="note">Subject to Review.</p>
+              <h2 id="monetized-title">Get certified</h2>
+              <p>Reach 10 counted calls and a 60% hit rate in one community to qualify for certification.</p>
+              <p className="note">Certification makes you eligible for caller rewards.</p>
             </div>
             <Arrow />
             <div className="step-image">
@@ -571,8 +544,8 @@ export default function LandingPage() {
           <section className="step step-paid" aria-labelledby="paid-title">
             <div className="step-text">
               <h2 id="paid-title">Get paid</h2>
-              <p>When you earn rewards, you get a card to show for it.</p>
-              <p className="note">Amounts change, and rewards are not guaranteed.</p>
+              <p>Your share is 50% of realized profit after costs on qualifying trades.</p>
+              <p className="note">Losses can reduce pending rewards. Payments require review and are never guaranteed.</p>
               <p><a className="guide-pill" href="/rules.html" data-testid="link-rules-rewards">Read the caller rules</a></p>
             </div>
             <Arrow />

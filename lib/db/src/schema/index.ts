@@ -15,6 +15,7 @@ import {
 import { sql } from "drizzle-orm";
 export * from "./cardShareLinks";
 export * from "./scanDisplay";
+export * from "./callPreviews";
 
 export const callersTable = pgTable("callers", {
   id: serial("id").primaryKey(),
@@ -610,6 +611,10 @@ export const privateTraderSignalOutboxTable = pgTable("private_trader_signal_out
 export const callOutcomeSnapshotsTable = pgTable(
   "call_outcome_snapshots",
   {
+    source: text("source"),
+    pairAddress: text("pair_address"),
+    marketCapBasis: text("market_cap_basis"),
+    quoteQuality: text("quote_quality"),
     id: serial("id").primaryKey(),
     callId: integer("call_id")
       .notNull()
@@ -646,6 +651,10 @@ export const callOutcomeSnapshotsTable = pgTable(
 export const callPeakObservationsTable = pgTable(
   "call_peak_observations",
   {
+    source: text("source"),
+    pairAddress: text("pair_address"),
+    marketCapBasis: text("market_cap_basis"),
+    quoteQuality: text("quote_quality"),
     id: serial("id").primaryKey(),
     callId: integer("call_id").notNull().references(() => callsTable.id, { onDelete: "cascade" }),
     observedAt: timestamp("observed_at").notNull(),

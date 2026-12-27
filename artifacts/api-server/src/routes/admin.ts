@@ -55,6 +55,8 @@ import {
 import { discordInstallUrl, getInstalledGuilds, leaveDiscordGuild } from "../services/discordBot";
 import {
   evaluateCallerCertification,
+  isResolvedCall,
+  isUnverifiedCall,
   scoredCallFields,
   getFullLeaderboard,
 } from "../services/certificationEngine";
@@ -775,9 +777,12 @@ router.get(
         .orderBy(desc(certificationAuditLogTable.createdAt)),
     ]);
 
-    const safeCalls = calls.map(
-      ({ triggeredVaultBuy: _legacyBuyFlag, ...call }) => call,
-    );
+    const evaluatedAt = Date.now();
+    const safeCalls = calls.map(({ triggeredVaultBuy: _legacyBuyFlag, ...call }) => ({
+      ...call,
+      outcomeStatus: isUnverifiedCall(call, evaluatedAt) ? "unverified"
+        : isResolvedCall(call, evaluatedAt) ? "verified" : "tracking",
+    }));
     const mints = [...new Set(calls.map((call) => call.mint))];
     const scans = mints.length
       ? await db
@@ -815,7 +820,7 @@ router.get(
 
     res.json({
       caller,
-      evaluation: evaluateCallerCertification(calls),
+      evaluation: evaluateCallerCertification(calls, evaluatedAt),
       calls: safeCalls,
       scans,
       auditLog,

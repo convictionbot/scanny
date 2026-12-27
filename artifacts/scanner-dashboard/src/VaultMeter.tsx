@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useId } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, RefreshCw } from "lucide-react";
 
 export interface VaultMeterData {
@@ -43,40 +44,39 @@ function shortAddress(address: string): string {
 
 export default function VaultMeter({ variant = "landing" }: { variant?: "landing" | "dashboard" }) {
   const headingId = useId();
-  const [data, setData] = useState<VaultMeterData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async (manual = false) => {
-    if (manual) setRefreshing(true);
-    try {
-      const response = await fetch("/api/vault/meter", { cache: "no-store" });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+  const { data, isFetching: refreshing, isError, refetch } = useQuery({
+    queryKey: ["vault-meter"],
+    refetchInterval: POLL_MS,
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }): Promise<VaultMeterData> => {
+      const response = await fetch("/api/vault/meter", { cache: "no-store", signal });
+      if (!response.ok) throw new Error("Vault unavailable.");
+      const snapshot: VaultMeterData = await response.json();
+      if (!snapshot?.walletAddress || !snapshot.solscanUrl || !Number.isFinite(Date.parse(snapshot.updatedAt)) ||
+          ![snapshot.totalUsd, snapshot.goalUsd, snapshot.remainingUsd, snapshot.progressPct,
+            snapshot.solBalance, snapshot.solUsd, snapshot.stableUsd].every(Number.isFinite)) {
+        throw new Error("Incomplete vault snapshot.");
       }
-      const snapshot = (await response.json()) as VaultMeterData;
-      setData(snapshot);
-      setError(null);
-    } catch {
-      setError("Could not load live vault balance right now.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
+      return snapshot;
+    },
+  });
+  const cached = !!data && (isError || data.stale);
+  const status = cached ? (
+    <span>
+      {isError ? "Refresh failed. " : ""}Cached balance from{" "}
+      <time dateTime={data.updatedAt}>{new Date(data.updatedAt).toLocaleString()}</time>
+    </span>
+  ) : !data ? (
+    <span>{isError ? "Vault balance unavailable." : "Checking vault balance…"}</span>
+  ) : null;
+  const action = cached || isError ? "Retry" : "Refresh";
+  const total = data ? formatMoney(data.totalUsd) : "—";
   const goalUsd = data?.goalUsd ?? 10_000;
   const totalUsd = data?.totalUsd ?? 0;
   const remainingUsd = data?.remainingUsd ?? goalUsd;
   const progressPct = data?.progressPct ?? 0;
-  const reached = data?.reached ?? false;
+  const reached = !cached && data?.reached;
 
   if (variant === "dashboard") {
     return (
@@ -89,20 +89,20 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
           <div>
             <div className="flex items-center gap-2">
               <h2 id={headingId} className="scanny-label text-scanny-accent">
-                Vault meter · {formatMoney(goalUsd)} target
+                Vault meter {data && `· ${formatMoney(goalUsd)} target`}
               </h2>
               {reached && (
-                <span className="rounded-full border border-scanny-accent/40 bg-scanny-accent/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-scanny-accent">
+                <span className="rounded-full border border-scanny-accent/40 bg-scanny-accent/15 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-scanny-accent">
                   Goal reached
                 </span>
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <span className="scanny-display scanny-num text-2xl font-bold text-white">
-                {loading && !data ? "Loading..." : formatMoney(totalUsd)}
+              <span className="scanny-display scanny-num text-2xl font-bold text-scanny-text">
+                {total}
               </span>
               <span className="font-mono text-xs text-scanny-muted">
-                / {formatMoney(goalUsd)} ({progressPct.toFixed(1)}%)
+                {data && `/ ${formatMoney(goalUsd)} (${progressPct.toFixed(1)}%)`}
               </span>
             </div>
           </div>
@@ -121,13 +121,13 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
             )}
             <button
               type="button"
-              onClick={() => void load(true)}
+              onClick={() => void refetch()}
               disabled={refreshing}
               className="scanny-btn min-h-8 px-2.5 text-[11px]"
-              aria-label="Refresh vault balance"
+              aria-label={`${action} vault balance`}
             >
               <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh
+              {action}
             </button>
           </div>
         </div>
@@ -143,9 +143,7 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
           className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-scanny-muted"
           aria-live="polite"
         >
-          {error && !data ? (
-            <span className="text-scanny-rose">{error}</span>
-          ) : data ? (
+          {status ?? (data && (
             <>
               <span className="font-mono">
                 {data.solBalance.toFixed(3)} SOL ({formatMoney(data.solUsd)})
@@ -157,9 +155,7 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
                   : `${formatMoney(remainingUsd)} left to hit ${formatMoney(goalUsd)}`}
               </span>
             </>
-          ) : (
-            <span>Checking on-chain vault balance...</span>
-          )}
+          ))}
         </div>
       </section>
     );
@@ -174,11 +170,11 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
       <div className="vault-top">
         <div>
           <div className="vault-kicker">
-            <span className="vault-dot" aria-hidden="true" />
-            {reached ? "VAULT FULL" : "LIVE VAULT METER"}
+            {!status && <span className="vault-dot" aria-hidden="true" />}
+            {cached ? "CACHED VAULT METER" : !data ? "VAULT METER" : reached ? "VAULT FULL" : "LIVE VAULT METER"}
           </div>
           <h2 id={headingId} className="vault-title">
-            {reached
+            {!data ? "Vault balance" : cached ? `Vault target · ${formatMoney(goalUsd)}` : reached
               ? `${formatMoney(goalUsd)} goal reached!`
               : `Filling the vault to ${formatMoney(goalUsd)}`}
           </h2>
@@ -186,15 +182,15 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
 
         <div className="vault-amounts">
           <div className="vault-current" data-testid="vault-meter-total">
-            {loading && !data ? "..." : formatMoney(totalUsd)}
+            {total}
           </div>
           <div className="vault-goal">
-            of {formatMoney(goalUsd)} ({progressPct.toFixed(1)}%)
+            {data && `of ${formatMoney(goalUsd)} (${progressPct.toFixed(1)}%)`}
           </div>
         </div>
       </div>
 
-      <div className="vault-bar-wrap">
+      {data && <div className="vault-bar-wrap">
         <progress
           className={`vault-progress ${reached ? "is-full" : ""}`}
           aria-labelledby={headingId}
@@ -209,24 +205,19 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
           <span>{formatTick(goalUsd * 0.75)}</span>
           <span>{formatTick(goalUsd)}</span>
         </div>
-      </div>
+      </div>}
 
       <div className="vault-meta" aria-live="polite">
         <div className="vault-status">
-          {error && !data ? (
-            <span>{error}</span>
-          ) : data ? (
+          {status ?? (data && (
             <span>
               {reached
                 ? `Target hit (${formatMoney(totalUsd)} in vault).`
                 : `${formatMoney(remainingUsd)} to go · ${data.solBalance.toFixed(2)} SOL${
                     data.stableUsd > 0 ? ` + ${formatMoney(data.stableUsd)} USDC/USDT` : ""
                   }`}
-              {data.stale ? " (cached)" : ""}
             </span>
-          ) : (
-            <span>Checking live Solana vault balance...</span>
-          )}
+          ))}
         </div>
 
         <div className="vault-links">
@@ -245,12 +236,12 @@ export default function VaultMeter({ variant = "landing" }: { variant?: "landing
           <button
             type="button"
             className="vault-refresh"
-            onClick={() => void load(true)}
+            onClick={() => void refetch()}
             disabled={refreshing}
-            aria-label="Refresh vault meter"
+            aria-label={`${action} vault meter`}
           >
             <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} aria-hidden="true" />
-            Refresh
+            {action}
           </button>
         </div>
       </div>

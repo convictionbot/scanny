@@ -1,9 +1,9 @@
+import { scoredCallFields, CALL_WINDOW_MS, CERTIFICATION_RULES } from "./certificationEngine";
 import { createHash, randomBytes } from "node:crypto";
-import { and, desc, eq, gte, gt, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
   callsTable,
-  callersTable,
   communityFeatureSettingsTable,
   telegramCommunityLinkChallengesTable,
   telegramCommunityLinksTable,
@@ -84,7 +84,7 @@ export async function isCommunityFeatureEnabled(
   }
 }
 
-type CommunityDb = Pick<typeof db, "select" | "insert">;
+type CommunityDb = Pick<typeof db, "select" | "insert" | "execute">;
 
 export async function withManagedCommunity<T>(
   session: AdminSession, platform: CommunityPlatform, id: string,
@@ -203,58 +203,66 @@ export async function getCommunityTradingAnalytics(
   range: AnalyticsRange,
   conn: CommunityDb = db,
 ) {
-  const since = range === "all" ? null : new Date(Date.now() - (range === "7d" ? 7 : 30) * 86_400_000);
-  const conditions = [eq(callsTable.guildId, communityId)];
-  if (since) conditions.push(gte(callsTable.calledAt, since));
-  const where = and(...conditions);
-  const dayBucket = sql`date_trunc('day', ${callsTable.calledAt})`;
-  // Telegram authorization may hold a row lock on this transaction. Do not
-  // submit concurrent queries to its single PostgreSQL client.
-  const [summaryRow] = await conn.select({
-    calls: sql<number>`count(*)::int`,
-    positiveCalls: sql<number>`count(*) filter (where ${callsTable.athMultiplier} >= 1.5)::int`,
-    averageAth: sql<number>`coalesce(avg(${callsTable.athMultiplier}), 0)::float`,
-    bestAth: sql<number>`coalesce(max(${callsTable.athMultiplier}), 0)::float`,
-    averageReturnPct: sql<number>`coalesce(avg(${callsTable.netReturnPct}), 0)::float`,
-  }).from(callsTable).where(where);
-  const daily = await conn.select({
-    day: sql<string>`to_char(${dayBucket}, 'YYYY-MM-DD')`,
-    calls: sql<number>`count(*)::int`,
-    positiveCalls: sql<number>`count(*) filter (where ${callsTable.athMultiplier} >= 1.5)::int`,
-  }).from(callsTable).where(where).groupBy(dayBucket).orderBy(dayBucket);
-  const recent = await conn.select({
-    id: callsTable.id,
-    mint: callsTable.mint,
-    symbol: callsTable.symbol,
-    name: callsTable.name,
-    calledAt: callsTable.calledAt,
-    entryMarketCapUsd: callsTable.entryMarketCapUsd,
-    currentMarketCapUsd: callsTable.currentMarketCapUsd,
-    athMultiplier: callsTable.athMultiplier,
-    currentMultiplier: callsTable.currentMultiplier,
-    netReturnPct: callsTable.netReturnPct,
-    callerName: callersTable.displayName,
-    callerUsername: callersTable.username,
-  }).from(callsTable)
-    .leftJoin(callersTable, eq(callsTable.callerId, callersTable.id))
-    .where(where)
-    .orderBy(desc(callsTable.calledAt))
-    .limit(30);
-  const summary = summaryRow ?? { calls: 0, positiveCalls: 0, averageAth: 0, bestAth: 0, averageReturnPct: 0 };
-  const calls = Number(summary.calls ?? 0);
-  const positiveCalls = Number(summary.positiveCalls ?? 0);
+  const now = Date.now();
+  const since = range === "all" ? null : new Date(now - (range === "7d" ? 7 : 30) * 86_400_000);
+  const cutoff = new Date(now - CALL_WINDOW_MS);
+  const threshold = CERTIFICATION_RULES.MIN_NET_POSITIVE_MULTIPLIER;
+  // Keep one statement on the authorized connection. Materialize only the narrow
+  // projection so the verified peak is evaluated once, before any caller join.
+  // As in isResolvedCall, wait for the full window before counting either
+  // outcome. A mature call without a verified hit or checkpoint stays unknown.
+  const result = await conn.execute<{
+    calls: number; hits: number; average: number; best: number; totalReturn: number;
+    daily: { day: string; calls: number; positiveCalls: number }[];
+    recent: (Pick<typeof callsTable.$inferSelect, "id" | "mint" | "symbol" | "name" | "entryMarketCapUsd" |
+      "currentMarketCapUsd" | "athMultiplier" | "currentMultiplier" | "netReturnPct"> & {
+      calledAt: string; callerName: string | null; callerUsername: string | null;
+    })[];
+  }>(sql`
+    with projected as materialized (
+      select id, called_at, net_return_pct, ${scoredCallFields.athMultiplier.sql} as peak,
+        ${scoredCallFields.hasPricedCheckpoint.sql} as covered
+      from calls
+      where guild_id = ${communityId} and called_at <= ${cutoff.toISOString()}::timestamp
+        ${since ? sql`and called_at >= ${since.toISOString()}::timestamp` : sql.empty()}
+        and entry_price_usd > 0 and entry_price_usd < 'Infinity'::float8
+        and entry_market_cap_usd > 0 and entry_market_cap_usd < 'Infinity'::float8
+        and not ${scoredCallFields.invalidEntry.sql}
+    ), resolved as materialized (
+      select id, called_at, net_return_pct, peak, peak >= ${threshold} as hit
+      from projected where peak > 0 and peak < 'Infinity'::float8 and (peak >= ${threshold} or covered)
+    ), daily as (
+      select to_char(called_at, 'YYYY-MM-DD') as day, count(*) as calls,
+        count(*) filter (where hit) as "positiveCalls"
+      from resolved group by 1
+    ), latest as (
+      select id, called_at, peak from resolved order by called_at desc, id desc limit 30
+    ), recent as (
+      select c.id, c.mint, c.symbol, c.name, to_char(c.called_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "calledAt",
+        c.entry_market_cap_usd as "entryMarketCapUsd", c.current_market_cap_usd as "currentMarketCapUsd",
+        latest.peak as "athMultiplier", c.current_multiplier as "currentMultiplier", c.net_return_pct as "netReturnPct",
+        u.display_name as "callerName", u.username as "callerUsername"
+      from latest join calls c on c.id = latest.id left join callers u on u.id = c.caller_id
+    )
+    select count(*)::int as calls, (count(*) filter (where hit))::int as hits,
+      coalesce(avg(peak), 0) as average, coalesce(max(peak), 0) as best,
+      coalesce(sum(net_return_pct), 0) as "totalReturn",
+      coalesce((select json_agg(daily order by day) from daily), '[]') as daily,
+      coalesce((select json_agg(recent order by "calledAt" desc, id desc) from recent), '[]') as recent
+    from resolved
+  `);
+  const { calls, hits, average, best, totalReturn, daily, recent } = result.rows[0]!;
+  // Keep the certification evaluator's two-stage rounding for average return.
+  const rounded = (n: number) => Number(n.toFixed(2));
   return {
-    communityId,
-    range,
+    communityId, range,
     summary: {
-      calls,
-      positiveCalls,
-      hitRatePct: calls ? positiveCalls / calls * 100 : 0,
-      averageAth: Number(summary.averageAth ?? 0),
-      bestAth: Number(summary.bestAth ?? 0),
-      averageReturnPct: Number(summary.averageReturnPct ?? 0),
+      calls, positiveCalls: hits,
+      hitRatePct: calls ? rounded(hits / calls * 100) : 0,
+      averageAth: rounded(average), bestAth: rounded(best),
+      averageReturnPct: calls ? rounded(rounded(totalReturn) / calls) : 0,
     },
     daily,
-    recent,
+    recent: recent.map(call => ({ ...call, calledAt: new Date(call.calledAt) })),
   };
 }

@@ -1,3 +1,4 @@
+import ActivityBars from "./ActivityBars";
 import {
   Activity,
   ArrowUpRight,
@@ -27,7 +28,7 @@ function Metric({
   return (
     <div className="scanny-panel rounded-xl p-4">
       <p className="scanny-label">{label}</p>
-      <p className="scanny-num scanny-display mt-3 text-2xl font-bold text-white">
+      <p className="scanny-num scanny-display mt-3 text-2xl font-bold text-scanny-text">
         {value}
       </p>
       <p className="mt-1.5 text-xs text-scanny-faint">{note}</p>
@@ -49,17 +50,15 @@ export default function TradingAnalytics({ account }: { account: string }) {
     refresh,
     error,
   } = useCommunityAnalytics(account);
-  const daily = data?.daily.slice(-14) ?? [];
-  const maxCalls = Math.max(1, ...daily.map((point) => point.calls));
   return (
     <section className="mt-6 space-y-5" data-testid="trading-analytics">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="scanny-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            Trading performance
+          <h1 className="scanny-display text-3xl font-bold tracking-tight text-scanny-text sm:text-4xl">
+            Call performance
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-scanny-muted">
-            Call outcomes for the selected community.
+            Market-cap outcomes for the selected community. These figures do not show realized profit.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -106,7 +105,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
       ) : !communities.length ? (
         <div className="scanny-panel rounded-2xl p-8 text-center">
           <BarChart3 className="mx-auto h-6 w-6 text-scanny-faint" />
-          <h2 className="scanny-display mt-3 text-xl font-semibold text-white">
+          <h2 className="scanny-display mt-3 text-xl font-semibold text-scanny-text">
             No community data yet
           </h2>
           <p className="mt-2 text-sm text-scanny-muted">
@@ -118,7 +117,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-scanny-border pb-3">
             <div>
               <p className="scanny-label">Community</p>
-              <h2 className="scanny-display mt-1 text-xl font-semibold text-white">
+              <h2 className="scanny-display mt-1 text-xl font-semibold text-scanny-text">
                 {selected?.name}
               </h2>
             </div>
@@ -126,7 +125,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
               {(["7d", "30d", "all"] as const).map((value) => (
                 <button
                   key={value}
-                  className={`min-h-9 rounded-lg px-3 font-mono text-[11px] uppercase tracking-wider transition ${range === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-white"}`}
+                  className={`min-h-9 rounded-lg px-3 font-mono text-[11px] uppercase tracking-wider transition ${range === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-scanny-text"}`}
                   onClick={() => setRange(value)}
                 >
                   {value === "all" ? "All time" : value}
@@ -137,36 +136,36 @@ export default function TradingAnalytics({ account }: { account: string }) {
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Metric
-              label="Tracked calls"
+              label="Counted calls"
               value={data ? String(data.summary.calls) : "—"}
               note={range === "all" ? "All recorded time" : `Last ${range}`}
             />
             <Metric
-              label="Positive outcomes"
+              label="Hit rate"
               value={
                 data?.summary.calls
                   ? `${data.summary.hitRatePct.toFixed(1)}%`
                   : "—"
               }
-              note={`${data?.summary.positiveCalls ?? "—"} calls reached 1.5× ATH`}
+              note={`${data?.summary.positiveCalls ?? "—"} hits within 24 hours`}
             />
             <Metric
-              label="Average ATH"
+              label="Average peak"
               value={
                 data?.summary.calls
                   ? `${data.summary.averageAth.toFixed(2)}×`
                   : "—"
               }
-              note="Peak market-cap multiple from entry"
+              note="24-hour market-cap multiple"
             />
             <Metric
-              label="Best ATH"
+              label="Best peak"
               value={
                 data?.summary.calls
                   ? `${data.summary.bestAth.toFixed(2)}×`
                   : "—"
               }
-              note="Highest recorded call outcome"
+              note="Highest 24-hour market-cap multiple"
             />
           </div>
 
@@ -174,7 +173,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
             <section className="scanny-panel rounded-2xl p-5 sm:p-6">
               <div className="flex items-start justify-between">
                 <div>
-                  <h2 className="scanny-display text-lg font-semibold text-white">
+                  <h2 className="scanny-display text-lg font-semibold text-scanny-text">
                     Calls over time
                   </h2>
                   <p className="mt-1 text-xs text-scanny-muted">
@@ -183,53 +182,28 @@ export default function TradingAnalytics({ account }: { account: string }) {
                 </div>
                 <Activity className="h-4 w-4 text-scanny-cyan" />
               </div>
-              {daily.length ? (
-                <div className="mt-6 flex h-44 items-end gap-2 border-b border-scanny-border px-1 pb-2">
-                  {daily.map((point) => (
-                    <div
-                      key={point.day}
-                      className="flex h-full min-w-0 flex-1 flex-col justify-end gap-1"
-                      title={`${point.day}: ${point.calls} calls, ${point.positiveCalls} hits`}
-                    >
-                      <div className="flex h-full items-end">
-                        <span
-                          className="w-full rounded-t-sm bg-gradient-to-t from-scanny-accent/30 to-scanny-cyan"
-                          style={{
-                            height: `${point.calls ? Math.max(8, (point.calls / maxCalls) * 100) : 3}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="truncate text-center font-mono text-[9px] text-scanny-faint">
-                        {point.day.slice(5)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="mt-6 flex h-44 items-center justify-center rounded-xl border border-dashed border-scanny-border text-sm text-scanny-faint">
-                  No call history in this range
-                </div>
-              )}
+              <div className="mt-6">
+                <ActivityBars data={data?.daily ?? []} />
+              </div>
             </section>
             <section className="scanny-panel flex flex-col justify-between rounded-2xl p-5 sm:p-6">
               <div>
                 <div className="flex items-center gap-2">
                   <TrendingUp className="h-4 w-4 text-scanny-accent" />
-                  <h2 className="scanny-display text-lg font-semibold text-white">
+                  <h2 className="scanny-display text-lg font-semibold text-scanny-text">
                     Outcome definition
                   </h2>
                 </div>
                 <p className="mt-4 text-sm leading-6 text-scanny-muted">
-                  A positive outcome is a Scanny-tracked call whose recorded
-                  all-time peak reached at least 1.5× its entry market cap.
-                  These are call analytics, not simulated executed trades or
-                  realized wallet PnL.
+                  A hit requires a verified market-cap peak of at least 1.5×
+                  the entry within 24 hours. Only completed 24-hour windows with verified results count.
+                  Peaks do not establish a fill price.
                 </p>
               </div>
               <div className="mt-6 border-t border-scanny-border pt-4">
-                <p className="scanny-label">Average recorded return</p>
+                <p className="scanny-label">Average scanner move</p>
                 <p
-                  className={`scanny-num scanny-display mt-2 text-3xl font-bold ${(data?.summary.averageReturnPct ?? 0) >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}
+                  className={`scanny-num scanny-display mt-2 text-3xl font-bold ${(data?.summary.averageReturnPct ?? 0) >= 0 ? "text-scanny-positive" : "text-scanny-rose"}`}
                 >
                   {data?.summary.calls
                     ? `${data.summary.averageReturnPct > 0 ? "+" : ""}${data.summary.averageReturnPct.toFixed(1)}%`
@@ -242,7 +216,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
           <section className="scanny-panel overflow-hidden rounded-2xl">
             <div className="flex items-end justify-between gap-3 border-b border-scanny-border px-5 py-4 sm:px-6">
               <div>
-                <h2 className="scanny-display text-lg font-semibold text-white">
+                <h2 className="scanny-display text-lg font-semibold text-scanny-text">
                   Recent calls
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
@@ -261,8 +235,8 @@ export default function TradingAnalytics({ account }: { account: string }) {
                         "Caller",
                         "Entry cap",
                         "Current",
-                        "ATH",
-                        "Return",
+                        "Peak",
+                        "Scanner move",
                         "Called",
                       ].map((heading) => (
                         <th
@@ -281,10 +255,10 @@ export default function TradingAnalytics({ account }: { account: string }) {
                         className="transition hover:bg-scanny-surface-raised/40"
                       >
                         <td className="px-4 py-3">
-                          <span className="font-semibold text-white">
+                          <span className="font-semibold text-scanny-text">
                             ${call.symbol}
                           </span>
-                          <span className="ml-2 font-mono text-[10px] text-scanny-faint">
+                          <span className="ml-2 font-mono text-[11px] text-scanny-faint">
                             {call.mint.slice(0, 6)}…{call.mint.slice(-4)}
                           </span>
                         </td>
@@ -304,7 +278,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
                           {call.athMultiplier.toFixed(2)}×
                         </td>
                         <td
-                          className={`scanny-num px-4 py-3 font-mono ${call.netReturnPct >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}
+                          className={`scanny-num px-4 py-3 font-mono ${call.netReturnPct >= 0 ? "text-scanny-positive" : "text-scanny-rose"}`}
                         >
                           {call.netReturnPct > 0 ? "+" : ""}
                           {call.netReturnPct.toFixed(1)}%
@@ -322,7 +296,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
               </div>
             ) : (
               <p className="p-8 text-center text-sm text-scanny-faint">
-                No tracked calls in this range.
+                No completed, verified results in this range. Older calls may still need evidence review.
               </p>
             )}
           </section>

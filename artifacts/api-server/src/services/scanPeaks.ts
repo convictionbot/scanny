@@ -16,8 +16,9 @@ export async function reconcileScanPeaks(windowStart: Date, now: Date, writer: P
         c.id, s.scanned_at, s.price_usd, s.market_cap_usd,
         c.ath_market_cap_usd / c.entry_market_cap_usd as previous_cap_x,
         s.market_cap_usd / c.entry_market_cap_usd as cap_x,
-        s.price_usd / c.entry_price_usd as price_x
+        s.pair_address, s.raw_snapshot #>> '{dataSources,0}' as source
       from calls c
+      join call_previews submission on submission.call_id = c.id
       join token_scans e on e.guild_id = c.guild_id and e.mint = c.mint
         and e.scanned_at = c.called_at
         and e.raw_snapshot #>> '{_botContext,entryCallId}' = c.id::text
@@ -35,27 +36,24 @@ export async function reconcileScanPeaks(windowStart: Date, now: Date, writer: P
         and s.price_usd > 0 and s.price_usd < 'Infinity'::float8
         and s.market_cap_usd > c.ath_market_cap_usd and s.market_cap_usd < 'Infinity'::float8
         and e.raw_snapshot #>> '{dataSources,0}' in ('geckoterminal', 'jupiter')
-        and s.raw_snapshot #>> '{dataSources,0}' in ('geckoterminal', 'jupiter')
-        and e.raw_snapshot ->> 'marketCapBasis' in ('market_cap', 'fdv')
+        and s.raw_snapshot #>> '{dataSources,0}' = e.raw_snapshot #>> '{dataSources,0}'
+        and e.raw_snapshot ->> 'marketCapBasis' = 'market_cap'
         and s.raw_snapshot ->> 'marketCapBasis' = e.raw_snapshot ->> 'marketCapBasis'
         and s.raw_snapshot -> 'quoteRequestedAtMs' > to_jsonb(extract(epoch from c.called_at) * 1000)
         and s.raw_snapshot -> 'quoteRequestedAtMs' <= to_jsonb(extract(epoch from s.scanned_at) * 1000)
-        and s.price_usd > c.entry_price_usd
-        and (s.market_cap_usd < ${gate} * c.entry_market_cap_usd
-             or s.price_usd >= ${gate} * c.entry_price_usd)
       order by c.id, s.market_cap_usd desc, s.scanned_at, s.id
     ), raised as (
       update calls c set
         ath_market_cap_usd = v.market_cap_usd,
         ath_price_usd = greatest(c.ath_price_usd, v.price_usd),
-        ath_multiplier = greatest(c.ath_multiplier, v.price_x, v.cap_x)
+        ath_multiplier = v.cap_x
       from candidates v
       where c.id = v.id and c.ath_market_cap_usd < v.market_cap_usd
       returning c.id, c.caller_id, c.guild_id, v.scanned_at, v.price_usd, v.market_cap_usd,
-                v.previous_cap_x, v.cap_x, greatest(v.price_x, v.cap_x) as observed_x
+                v.previous_cap_x, v.cap_x, v.source, v.pair_address
     ), recorded as (
-      insert into call_peak_observations(call_id, observed_at, price_usd, market_cap_usd, ath_multiplier)
-      select id, scanned_at, price_usd, market_cap_usd, observed_x from raised
+      insert into call_peak_observations(call_id, observed_at, price_usd, market_cap_usd, ath_multiplier, source, pair_address, market_cap_basis, quote_quality)
+      select id, scanned_at, price_usd, market_cap_usd, cap_x, source, pair_address, 'market_cap', 'verified' from raised
       returning call_id
     )
     select distinct r.caller_id as "callerId", r.guild_id as "guildId"

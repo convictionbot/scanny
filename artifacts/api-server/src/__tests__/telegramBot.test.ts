@@ -19,7 +19,9 @@ import {
 import type { LiveTokenAnalytics } from "../services/solanaScanner";
 import * as solanaScanner from "../services/solanaScanner";
 
-const query = vi.hoisted(() => vi.fn(async (_sql: string) => ({ rows: [] })));
+const query = vi.hoisted(() => vi.fn(async (sql: string): Promise<{ rows: unknown[][] }> => ({
+  rows: sql.startsWith('insert into "token_scans"') ? [[1]] : [],
+})));
 vi.mock("@workspace/db", async () => {
   const { drizzle } = await import("drizzle-orm/pg-proxy");
   return { db: drizzle(query) };
@@ -106,7 +108,9 @@ describe("Telegram card attribution", () => {
         expect.stringContaining("/sendMessage"),
         expect.objectContaining({ body: expect.stringContaining(`thesis:m:${scan.mint}`) }),
       );
-      expect(query.mock.calls.some(([sql]) => /^(insert|update|delete)/i.test(sql))).toBe(false);
+      const writes = query.mock.calls.filter(([sql]) => /^(insert|update|delete)/i.test(sql));
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.[0]).toMatch(/^insert into "token_scans"/);
     } finally {
       live.mockRestore();
       vi.unstubAllGlobals();

@@ -312,6 +312,33 @@ describe("quote cooldowns and in-flight sharing", () => {
     },
   );
 
+  it.each(["geckoterminal", "jupiter"])(
+    "takes a new submission quote despite an in-flight %s preview", async source => {
+      const { scanSolanaTokenLive } = await import("../services/solanaScanner");
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      let requests = 0;
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.includes("/tokens/multi/") && source === "jupiter") return new Response(null, { status: 503 });
+        if (!url.includes("/tokens/multi/") && !url.includes("api.jup.ag")) return Response.json({});
+        const price = ++requests;
+        if (price === 1) await held;
+        return Response.json(source === "jupiter"
+          ? [{ id: mint, usdPrice: price, liquidity: 90000 }]
+          : marketFixture(mint, price, 90000));
+      });
+      const preview = scanSolanaTokenLive(mint, { webacyApiKey: "" });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(requests).toBe(1);
+      const submitted = scanSolanaTokenLive(mint, { webacyApiKey: "", freshEntry: true });
+      await vi.advanceTimersByTimeAsync(2200);
+      release();
+      expect((await preview).priceUsd).toBe(1);
+      expect((await submitted).priceUsd).toBe(2);
+      expect(requests).toBe(2);
+    },
+  );
+
   it("clears a failed shared scan and fallback so the next scan can recover", async () => {
     const { quotesFor } = await import("../services/marketData");
     const upstream = vi.fn(async () => new Response(null, { status: 503 }));

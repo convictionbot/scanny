@@ -1,9 +1,12 @@
+import { insertObservedCalls } from "./callEvidenceFixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@workspace/db";
 import {
   callerGroupProfilesTable,
   callersTable,
   callsTable,
+  callOutcomeSnapshotsTable,
+  callPreviewsTable,
   certificationAuditLogTable,
 } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
@@ -21,7 +24,10 @@ vi.mock("../services/certificationNotifications", () => ({
   notifyCallerMonetized: notifyMock,
 }));
 
-import { syncCallerEligibility } from "../services/certificationEngine";
+import * as groupService from "../services/callerGroupService";
+import * as marketData from "../services/marketData";
+import { pollCallOutcomesOnce, stopCallOutcomeTracker } from "../services/callOutcomeTracker";
+import { getFullLeaderboard, syncCallerEligibility, approveCallerCertification, revokeCallerCertification } from "../services/certificationEngine";
 
 function qualifyingCalls(callerId: number, guildId: string) {
   return Array.from({ length: 10 }, (_, index) => ({
@@ -64,7 +70,7 @@ describe("syncCallerEligibility auto-certify", () => {
     callerId = caller!.id;
     const profile = await getOrCreateCallerGroupProfile(caller!, guildId);
     profileId = profile.id;
-    await db.insert(callsTable).values(qualifyingCalls(callerId, guildId));
+    await insertObservedCalls(qualifyingCalls(callerId, guildId));
   });
 
   afterEach(async () => {
@@ -117,6 +123,45 @@ describe("syncCallerEligibility auto-certify", () => {
     );
   });
 
+  it.skipIf(!process.env.SCANNY_TEST_DATABASE_URL)("checks a group once at maturity even without a terminal provider quote", async () => {
+    // This poll spans all groups, so only exercise it in the disposable suite.
+    expect(new URL(process.env.DATABASE_URL!).hostname).toBe("127.0.0.1");
+    const calls = await db.select().from(callsTable).where(eq(callsTable.callerId, callerId));
+    const maturities = calls.map(call => +call.calledAt + 86_400_000);
+    const maturity = Math.max(...maturities);
+    const senderId = `maturity-${callerId}`;
+    await db.insert(callPreviewsTable).values(calls.map(call => ({
+      platform: "discord", sourceEventId: String(call.id), senderId, guildId, channelId: "channel-1",
+      mint: call.mint, scan: {}, submittedAt: call.calledAt, callId: call.id,
+    })));
+    const quotes = vi.spyOn(marketData, "quotesFor").mockResolvedValue(new Map());
+    const check = vi.spyOn(groupService, "getGroupCallerByProfileId");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Math.min(...maturities) - 1);
+      expect((await syncCallerEligibility(profileId)).evaluation.totalCallsCount).toBe(0);
+      expect((await pollCallOutcomesOnce()).callersAutoCertified).toBe(0);
+      expect(notifyMock).not.toHaveBeenCalled();
+      vi.setSystemTime(maturity);
+      expect(await pollCallOutcomesOnce()).toMatchObject({
+        snapshotsRecorded: 0, callersSynced: 1, callersAutoCertified: 1,
+      });
+      expect(quotes).toHaveBeenCalled();
+      expect(notifyMock).toHaveBeenCalledOnce();
+      check.mockClear();
+      vi.setSystemTime(maturity + 60_000);
+      expect((await pollCallOutcomesOnce()).callersSynced).toBe(0);
+      expect(check).not.toHaveBeenCalled();
+      expect(notifyMock).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      stopCallOutcomeTracker();
+      check.mockRestore();
+      quotes.mockRestore();
+      await db.delete(callPreviewsTable).where(eq(callPreviewsTable.senderId, senderId));
+    }
+  });
+
   it("promotes eligible callers that still meet the gate to certified", async () => {
     await db
       .update(callerGroupProfilesTable)
@@ -134,6 +179,59 @@ describe("syncCallerEligibility auto-certify", () => {
     expect(audit?.previousStatus).toBe("eligible");
     expect(audit?.actor).toBe("system:auto-certify");
     expect(notifyMock).toHaveBeenCalledOnce();
+  });
+
+  it("reads rankings without changing status or creating profiles for historical calls", async () => {
+    const missingGuild = guildId + "-legacy-" + callerId;
+    await db.insert(callsTable).values(qualifyingCalls(callerId, missingGuild)[0]!);
+    const entries = await getFullLeaderboard({ guildId });
+    const entry = entries.find(row => row.caller.id === profileId);
+    expect(entry?.certification.meetsAllAutomatedCriteria).toBe(true);
+    expect(entry?.caller.certificationStatus).toBe("unqualified");
+    expect(await getFullLeaderboard({ guildId: missingGuild })).toEqual([]);
+    const profiles = await db.select().from(callerGroupProfilesTable)
+      .where(eq(callerGroupProfilesTable.callerId, callerId));
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0]?.certificationStatus).toBe("unqualified");
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["eligibility", "approval", "revocation"])(
+    "rejects a stale %s write after another admin changed status", async operation => {
+      const stale = (await groupService.getGroupCallerByProfileId(profileId))!;
+      const current = operation === "revocation" ? "certified" : "revoked";
+      await db.update(callerGroupProfilesTable).set({ certificationStatus: current })
+        .where(eq(callerGroupProfilesTable.id, profileId));
+      // Simulate a second admin committing immediately after our initial read.
+      const read = vi.spyOn(groupService, "getGroupCallerByProfileId").mockResolvedValueOnce({
+        ...stale, certificationStatus: operation === "eligibility" ? "unqualified" : "eligible",
+      });
+      try {
+        const change = operation === "eligibility" ? syncCallerEligibility(profileId, { autoCertify: false })
+          : operation === "approval" ? approveCallerCertification(profileId, "staff")
+            : revokeCallerCertification(profileId, "staff");
+        await expect(change).rejects.toThrow(/certification changed/);
+        expect((await groupService.getGroupCallerByProfileId(profileId))?.certificationStatus).toBe(current);
+        expect(await db.select().from(certificationAuditLogTable)
+          .where(eq(certificationAuditLogTable.callerId, callerId))).toEqual([]);
+        expect(notifyMock).not.toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+      }
+    },
+  );
+
+  it("keeps unsupported historical calls for review without demoting a profile", async () => {
+    await db.update(callerGroupProfilesTable).set({ certificationStatus: "eligible" })
+      .where(eq(callerGroupProfilesTable.id, profileId));
+    const [legacy] = await db.select().from(callsTable).where(eq(callsTable.callerId, callerId)).limit(1);
+    await db.update(callOutcomeSnapshotsTable).set({ quoteQuality: null })
+      .where(eq(callOutcomeSnapshotsTable.callId, legacy!.id));
+    const result = await syncCallerEligibility(profileId);
+    expect(result.evaluation).toMatchObject({ legacyReviewCount: 1, totalCallsCount: 9, meetsCallCount: false });
+    expect(result.caller.certificationStatus).toBe("eligible");
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(await db.select().from(callsTable).where(eq(callsTable.id, legacy!.id))).toEqual([legacy]);
   });
 
   it("never auto-certifies revoked callers even when they meet the gate", async () => {

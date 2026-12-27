@@ -17,12 +17,12 @@ function volume(stats?: Stats) {
 function positive(value?: number) {
   return value && Number.isFinite(value) && value > 0 ? value : undefined;
 }
-type Quote = Omit<Market, "pairAddress"> & { pairAddress?: string; source: "jupiter" | "geckoterminal" };
-function jupiterMarket(token: JupiterToken): Quote {
+type Quote = Omit<Market, "pairAddress"> & { pairAddress?: string; source: "jupiter" | "geckoterminal"; requestedAtMs: number };
+function jupiterMarket(token: JupiterToken, requestedAtMs: number): Quote {
   const pairAddress = token.graduatedPool && address.test(token.graduatedPool) ? token.graduatedPool : undefined;
   const created = Date.parse(token.graduatedAt ?? token.firstPool?.createdAt ?? "");
   return {
-    mint: token.id, priceUsd: token.usdPrice, liquidityUsd: token.liquidity, source: "jupiter",
+    mint: token.id, priceUsd: token.usdPrice, liquidityUsd: token.liquidity, source: "jupiter", requestedAtMs,
     pairAddress, symbol: token.symbol, name: token.name, imageUrl: undefined, isBase: true,
     pairCreatedAt: Number.isFinite(created) ? created : undefined,
     dexId: token.launchpad === "pump.fun" ? (pairAddress ? "pumpswap" : "pump-fun") : undefined,
@@ -95,10 +95,10 @@ export function jupiterQueue(fetcher: typeof fetch) {
   });
 }
 const queues = new WeakMap<typeof fetch, ReturnType<typeof jupiterQueue>>();
-async function jupiterBatch(batch: string[], fetcher: typeof fetch) {
+async function jupiterBatch(batch: string[], fetcher: typeof fetch, freshEntry = false) {
   // New callers can fall back immediately. Previously queued work stays paced.
   if (jupiterCooldown.remaining(fetcher)) throw new Error("Jupiter cooling down");
-  return shareJupiter(fetcher, [...batch].sort().join(","), () => {
+  const start = () => {
     if (fetcher !== fetch) return requestJupiter(batch, fetcher);
     let queue = queues.get(fetcher);
     if (!queue) {
@@ -106,29 +106,38 @@ async function jupiterBatch(batch: string[], fetcher: typeof fetch) {
       queues.set(fetcher, queue);
     }
     return queue(batch);
-  });
+  };
+  // The queue only combines work that has not yet been sent. An entry may
+  // use that rate-limited slot but never an already dispatched request.
+  return freshEntry ? start() : shareJupiter(fetcher, [...batch].sort().join(","), start);
 }
 async function requestJupiter(batch: string[], fetcher: typeof fetch) {
+  // Timestamp the actual batch after pacing. Every consumer of a pending
+  // request must inherit its dispatch time, even a much later subscriber.
+  const requestedAtMs = Date.now();
   const response = await jupiterCooldown.request(fetcher, "https://api.jup.ag/tokens/v2/search?query=" + batch.join(","),
     { redirect: "error", signal: AbortSignal.timeout(4500) });
   if (!response.ok) throw new Error("Jupiter market HTTP " + response.status);
   const tokens = await response.json() as JupiterToken[];
   if (!Array.isArray(tokens)) throw new Error("Invalid Jupiter markets");
-  return tokens.filter(t => t && batch.includes(t.id) && positive(t.usdPrice) && positive(t.liquidity)).map(jupiterMarket);
+  return tokens.filter(t => t && batch.includes(t.id) && positive(t.usdPrice) && positive(t.liquidity))
+    .map(token => jupiterMarket(token, requestedAtMs));
 }
 
-async function geckoBatch(batch: string[], fetcher: typeof fetch): Promise<Quote[]> {
+async function geckoBatch(batch: string[], fetcher: typeof fetch, freshEntry = false): Promise<Quote[]> {
   if (geckoCooldown.remaining(fetcher)) throw new Error("GeckoTerminal cooling down");
-  return shareGecko(fetcher, [...batch].sort().join(","), async () => {
+  const start = async () => {
     try {
+      const requestedAtMs = Date.now();
       const results = await fetchMarkets(batch, fetcher);
       recordOperationSignal("geckoTerminal", true);
-      return Array.from(results.values(), m => ({ ...m, source: "geckoterminal" as const }));
+      return Array.from(results.values(), m => ({ ...m, source: "geckoterminal" as const, requestedAtMs }));
     } catch (error) {
       recordOperationSignal("geckoTerminal", false, "Provider request failed.");
       throw error;
     }
-  });
+  };
+  return freshEntry ? start() : shareGecko(fetcher, [...batch].sort().join(","), start);
 }
 
 export function scanLinks(mint: string, fetcher: typeof fetch) {
@@ -139,7 +148,7 @@ export function scanLinks(mint: string, fetcher: typeof fetch) {
 // Interactive scans prefer pool-specific data. Background refreshes are batched
 // separately so a busy 24-hour watchlist cannot exhaust the scanner's quota.
 export async function quotesFor(
-  mints: string[], fetcher = fetch, purpose: "monitor" | "scan" | "outcomes" = "monitor",
+  mints: string[], fetcher = fetch, purpose: "monitor" | "scan" | "entry" | "outcomes" = "monitor",
 ) {
   const unique = [...new Set(mints.filter(m => address.test(m)))];
   const quotes = new Map<string, Quote & { receivedAt: Date }>();
@@ -156,8 +165,9 @@ export async function quotesFor(
   for (let i = 0; i < unique.length; i += 30) {
     const batch = unique.slice(i, i + 30);
     try {
-      if (purpose === "scan") {
-        collect(await geckoBatch(batch, fetcher).catch(() => jupiterBatch(batch, fetcher)));
+      if (purpose === "scan" || purpose === "entry") {
+        const freshEntry = purpose === "entry";
+        collect(await geckoBatch(batch, fetcher, freshEntry).catch(() => jupiterBatch(batch, fetcher, freshEntry)));
       } else {
         try {
           collect(await jupiterBatch(batch, fetcher));

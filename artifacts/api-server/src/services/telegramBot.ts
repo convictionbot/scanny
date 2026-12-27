@@ -1,8 +1,9 @@
+import { checkCallPreview } from "./callSubmission";
 import { syncTelegramCommandMenu, telegramPrivateCommandNames } from "./telegramCommandMenu";
 import { logger } from "../lib/logger";
 import { recordOperationSignal } from "./operationsHealth";
 import { db } from "@workspace/db";
-import { callersTable, callsTable, tokenScansTable } from "@workspace/db/schema";
+import { callsTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { claimTelegramCommunityLink } from "./communityDashboard";
 import {
@@ -15,15 +16,12 @@ import {
   getWalletForTelegramUser,
 } from "./userPositionMonitor";
 import {
-  canDismissScan,
-  deleteDismissedScanHistoryEntry,
+  confirmScan,
+  submissionMessage,
   executeDiscordCommand,
   formatCopyCaReply,
   refreshLiveScanCard,
-  SCAN_DISMISS_WINDOW_MS,
 } from "./discordBot";
-import { getOrCreateCallerGroupProfile } from "./callerGroupService";
-import { syncCallerEligibility } from "./certificationEngine";
 import {
   listLatestCallThesesForCoin,
   upsertCallThesis,
@@ -37,6 +35,8 @@ import { normalizeTokenImageUrl } from "./pnlCard";
 import { cardFileExtension, isGifBuffer } from "./chromeCardBase";
 import {
   SCAN_ACTION_LABELS,
+  CALL_PREVIEW_TEXT,
+  CALL_CONFIRMED_TEXT,
   SCAN_CARD_ACTIONS,
   SCANNY_HELP_DESCRIPTION,
   SCANNY_HELP_TITLE,
@@ -68,6 +68,7 @@ interface TelegramUser {
 }
 
 interface TelegramMessage {
+  reply_markup?: TelegramInlineKeyboard;
   text?: string;
   message_id?: number;
   from?: TelegramUser;
@@ -274,6 +275,7 @@ export interface TelegramScanMessage {
 }
 
 type TelegramScanActions = {
+  previewId?: number;
   scanId?: number;
   callId?: number;
 };
@@ -291,6 +293,7 @@ export function createTelegramScanActionKeyboard(
   scan: LiveTokenAnalytics,
   actions?: TelegramScanActions,
 ): TelegramInlineKeyboard {
+  const previewId = actions?.callId === undefined ? actions?.previewId : undefined;
   const buttons: TelegramInlineButton[] = SCAN_CARD_ACTIONS.map((action) => {
     if (action.id === "copyCa") {
       return {
@@ -302,7 +305,7 @@ export function createTelegramScanActionKeyboard(
       action.id === "close"
         ? `close:${scan.mint}`
         : action.id === "refresh"
-          ? `refresh:${scan.mint}`
+          ? `refresh:${scan.mint}${previewId ? `:${previewId}` : ""}`
           : action.id === "addThesis"
             ? actions?.callId !== undefined && Number.isInteger(actions.callId)
               ? `thesis:c:${actions.callId}`
@@ -314,13 +317,8 @@ export function createTelegramScanActionKeyboard(
     };
   });
 
-  // Telegram forces every button in a single row into equal narrow columns, so
-  // keep the exact 1:1 action order across two clean rows (3 + 2).
-  return {
-    inline_keyboard: [buttons.slice(0, 3), buttons.slice(3)].filter(
-      (row) => row.length > 0,
-    ),
-  };
+  if (previewId) buttons.unshift({ text: "Submit", callback_data: `submit:${previewId}` });
+  return { inline_keyboard: [buttons.slice(0, 3), buttons.slice(3)] };
 }
 
 export function formatTelegramScanResult(
@@ -351,7 +349,8 @@ export function formatTelegramScanResult(
   });
 
   return {
-    text,
+    text: options.actions?.callId ? `${CALL_CONFIRMED_TEXT}\n\n${text}`
+      : options.actions?.previewId ? `${CALL_PREVIEW_TEXT}\n\n${text}` : text,
     imageUrl: scan.imageUrl
       ? (normalizeTokenImageUrl(scan.imageUrl)?.href ?? null)
       : null,
@@ -476,7 +475,7 @@ export async function sendTelegramMonetizationWelcome(
   const callerTag = /^telegram_\d+$/.test(username) ? displayName : `@${username}`;
   await telegramApi(token, "sendMessage", {
     chat_id: chatId,
-    text: `🎉 Congratulations ${callerTag}, you've been monetized!\n\nTo link your payout wallet, send /wallet <Solana address> in this private chat. The bot will confirm with a masked address. Never share your seed phrase or private key. Payouts are sent manually after admin confirmation.`,
+    text: `🎉 Congratulations ${callerTag}, you've been monetized!\n\nTo save your payout address, send /wallet <Solana address> in this private chat. The bot will confirm with a masked address. Verify ownership in your dashboard. Never share your seed phrase or private key. Payouts are sent manually after admin confirmation.`,
   });
   if (!image) return { messageSent: true, cardSent: false };
   try {
@@ -534,6 +533,8 @@ function getTelegramCommandContext(message: TelegramMessage) {
   const isCommunity = isGroup || message.chat.type === "channel";
 
   return {
+    sourceEventId: message.message_id && user && !message.sender_chat && !user.is_bot &&
+      message.chat.type !== "channel" ? `telegram:${chatId}:${message.message_id}` : undefined,
     discordUserId: `telegram:${senderId}`,
     username,
     displayName: displayName || username,
@@ -727,10 +728,52 @@ function pendingThesisKey(chatId: number, userId: number): string {
 export async function handleTelegramCallbackQuery(
   token: string,
   callback: TelegramCallbackQuery,
+  receivedAt = new Date(),
 ): Promise<void> {
   const data = callback.data ?? "";
   if (data.startsWith("dismiss:")) {
-    await handleTelegramScanDismiss(token, callback);
+    await telegramApi(token, "answerCallbackQuery", {
+      callback_query_id: callback.id, text: "Closing a card does not remove a call.",
+    });
+    return;
+  }
+  if (data.startsWith("submit:")) {
+    const message = callback.message;
+    const id = /^submit:([1-9]\d*)$/.exec(data)?.[1];
+    if (!message?.message_id || !id || callback.from.is_bot || message.chat.type === "channel") {
+      await telegramApi(token, "answerCallbackQuery", {
+        callback_query_id: callback.id, text: "This preview is unavailable.",
+      });
+      return;
+    }
+    const ctx = { ...getTelegramCommandContext({ ...message, from: callback.from }), receivedAt };
+    let result: Awaited<ReturnType<typeof confirmScan>>;
+    try {
+      result = await confirmScan(Number(id), ctx, String(message.message_id));
+    } catch (err) {
+      logger.warn({ error: getSafeTelegramError(err, token) }, "Telegram submission could not be confirmed");
+      await telegramApi(token, "answerCallbackQuery", {
+        callback_query_id: callback.id, text: "Could not confirm submission. Retry this same preview.",
+      });
+      return;
+    }
+    await telegramApi(token, "answerCallbackQuery", {
+      callback_query_id: callback.id, text: submissionMessage(result),
+    }).catch(err => logger.warn({ error: getSafeTelegramError(err, token) }, "Telegram callback expired"));
+    if (result.status === "submitted" || (result.status === "duplicate" && result.scan)) {
+      const card = formatTelegramScanResult(result.scan, {
+        actions: { callId: result.call.id },
+        theses: await loadTelegramThesisBlocks(ctx.guildId, result.scan.mint, 0),
+      });
+      const text = card.text;
+      await telegramApi(token, "editMessageText", {
+        chat_id: message.chat.id, message_id: message.message_id,
+        text, parse_mode: "HTML", reply_markup: card.replyMarkup,
+      });
+      rememberTelegramScanCard(message.chat.id, message.message_id, {
+        html: text, replyMarkup: card.replyMarkup, imageUrl: card.imageUrl,
+      });
+    }
     return;
   }
   if (data.startsWith("close:")) {
@@ -741,6 +784,21 @@ export async function handleTelegramCallbackQuery(
         text: "Could not close this scan.",
       });
       return;
+    }
+    const previewButton = message.reply_markup?.inline_keyboard.flat()
+      .find(button => button.callback_data?.startsWith("submit:"));
+    if (previewButton) {
+      const ctx = getTelegramCommandContext({ ...message, from: callback.from });
+      const permission = await checkCallPreview({
+        previewId: Number(previewButton.callback_data?.slice(7)),
+        senderId: ctx.discordUserId, channelId: ctx.channelId, guildId: ctx.guildId,
+      }, "close");
+      if (permission.status !== "allowed") {
+        await telegramApi(token, "answerCallbackQuery", {
+          callback_query_id: callback.id, text: "Only the sender can close a pending preview.",
+        });
+        return;
+      }
     }
     try {
       await telegramApi(token, "deleteMessage", {
@@ -793,7 +851,7 @@ export async function handleTelegramCallbackQuery(
   }
   if (data.startsWith("pnl:")) {
     const mint = data.slice("pnl:".length);
-    if (!isValidSolanaAddress(mint) || !callback.message) {
+    if (!mint || !isValidSolanaAddress(mint) || !callback.message) {
       await telegramApi(token, "answerCallbackQuery", {
         callback_query_id: callback.id,
         text: "Could not build a PnL card for that mint.",
@@ -849,8 +907,9 @@ export async function handleTelegramCallbackQuery(
     return;
   }
   if (data.startsWith("refresh:")) {
-    const mint = data.slice("refresh:".length);
-    if (!isValidSolanaAddress(mint) || !callback.message) {
+    const [, mint, rawPreviewId] = data.split(":");
+    const previewId = rawPreviewId && /^[1-9]\d{0,9}$/.test(rawPreviewId) ? Number(rawPreviewId) : undefined;
+    if (!mint || !isValidSolanaAddress(mint) || !callback.message) {
       await telegramApi(token, "answerCallbackQuery", {
         callback_query_id: callback.id,
         text: "Could not refresh this scan.",
@@ -867,7 +926,10 @@ export async function handleTelegramCallbackQuery(
         from: callback.from,
         text: mint,
       });
-      const result = await refreshLiveScanCard(mint, ctx);
+      const result = await refreshLiveScanCard(mint, ctx, previewId);
+      const thesisButton = callback.message.reply_markup?.inline_keyboard.flat()
+        .find(button => button.callback_data?.startsWith("thesis:c:"));
+      const callId = Number(thesisButton?.callback_data?.slice(9));
       const theses = await loadTelegramThesisBlocks(
         ctx.guildId,
         result.scan.mint,
@@ -875,6 +937,7 @@ export async function handleTelegramCallbackQuery(
       );
       const scanMessage = formatTelegramScanResult(result.scan, {
         scanCard: result.scanCard,
+        actions: Number.isSafeInteger(callId) && callId > 0 ? { callId } : { previewId },
         theses,
       });
       await deliverTelegramScanResult(
@@ -986,110 +1049,6 @@ export async function handleTelegramCallbackQuery(
     callback_query_id: callback.id,
     text: "This action is no longer available.",
   });
-}
-
-async function handleTelegramScanDismiss(
-  token: string,
-  callback: TelegramCallbackQuery,
-): Promise<void> {
-  const callbackData = /^dismiss:(\d+):(\d+)$/.exec(callback.data ?? "");
-  const message = callback.message;
-  if (!callbackData || !message?.message_id) {
-    await telegramApi(token, "answerCallbackQuery", {
-      callback_query_id: callback.id,
-      text: "This scan can no longer be undone.",
-    });
-    return;
-  }
-
-  const scanId = Number(callbackData[1]);
-  const callId = Number(callbackData[2]);
-  const discordUserId = `telegram:${callback.from.id}`;
-  const channelId = `telegram:${message.chat.id}`;
-  const guildId =
-    ["group", "supergroup", "channel"].includes(message.chat.type)
-      ? `telegram:${message.chat.id}`
-      : `telegram-private:${callback.from.id}`;
-
-  const [scan] = await db
-    .select({
-      id: tokenScansTable.id,
-      mint: tokenScansTable.mint,
-      scannedByDiscordId: tokenScansTable.scannedByDiscordId,
-      channelId: tokenScansTable.channelId,
-      guildId: tokenScansTable.guildId,
-      scannedAt: tokenScansTable.scannedAt,
-    })
-    .from(tokenScansTable)
-    .where(eq(tokenScansTable.id, scanId))
-    .limit(1);
-  if (
-    !scan ||
-    scan.scannedByDiscordId !== discordUserId ||
-    scan.channelId !== channelId ||
-    scan.guildId !== guildId
-  ) {
-    await telegramApi(token, "answerCallbackQuery", {
-      callback_query_id: callback.id,
-      text: "Only the person who started this scan can undo it.",
-    });
-    return;
-  }
-  if (!canDismissScan(scan.scannedAt.getTime())) {
-    await telegramApi(token, "answerCallbackQuery", {
-      callback_query_id: callback.id,
-      text: `Scans can only be undone within ${SCAN_DISMISS_WINDOW_MS / 1000} seconds.`,
-    });
-    return;
-  }
-
-  const dismissed = await deleteDismissedScanHistoryEntry({
-    scanId,
-    mint: scan.mint,
-    discordUserId,
-    channelId,
-    callId,
-  });
-  if (!dismissed) {
-    await telegramApi(token, "answerCallbackQuery", {
-      callback_query_id: callback.id,
-      text: "This scan or caller record is no longer available.",
-    });
-    return;
-  }
-
-  try {
-    const [caller] = await db
-      .select()
-      .from(callersTable)
-      .where(eq(callersTable.discordUserId, discordUserId))
-      .limit(1);
-    if (caller && scan.guildId) {
-      const groupCaller = await getOrCreateCallerGroupProfile(caller, scan.guildId);
-      await syncCallerEligibility(groupCaller.id);
-    }
-  } catch (err) {
-    logger.warn(
-      { error: getSafeTelegramError(err, token), callId },
-      "Could not refresh Telegram caller status after dismissal",
-    );
-  }
-
-  await telegramApi(token, "answerCallbackQuery", {
-    callback_query_id: callback.id,
-      text: "Scan removed from caller history.",
-  });
-  try {
-    await telegramApi(token, "deleteMessage", {
-      chat_id: message.chat.id,
-      message_id: message.message_id,
-    });
-  } catch (err) {
-    logger.warn(
-      { error: getSafeTelegramError(err, token), scanId },
-      "Could not delete dismissed Telegram scan message",
-    );
-  }
 }
 
 function isFatalTelegramPollingError(err: unknown): boolean {
@@ -1276,12 +1235,13 @@ async function pollTelegramUpdates(token: string): Promise<void> {
       continue;
     }
 
+    const receivedAt = new Date();
     telegramBotStatus.lastError = null;
     for (const update of updates) {
       offset = update.update_id + 1;
       try {
         if (update.callback_query) {
-          await handleTelegramCallbackQuery(token, update.callback_query);
+          await handleTelegramCallbackQuery(token, update.callback_query, receivedAt);
           continue;
         }
         const message = update.message ?? update.channel_post;
@@ -1423,7 +1383,7 @@ async function pollTelegramUpdates(token: string): Promise<void> {
           }
           const result = await executeDiscordCommand(
             input,
-            getTelegramCommandContext(message),
+            { ...getTelegramCommandContext(message), receivedAt },
           );
           const text = formatTelegramResult(result);
           if (result.command === "callstatus") {
@@ -1460,14 +1420,7 @@ async function pollTelegramUpdates(token: string): Promise<void> {
               });
             }
           } else if (result.scan) {
-            const callId =
-              typeof result.data?.callId === "number"
-                ? result.data.callId
-                : undefined;
-            const scanId =
-              typeof result.data?.scanId === "number"
-                ? result.data.scanId
-                : undefined;
+            const previewId = typeof result.data?.previewId === "number" ? result.data.previewId : undefined;
             const telegramCtx = getTelegramCommandContext(message);
             const theses = await loadTelegramThesisBlocks(
               telegramCtx.guildId,
@@ -1478,10 +1431,7 @@ async function pollTelegramUpdates(token: string): Promise<void> {
               scanCard: result.scanCard,
               firstCallText: result.scanCard ? undefined : result.embed?.footerText,
               theses,
-              actions:
-                callId !== undefined && scanId !== undefined
-                  ? { callId, scanId }
-                  : undefined,
+              actions: { previewId },
             });
             await deliverTelegramScanResult(
               scanMessage,
