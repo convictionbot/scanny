@@ -49,6 +49,17 @@ export default function CallerDirectorySearch({ entries, query, setQuery, loadin
         <p className="text-xs text-scanny-muted" role="status" data-testid="caller-search-result-count">{matches.length.toLocaleString()} matching {matches.length === 1 ? "profile" : "profiles"}</p>
         {rows.length ? <div className="mt-2 divide-y divide-scanny-border rounded-xl border border-scanny-border" data-testid="caller-search-results">
           {rows.map(({caller}) => <a key={caller.id} href={callerProfileHref(caller.id)!} data-testid={`caller-search-profile-${caller.id}`}
+            onClick={event => {
+              // A same-hash link emits no hashchange. Reopen the exact loaded
+              // detail after scrolling back to search; leave modified/new-tab
+              // clicks and ordinary different-profile navigation alone.
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+                  window.location.hash !== `#caller-${caller.id}`) return;
+              const detail = document.getElementById("caller-profile-detail");
+              if (detail?.dataset.profileId !== String(caller.id)) return;
+              event.preventDefault();
+              detail.scrollIntoView({ block: "start", behavior: "auto" });
+            }}
             className="flex min-w-0 items-start justify-between gap-3 px-3 py-3 hover:bg-scanny-surface-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-scanny-cyan">
               <div className="min-w-0">
                 <p className="break-words font-semibold text-scanny-text">{caller.displayName || caller.username}</p>

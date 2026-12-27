@@ -954,7 +954,7 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect, c
               </div>
             ) : (
               <>
-                <div id="caller-profile-detail" className={`${panel} scroll-mt-4 p-4 sm:p-5`}>
+                <div id="caller-profile-detail" data-profile-id={data.caller.id} className={`${panel} scroll-mt-4 p-4 sm:p-5`}>
                   {callerSearch.trim() && <button type="button" className="scanny-btn mb-3 min-h-10" onClick={() => {
                     document.getElementById("caller-directory-search")?.scrollIntoView({block: "start", behavior:"auto"});
                     document.getElementById("caller-directory-query")?.focus({preventScroll:true});
