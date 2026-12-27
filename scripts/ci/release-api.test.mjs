@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { release } from './release-api.mjs';
+import { release, schemaEvidence } from './release-api.mjs';
 
 const sha = 'a'.repeat(40);
 const previous = 'b'.repeat(40);
@@ -122,5 +122,15 @@ test('one successful ID must have the right migration and a durable verification
     else await assert.rejects(f.run(), /pre-deploy command|schema check/);
     assert.deepEqual(f.checks, [sha]);
     assert.equal(f.uploads.length, 1);
+  }
+});
+
+test('only complete known schema verification messages count as evidence', () => {
+  const current = 'Roles, positions, call intake, outcome and Scanny access schema verified';
+  assert.equal(schemaEvidence(current), true);
+  assert.equal(schemaEvidence('Roles, positions, call intake and outcome schema verified'), true);
+  for (const message of [undefined, 'schema verified', 'Roles and positions schema verified',
+    'Scanny access schema verified', 'failed: ' + current, current + ' (partial)', current + '\n']) {
+    assert.equal(schemaEvidence(message), false);
   }
 });
