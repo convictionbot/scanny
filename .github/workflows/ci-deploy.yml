@@ -104,7 +104,24 @@ jobs:
       - name: Download this run's tested artifact (no fresh checkout)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
+          artifact-ids: ${{ needs.ci.outputs.artifact || 'missing' }}
+          path: ${{ runner.temp }}/artifact
+          digest-mismatch: error
+
+      - name: Verify archive and extract to an empty directory
+        env:
+          EXPECTED: ${{ needs.ci.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/artifact/scanny-release.tgz"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED" "$file" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf "$file" --no-same-owner -C "$RUNNER_TEMP/release"
+          test "$(cat "$RUNNER_TEMP/release/artifacts/scanner-dashboard/public/release.txt")" = "$GITHUB_SHA"
+
+      - name: Install pinned Railway CLI outside the release tree
+        run: npm install --prefix "$RUNNER_TEMP/railway-cli" --no-audit --no-fund @railway/cli@5.91.2
 
       - name: Check current main
         id: head
@@ -119,17 +136,18 @@ jobs:
           fi
 
       - name: Sync api service to the tested commit
+        id: sync
         if: steps.head.outputs.current == 'true'
+        working-directory: ${{ runner.temp }}/release
         env:
-          GH_TOKEN: ${{ github.token }}
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
           set -euo pipefail
           : "${RAILWAY_TOKEN:?Missing production Railway token}"
-          npm install -g @railway/cli@5.91.2
-          target=(--service api --environment production)
+          railway="$RUNNER_TEMP/railway-cli/node_modules/.bin/railway"
+          target=(--project 411bdb77-88bf-4374-bf43-7fd2c9c42825 --service api --environment production)
           # A native Railway deployment may already own this push.
-          latest=$(railway deployment list "${target[@]}" --limit 1 --json)
+          latest=$("$railway" deployment list "${target[@]}" --limit 1 --json)
           if jq -e --arg sha "$GITHUB_SHA" '
             .[0] | (.meta.commitHash == $sha or .meta.message == ("main@" + $sha))
             and (.status | IN("WAITING","QUEUED","INITIALIZING","BUILDING","DEPLOYING","SUCCESS"))
@@ -137,4 +155,10 @@ jobs:
             echo "Railway already picked up $GITHUB_SHA"
             exit 0
           fi
-          railway up --ci "${target[@]}" --message "main@$GITHUB_SHA"
+          "$railway" up --ci "${target[@]}" --message "main@$GITHUB_SHA"
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the uploaded release on the live host
+        if: steps.sync.outputs.uploaded == 'true'
+        working-directory: ${{ runner.temp }}/release
+        run: node scripts/ci/smoke.mjs https://scanny.cash "$GITHUB_SHA"
