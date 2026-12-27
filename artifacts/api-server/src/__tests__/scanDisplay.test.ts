@@ -14,7 +14,7 @@ const { query, installed } = vi.hoisted(() => ({
   installed: ["123456789012345678", "234567890123456789"],
 }));
 vi.mock("../services/discordBot", () => ({
-  getInstalledGuilds: () => installed.map((id) => ({ id })),
+  getInstalledGuilds: () => installed.map((id) => ({ id, ownerId: id === installed[0] ? "345678901234567890" : "other" })),
 }));
 vi.mock("@workspace/db", async () => {
   const { drizzle } = await import("drizzle-orm/pg-proxy");
@@ -89,7 +89,7 @@ function request(session: AdminSessionInput | null, scope = "me", method = "GET"
 describe("scan display preferences", () => {
   it("derives the private scope from the signed account and keeps wallets and users isolated", async () => {
     expect(await (await request(user)).json()).toEqual(defaults);
-    const result = await request({ ...wallet, ...user }, "me", "PUT", { fields });
+    const result = await request(user, "me", "PUT", { fields });
     expect(result.status).toBe(200);
     expect(result.headers.get("cache-control")).toContain("no-store");
     expect(await result.json()).toEqual(custom);
@@ -194,7 +194,7 @@ describe("recent scan previews", () => {
       [6, scannedAt, { ...snapshot, solanaTrackerMetrics: { topHolderPercentages: ["not numeric"] } }],
       [5, scannedAt, snapshot],
     ] });
-    const result = await recent({ ...user, role: "team", ...wallet });
+    const result = await recent({ ...user, role: "team" });
     expect(result.status).toBe(200);
     expect(result.headers.get("cache-control")).toContain("no-store");
     const data = await result.json() as { scans: { card: {
@@ -219,13 +219,12 @@ describe("recent scan previews", () => {
     expect(params).toEqual([user.discordUserId, 10]);
   });
 
-  it("queries only the installed managed guild, or numeric Discord guilds for a team wallet", async () => {
+  it("queries only the installed managed guild, never global guild history for a wallet", async () => {
     expect(await (await recent(owner, installed[0])).json()).toEqual({ scans: [] });
     expect(query.mock.calls[0]![0]).toContain('"token_scans"."guild_id" = $1');
     expect(query.mock.calls[0]![1]).toEqual([installed[0], 10]);
     expect(await (await recent({ ...wallet, role: "team" })).json()).toEqual({ scans: [] });
-    expect(query.mock.calls[1]![0]).toContain(`"token_scans"."guild_id" ~ '^[1-9][0-9]{0,19}$'`);
-    expect(query.mock.calls[1]![1]).toEqual([10]);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 
   it("denies other scopes and never reads history for an unlinked viewer wallet", async () => {

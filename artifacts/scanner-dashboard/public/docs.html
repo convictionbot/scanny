@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Start with a token address. Use the dashboard only if you want to manage a community or see your own positions.">
+  <title>Scanny Docs | Scanny</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/scanny-docs.css">
+</head>
+<body>
+  <div class="shell">
+    <header><a class="brand" href="/">Scanny</a><a class="back" href="/">← Back to Scanny</a></header>
+    <main>
+      <h1>Scanny Docs</h1>
+      <p class="intro">Start with a token address. Use the dashboard only if you want to manage a community or see your own positions.</p>
+      <p class="small">Last updated <time datetime="2026-12-26">December 26, 2026</time></p>
+      <nav class="toc" aria-label="On this page">
+        <a href="#scan">Scan a token</a>
+        <a href="#commands">Useful commands</a>
+        <a href="#dashboard">Dashboard access</a>
+        <a href="#rewards">Rules &amp; rewards</a>
+      </nav>
+      <section class="rule" id="scan">
+        <h2>Make your first call</h2>
+        <p>In a Discord server or Telegram group with Scanny enabled, send <code>/scan</code> followed by the token’s Solana mint address. If automatic scans are enabled, pasting the address alone also works. A ticker is not enough: different tokens can share a symbol.</p>
+        <p>The card records the entry Scanny observed. Price, liquidity and risk flags describe available data, not a guarantee that the token is safe. A peak on a card is not your fill price.</p>
+      </section>
+      <section class="rule" id="commands">
+        <h2>Get the right result</h2>
+        <dl>
+          <dt><code>/pnl</code></dt><dd>See performance for a token or your last call. This is a call-performance card, not a wallet statement.</dd>
+          <dt><code>/callstatus</code></dt><dd>Check caller standing for the community. If Telegram asks you to start a private chat, open the bot directly first.</dd>
+          <dt><code>/wallet</code></dt><dd>Set or update your payout address in a private chat with the bot. This tells Scanny where a reward could be sent; it does not prove ownership for Positions.</dd>
+          <dt><code>/positions</code></dt><dd>After linking Telegram and your wallet in the dashboard, use this in a private chat with Scanny. It won’t post your positions to a group.</dd>
+        </dl>
+      </section>
+      <section class="rule" id="dashboard">
+        <h2>Sign in and link your wallet</h2>
+        <p>Open <a href="/login">the dashboard sign-in page</a>. With Discord, open <strong>Positions</strong> and sign the wallet-link message for the address you want to monitor. With a Solana wallet, sign in, open Positions and follow the Telegram link in a private chat. If a link expires, generate a new one.</p>
+        <p>Telegram links your identity; it is not a separate website sign-in. A message signature proves control of an address. It is not a buy, sell or transfer. Never send a seed phrase or private key.</p>
+        <p>Community owners manage settings only for communities they own. Owning a server does not let you see other members’ personal positions. Only the Scanny Discord application team has cross-account support access.</p>
+      </section>
+      <section class="rule" id="rewards">
+        <h2>Understand a result or dispute it</h2>
+        <p>A winning call, certification and a reward are three different things. The <a href="/rules.html">Rules Sheet</a> explains how calls count, which trades can earn rewards and how to request a correction.</p>
+        <p>For an incorrect entry, open a support ticket where available. Include the token mint, approximate call time and original message link. For a question about personal data, use the <a href="/privacy.html#requests">privacy request instructions</a> instead.</p>
+      </section>
+    </main>
+    <footer><nav class="doc-nav" aria-label="Documents">
+          <a href="/docs.html" aria-current="page">Docs</a>
+          <a href="/privacy.html">Privacy Policy</a>
+          <a href="/eula.html">EULA</a>
+          <a href="/rules.html">Rules Sheet</a>
+        </nav></footer>
+  </div>
+</body>
+</html>

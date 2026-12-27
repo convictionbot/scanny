@@ -1,192 +1,43 @@
-# Scanny on Railway
+# Scanny API and dashboard on Railway
 
-One linux/amd64 service runs the API, the dashboard, the Discord and Telegram bots, and the treasury watcher. Product rules stay in `replit.md`: the only public name is Scanny, `scannycards.fun` is cards only, the dashboard admits verified Discord developer team members with a vault-wallet fallback, and nothing in this app executes buys or publishes caller-buying copy.
+`scanny.cash` is the dashboard. Its apex and `www` are attached to Railway `api:8080`, alongside the legacy `scannybot.fun` aliases. `scannycards.fun` and its `www` are **card-only** hosts: the dashboard, static assets and health endpoint must not be exposed there. Do not change DNS to release code. The public share-link origin is defined in `shared/cardDomainPolicy.mjs`, separately from the card-host restriction.
 
-This file is the operator runbook. It does not change DNS. Cutover commands below were not run.
+## What is released
 
-Checked 2026-12-22 against project `scanny` (`411bdb77-88bf-4374-bf43-7fd2c9c42825`), environment `production` (`f3d7dcf8-f425-4341-8e1a-67a98962ed25`):
+One glibc linux/amd64 Docker image serves the built Vite dashboard and Express API, and runs the production workers. Its entrypoint is `node artifacts/api-server/dist/index.mjs`. The Node version is pinned by tag and digest in the Dockerfile; CI reads it there. pnpm is pinned in the root `packageManager`; installs require the lockfile. Never start another production worker with live Discord/Telegram credentials for testing.
 
-| Resource | State |
+| Target | Identifier |
 | --- | --- |
-| Service `api` (`5dfae435-eb41-440e-8741-9cccc750676f`) | No source, no deployment, no domains, no app env vars. This is the service to deploy. It is not GitHub-backed, so a git push does not deploy it. |
-| Database `Postgres` | Online. Image `ghcr.io/railwayapp-templates/postgres-ssl:18`. Private host `postgres.railway.internal:5432`, database `railway`. Use this one. |
-| Database `Postgres-DVYy` | Offline, no deployment. Do not point `DATABASE_URL` at it. |
+| Railway project `scanny` | `411bdb77-88bf-4374-bf43-7fd2c9c42825` |
+| Environment `production` | `f3d7dcf8-f425-4341-8e1a-67a98962ed25` |
+| Service `api` | `5dfae435-eb41-440e-8741-9cccc750676f` |
+| Database `Postgres` | `1cf60d5b-c823-47da-8559-3693884a8750` |
 
-## Start command
+The trader and training services are separate targets and are not released by this workflow.
 
-The repo-root Dockerfile (glibc `node:24-bookworm-slim`, `--platform=linux/amd64`) is the image. Its CMD, and the Railway start command, is:
+## CI is the release boundary
 
-```
-node artifacts/api-server/dist/index.mjs
-```
+- Pull requests, merge groups and `main` run the GitHub required check **Typecheck, Build & Unit Tests**. The original check name is intentional: branch protection uses it. A PR receives no production credentials and does not deploy.
+- Checks regenerate OpenAPI outputs (including detection of unexpected untracked files), typecheck the workspace, build the API and dashboard, and run all discovered API tests against disposable PostgreSQL 18. Optional DB suites must actually run. The separately locked `public-preview` has its own build/tests.
+- For this release, CI applies only `0003_roles_positions.sql` to an empty disposable database twice. It compares the resulting columns, defaults, indexes and constraints against the schema from Drizzle. No production database is used by CI.
+- CI creates an allowlisted archive from the exact Git revision, adds its public revision stamp, the validated schema description, and API-only Railway configuration. CI builds and boots that archive as a linux/amd64 image with workers off, exercises the public and private boundaries, and only then publishes the archive for a main deployment. Untracked files and edits from a developer checkout cannot enter it.
+- Production uses the protected GitHub `production` environment. Only a successful `main` push or a manual run on the **current** `main` can release. The job rejects a missing `RAILWAY_TOKEN`, a stale revision or mismatched artifact digest. It uploads the verified archive, not the deploy runner's checkout. Never use `railway up` from a development worktree.
+- The pre-deploy command first checks the launch origin, required configuration and registered callback against the live Discord application. If any are wrong or unverifiable, it stops before writing to the database. It then runs the reviewed additive SQL transaction against the API's existing database, verifies the tested catalog before committing, and rejects the wrong Railway project, service or environment. It does **not** run `drizzle-kit push`, a whole-schema migration, or a destructive reset. Existing operator tables and earlier migrations must already be present. Roll back application code separately from additive tables.
+- The production job verifies the public revision on `scanny.cash`, health JSON, dashboard/login bundles, anonymous rejection from protected endpoints, the Discord start/callback origin, and card-host isolation. A 200 from an old deployment is not a pass. This smoke does not impersonate users: real Discord sign-in, wallet signatures and Telegram link redemption are separate acceptance checks. Telegram is a private identity-link flow, not a standalone website login.
 
-The image sets `NODE_ENV=production` after `pnpm install`, so live bots and the treasury watcher start. `serve.mjs` is only the local preview server. Do not run a second production process with the same bot tokens.
+## Launch configuration and access
 
-Do not switch the base image to Alpine or arm64. The pnpm overrides strip non-linux-x64 binaries (including linux-arm64 and linux-x64-musl). They do not strip `@img/sharp-linux-x64`, `@img/sharp-libvips-linux-x64`, or `@resvg/resvg-js-linux-x64-gnu`, which this image needs for card PNGs.
+Set `DATABASE_URL` to the existing Railway Postgres and `PORT=8080`; set `SESSION_SECRET` (at least 32 characters). Configure matching `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `DISCORD_BOT_TOKEN`. Register **`https://scanny.cash/api/admin/auth/discord/callback`** and include `https://scanny.cash` in `ADMIN_ALLOWED_ORIGINS`. This is the only production dashboard and OAuth origin for all roles. An old `ADMIN_DISCORD_TEAM_ORIGIN` or additional origin in the environment cannot enable a second login. No legacy callback, DNS change, or separate admin site is needed. Existing Discord sessions must sign in again. Use Telegram's configured bot for personal linking. Do not print secret values when checking configuration.
 
-Deploy only from a checkout that contains that Dockerfile. This docs change does not add it. From that checkout, linked to `scanny` / `api`:
+Only verified Discord application-team sessions get backend admin/support. A signed Solana wallet gets viewer access, not operator access. A Discord owner manages only their own servers; a linked Telegram community belongs to its claimed principal. Personal positions require a verified social-wallet link; wallet sign-in alone permits Telegram enrollment, not access to position history, with private Telegram `/positions` and a separate team-only support endpoint. These routes do not sign trades or move funds. The legacy vault wallet must not confer admin access.
 
-```
-railway up -c --service api --environment production
-```
+The public endpoints include health, the vault meter, narrowly scoped sign-in routes, and token-verified card previews. The team machine dataset and reward-recipient integrations have separate bearer checks; those credentials are not dashboard sessions. The landing Dashboard button marked “Soon” still leads to `/login`.
 
-Use `-c`, not `--detach`. `--detach` can report success on a stale `COPY` layer. After the build, confirm `railway logs --service api` shows `"msg":"Server listening"` from this image.
+For CoinGecko Pro pool quotes and token links, set `COINGECKO_API_KEY` on the API service to `${{shared.COINGECKO_API_KEY}}` and apply the staged variables. Without it the scanner uses public GeckoTerminal. Keep the key server-side.
 
-## Environment
+## Verification and rollback
 
-Set these on `api` before the first boot (`--skip-deploys` until the image is ready). A Railway variable overrides the image ENV, so do not set `NODE_ENV=development` here or the bots and watcher stay off.
-
-### Required
-
-| Variable | Value |
-| --- | --- |
-| `PORT` | Listen port. `railway variable list` on the empty `api` service has no `PORT`. Set it explicitly to the same integer you pass as `--port` / `targetPort`. `8080` matches the local API port. The process exits if `PORT` is missing or not a positive number (`PORT environment variable is required but was not provided.`). |
-| `DATABASE_URL` | Postgres URL for service `Postgres`. Reference: `${{Postgres.DATABASE_URL}}`. The host is `postgres.railway.internal`, which only resolves inside Railway. |
-| `SESSION_SECRET` | At least 32 characters. Shorter: the server still listens, but `POST /api/admin/auth/challenge` returns 503 `Admin sessions are not configured`. `openssl rand -hex 32` is enough. Do not commit it. |
-| `ADMIN_WALLET_ALLOWLIST` | Comma-separated Solana public keys allowed to sign in. Any other wallet gets 403. An empty list means nobody can sign in. |
-
-```
-railway variable set PORT=8080 --service api --skip-deploys
-railway variable set 'DATABASE_URL=${{Postgres.DATABASE_URL}}' --service api --skip-deploys
-railway variable set SESSION_SECRET --stdin --service api --skip-deploys
-railway variable set ADMIN_WALLET_ALLOWLIST --stdin --service api --skip-deploys
-```
-
-Pipe secret values into `--stdin`. Do not pass them on the command line if the shell records history.
-
-A `${{Postgres.DATABASE_URL}}` reference can arrive empty in the container. If logs show `DATABASE_URL must be set. Did you forget to provision a database?`, replace it with the literal without printing it:
-
-```
-railway variable list --service Postgres --kv \
-  | python3 -c 'import sys
-for line in sys.stdin:
-    if line.startswith("DATABASE_URL="):
-        sys.stdout.write(line.split("=", 1)[1].rstrip("\r\n"))' \
-  | railway variable set DATABASE_URL --stdin --service api --skip-deploys
-```
-
-`railway run` injects variables on your machine but does not resolve `postgres.railway.internal`. An empty `railway run` result does not mean a sealed variable is missing inside the container.
-
-### Optional
-
-| Variable | When absent |
-| --- | --- |
-| `DISCORD_BOT_TOKEN` | Log `DISCORD_BOT_TOKEN not set; Discord bot is offline.` The API still serves. |
-| `TELEGRAM_BOT_TOKEN` | Log `TELEGRAM_BOT_TOKEN not set; Telegram bot is disabled.` |
-| `SOLANA_RPC_URL` | Public mainnet-beta RPC (`https://api.mainnet-beta.solana.com`). |
-| `COINGECKO_API_KEY` | Uses public GeckoTerminal for Solana pool quotes and token links. To enable CoinGecko Pro, set this on `api` to `${{shared.COINGECKO_API_KEY}}` and apply the staged variables. Keep the key server-side. |
-| `WEBACY_API_KEY` | Scan alerts skip Webacy holder/sniper/bundler metrics. |
-| `SOLANA_TRACKER_API_KEY` | Optional; only used for PnL market-cap history charts. |
-
-`LOG_LEVEL` defaults to `info`. Do not set `SCANNY_PUBLIC_URL`. Card links are `https://scannycards.fun` (`shared/cardDomainPolicy.mjs`). `REPLIT_DEV_DOMAIN` and `REPLIT_DOMAINS` are not required: wallet sign-in accepts an `https` `Origin` that matches `Host` or `X-Forwarded-Host`.
-
-## Team dashboard
-
-Set `ADMIN_DISCORD_TEAM_ORIGIN=https://scannybot.fun` with `ADMIN_VAULT_ONLY=true` to add team sign-in while keeping the vault as the only allowed wallet. Register `https://scannybot.fun/api/admin/auth/discord/callback` on the Discord application matching `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `DISCORD_BOT_TOKEN`. Other hosts redirect to the registered origin before OAuth. Only accepted application team members get a session. Membership is rechecked at most once a minute and failed checks deny access. Removing the team origin restores wallet-only access.
-
-The team-only Caller P&L tab reads `/api/admin/caller-performance` every 30 seconds. The server uses `TRADING_DATASET_EXPORT_TOKEN` for the private trader's read-only pilot export at the configured HTTPS signal origin. Only configure `PRIVATE_TRADER_WEBHOOK_URL` for the trusted trader. Reward standing uses the signed lookup described below. Results cover completed round trips and recent open estimates across currently certified groups for each caller. Unconfirmed trades, failed entries and manual wallet activity are excluded. No order or payout controls are part of this panel.
-
-## What the one process serves
-
-`cardDomainGuard` runs first. Then `/api`, then `artifacts/scanner-dashboard/dist` with an SPA fallback to `index.html`. `/api` misses are not rewritten into dashboard HTML.
-
-On `scannycards.fun` and `www.scannycards.fun` the only requests that pass the guard are `GET` and `HEAD`:
-
-- `/api/share/pnl/{token}`
-- `/api/share/pnl/{token}/image.png`
-- `/api/share/pnl/{token}/x`
-- `/api/share/earnings/{token}`
-- `/api/share/earnings/{token}/image.png`
-- `/api/share/earnings/{token}/x`
-
-Dashboard HTML, assets, `/api/healthz`, and every other API return 404 `Not found` on those hosts. A conflicting `X-Forwarded-Host` does not unlock them.
-
-On the dashboard host:
-
-- `GET /api/healthz` is public and returns `{"status":"ok"}`.
-- Wallet bootstrap is public: `GET /api/admin/auth/session`, `POST /api/admin/auth/challenge`, `POST /api/admin/auth/verify`, `POST /api/admin/auth/logout`.
-- Signed card previews are public. Every other `/api` route returns 401 `Admin wallet authentication required` until an allowlisted wallet has a server-verified session.
-- `GET /` is the public sign-in shell (200). A wallet connection alone is not authorization.
-- The session cookie is `Secure` and `HttpOnly` when `NODE_ENV=production`. The dashboard host must be HTTPS.
-
-`/api/share/{pnl|earnings}/{token}` and `.../image.png` return 200 only when the token verifies. A fake token is 404. `.../x` is 302 to X's draft endpoint, or 404. Those redirects never point at the dashboard.
-
-Bots and the treasury watcher start only when `NODE_ENV` is exactly `production` (`startLiveWorkers`). Any other value logs `Live bots and treasury watcher are disabled outside production; preview API remains available.` and does not consume messages or watch payments.
-
-## Postgres schema
-
-Apply the Drizzle schema once, inside the network that can see `postgres.railway.internal`. The image still has `drizzle-kit` because `NODE_ENV=production` is set after install.
-
-```
-railway ssh --service api -- pnpm --filter @workspace/db run push
-```
-
-Use `push`, not `push-force`. Legacy vault tables stay. If the prompt offers a drop, abort.
-
-Local alternative, after `railway ssh keys add` if Railway has no key for you:
-
-```
-railway connect Postgres --tunnel-only -P 15432
-```
-
-Point a local `DATABASE_URL` at `127.0.0.1:15432` for that one command. Do not use `railway run` alone; the internal hostname will not resolve.
-
-## Domains
-
-Both public hosts terminate on service `api`, same `targetPort` as `PORT`. A custom domain with no `targetPort` is unroutable (HTTP 000) even with a valid certificate.
-
-Do not run these until cutover is approved. Each custom domain gets its own `*.up.railway.app` CNAME and its own `_railway-verify` TXT. Apex and `www` are different records. Do not reuse the apex target or token for `www`.
-
-```
-railway domain --service api --port 8080
-railway domain <dashboard-host> --service api --port 8080
-railway domain scannycards.fun --service api --port 8080
-railway domain www.scannycards.fun --service api --port 8080
-railway domain status <host> --service api --json
-railway domain update <host> --port 8080 --service api
-```
-
-Replace `8080` if `PORT` is something else. `<dashboard-host>` is the admin site, not `scannycards.fun`. No dashboard hostname is attached today (`railway domain list --service api` is empty).
-
-`railway domain --service api` with no host creates a `*.up.railway.app` domain. That is a side effect, not a list. List with `railway domain list --service api --json`.
-
-## Smoke checklist
-
-Logs:
-
-```
-railway logs --service api
-```
-
-Production JSON (pino, not pretty). Pass:
-
-- `"msg":"Server listening"` and the configured port.
-- No `Live bots and treasury watcher are disabled outside production`.
-- Discord: `Discord bot connected`, or `DISCORD_BOT_TOKEN not set; Discord bot is offline.`
-- Telegram: `Telegram bot connected`, or `TELEGRAM_BOT_TOKEN not set; Telegram bot is disabled.`
-
-`Treasury payout watcher failed` after a schema miss or a bad RPC does not mean the watcher failed to start. It only starts in production; there is no separate "watcher started" line.
-
-HTTP, after the service domain or custom DNS answers. Substitute the live origin.
-
-```
-curl -sS -D - https://<dashboard-host>/api/healthz -o /tmp/scanny-health.json
-curl -sS -o /dev/null -w 'dashboard %{http_code}\n' https://<dashboard-host>/
-curl -sS -o /dev/null -w 'card-root %{http_code}\n' https://scannycards.fun/
-curl -sS -o /dev/null -w 'card-health %{http_code}\n' https://scannycards.fun/api/healthz
-curl -sS -o /dev/null -w 'card-www %{http_code}\n' https://www.scannycards.fun/
-curl -sS -D - -o /dev/null "https://scannycards.fun/api/share/pnl/<real-token>"
-curl -sS -D - -o /dev/null "https://scannycards.fun/api/share/earnings/<real-token>"
-```
-
-Expect:
-
-- Dashboard `/api/healthz`: 200 and `{"status":"ok"}`.
-- Dashboard `/`: 200 HTML (sign-in shell). `GET /api/overview` without a session: 401.
-- Card host `/`, `/api/healthz`, and `www`: 404 `Not found`.
-- A real signed share URL: 200 `text/html`. `.../image.png`: 200 `image/png`. A made-up token: 404, which does not prove the route is down. `.../x`: 302, not 200.
-
-Before `scannycards.fun` DNS points here, the card-host checks cannot pass against this service. The `*.up.railway.app` host is the dashboard-host check only.
+Use Railway's read-only deployment status/logs for `api` and verify `https://scanny.cash/release.txt` against the approved revision after a release. Public health is `https://scanny.cash/api/healthz`. A valid HTTP response alone does not verify the version. If pre-deploy fails, inspect the mismatch and leave the current application running; never apply a force push to the DB. For an incident after cutover, restore the previously verified Railway deployment through the protected operator process. Do not remove additive tables as part of an application rollback. A workflow retry of an obsolete `main` revision is intentionally rejected.
 
 ## Optional caller reward notifications
 

@@ -91,7 +91,7 @@ function GuildRow({
   guild: GuildEntry;
   owned: boolean;
   selected: boolean;
-  onSelect: () => void;
+  onSelect?: () => void;
   onUninstall?: () => void;
   onInstall?: () => void;
   busy: boolean;
@@ -105,6 +105,7 @@ function GuildRow({
     >
       <button
         type="button"
+        disabled={!onSelect}
         onClick={onSelect}
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
       >
@@ -188,6 +189,7 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
   }, [load, role]);
 
   useEffect(() => {
+    if (role !== "team") return;
     void (async () => {
       try {
         const response = await fetch("/api/callers/leaderboard?timeframe=all&sortBy=hitRate");
@@ -201,7 +203,7 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
   }, [role]);
 
   useEffect(() => {
-    if (!selectedGuildId) return;
+    if (role !== "team" || !selectedGuildId) return;
     void (async () => {
       try {
         const response = await fetch(
@@ -217,7 +219,7 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
         /* stats are best-effort */
       }
     })();
-  }, [selectedGuildId]);
+  }, [role, selectedGuildId]);
 
   async function uninstall(guildId: string) {
     setBusyId(guildId);
@@ -316,9 +318,9 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
                   <GuildRow
                     key={guild.id}
                     guild={guild}
-                    owned
+                    owned={role === "owner" || role === "team"}
                     selected={selectedGuildId === guild.id}
-                    onSelect={() => setSelectedGuildId(guild.id)}
+                    onSelect={role === "team" ? () => setSelectedGuildId(guild.id) : undefined}
                     onUninstall={() => void uninstall(guild.id)}
                     onInstall={() => void install(guild.id)}
                     busy={busyId === guild.id}
@@ -344,7 +346,7 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
                     guild={guild}
                     owned={false}
                     selected={selectedGuildId === guild.id}
-                    onSelect={() => setSelectedGuildId(guild.id)}
+                    onSelect={role === "team" ? () => setSelectedGuildId(guild.id) : undefined}
                     busy={false}
                   />
                 ))}
@@ -352,7 +354,7 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
             )}
           </div>
 
-          {globalStats && (
+          {role === "team" && globalStats && (
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-scanny-muted">
                 <Globe2 className="h-3.5 w-3.5" /> Your statistics — all servers
@@ -361,7 +363,7 @@ export default function GuildsPanel({ role }: { role?: string | null }) {
             </div>
           )}
 
-          {selectedGuild && (
+          {role === "team" && selectedGuild && (
             <div>
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-scanny-muted">
                 {selectedGuild.name}

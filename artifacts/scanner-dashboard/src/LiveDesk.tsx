@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { workspaceAccess } from "./workspaceAccess";
 import { useGetAdminRecommendations, useGetAdminWalletSession } from "@workspace/api-client-react";
 import {
   Activity,
@@ -51,7 +52,7 @@ function UnlockAdminFeeds({ onOpenAdmin }: { onOpenAdmin: () => void }) {
       <ShieldCheck className="h-5 w-5 text-scanny-cyan" />
       <p className="mt-2 text-sm font-medium text-scanny-text">Private feeds are locked</p>
       <p className="mt-1 max-w-[220px] text-[11px] leading-5 text-scanny-faint">
-        Connect the allowlisted admin wallet in Caller Admin to see these lists.
+        Sign in with your Scanny Discord development-team account to see these lists.
       </p>
       <button
         type="button"
@@ -76,10 +77,7 @@ export default function LiveDesk({
   const session = useGetAdminWalletSession({
     query: { retry: false },
   });
-  const isAuthenticated = session.data?.authenticated === true;
-  // Recommendations are a team-only feed; viewers and server owners still get
-  // the read-only board.
-  const isTeam = isAuthenticated && session.data?.role === "team";
+  const isTeam = workspaceAccess(session.data).isTeam;
   const recommendations = useGetAdminRecommendations({
     query: {
       enabled: isTeam,

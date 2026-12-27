@@ -26,15 +26,16 @@ import { getGroupCallerByProfileId } from "../services/callerGroupService";
 import {
   ADMIN_CHALLENGE_TTL_MS,
   clearAdminSessionCookie,
+  canManageInstalledGuild,
   createAdminChallenge,
-  discordTeamOrigin,
   getCookie,
   getAdminActor,
   getAdminSessionFromRequest,
   getRequestOrigin,
   getTrustedAdminOrigin,
+  isPublicDashboardOrigin,
+  requiresVaultWallet,
   isValidSolanaPublicKey,
-  isVaultOnlyMode,
   isVaultWallet,
   requireAdminRole,
   requireAdminWallet,
@@ -87,7 +88,7 @@ router.post(
       res.status(400).json({ error: "A valid Solana wallet address is required" });
       return;
     }
-    if (isVaultOnlyMode() && !isVaultWallet(walletAddress)) {
+    if (requiresVaultWallet(getRequestOrigin(req)) && !isVaultWallet(walletAddress)) {
       res.status(403).json({ error: "Vault wallet required" });
       return;
     }
@@ -137,7 +138,7 @@ router.post(
   adminAuthRateLimit,
   requireSameOrigin,
   async (req, res): Promise<void> => {
-    const { walletAddress, nonce, signature } = req.body as {
+    const { walletAddress, nonce, signature } = (req.body ?? {}) as {
       walletAddress?: unknown;
       nonce?: unknown;
       signature?: unknown;
@@ -159,7 +160,7 @@ router.post(
       res.status(400).json({ error: "Invalid wallet verification request" });
       return;
     }
-    if (isVaultOnlyMode() && !isVaultWallet(walletAddress)) {
+    if (requiresVaultWallet(getRequestOrigin(req)) && !isVaultWallet(walletAddress)) {
       res.status(403).json({ error: "Vault wallet required" });
       return;
     }
@@ -250,53 +251,37 @@ router.post(
 
 const oauthCookie = "__Host-scanny_oauth";
 
-router.get("/admin/auth/discord", adminAuthRateLimit, (req, res): void => {
-  const teamOrigin = discordTeamOrigin();
-  if (isVaultOnlyMode() && !teamOrigin) { res.status(404).end(); return; }
+router.get("/admin/auth/discord", adminAuthRateLimit, async (req, res): Promise<void> => {
   const origin = getRequestOrigin(req);
-  if (!origin) {
-    res.status(400).type("text/plain").send("Could not determine the site origin.");
-    return;
-  }
+  if (!origin || !isPublicDashboardOrigin(origin)) { res.status(403).end(); return; }
   if (!isDiscordOAuthConfigured()) {
     res.status(503).type("text/plain").send("Discord sign-in is not configured.");
     return;
   }
-  if (teamOrigin && (origin !== teamOrigin || req.get("host") !== new URL(teamOrigin).host)) {
-    res.redirect(302, teamOrigin + "/api/admin/auth/discord");
-    return;
-  }
+  if ((process.env["SESSION_SECRET"]?.length ?? 0) < 32) { res.status(503).end(); return; }
   const browserNonce = randomBytes(32).toString("base64url");
-  const state = createOAuthState(origin, browserNonce);
+  const state = await createOAuthState(origin, browserNonce);
   res.cookie(oauthCookie, browserNonce, {
     httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 600_000,
   });
-  res.redirect(302, discordAuthorizeUrl(origin, state));
+  res.redirect(302, discordAuthorizeUrl(state));
 });
 
 router.get("/admin/auth/discord/callback", adminAuthRateLimit, async (req, res): Promise<void> => {
-  const teamOrigin = discordTeamOrigin();
-  if (isVaultOnlyMode() && !teamOrigin) { res.status(404).end(); return; }
   const origin = getRequestOrigin(req);
+  if (!origin || !isPublicDashboardOrigin(origin)) { res.status(400).end(); return; }
   res.clearCookie(oauthCookie, { httpOnly: true, secure: true, sameSite: "lax", path: "/" });
-  if (teamOrigin && (origin !== teamOrigin || req.get("host") !== new URL(teamOrigin).host)) {
-    res.status(400).end();
-    return;
-  }
   const fail = (reason: string) => {
-    const target = origin
-      ? `${origin}/login?discord_error=${encodeURIComponent(reason)}`
-      : "/login";
-    res.redirect(302, target);
+    res.redirect(302, `/login?discord_error=${encodeURIComponent(reason)}`);
   };
   const state = typeof req.query["state"] === "string" ? req.query["state"] : "";
   const code = typeof req.query["code"] === "string" ? req.query["code"] : "";
-  if (!origin || !isDiscordOAuthConfigured()) {
+  if (!isDiscordOAuthConfigured()) {
     fail("not_configured");
     return;
   }
   const browserNonce = getCookie(req, oauthCookie);
-  if (!state || !browserNonce || !verifyOAuthState(state, origin, browserNonce)) {
+  if (!state || !browserNonce || !await verifyOAuthState(state, origin, browserNonce)) {
     fail("bad_state");
     return;
   }
@@ -305,12 +290,8 @@ router.get("/admin/auth/discord/callback", adminAuthRateLimit, async (req, res):
     return;
   }
   try {
-    const accessToken = await exchangeDiscordCode(code, origin);
+    const accessToken = await exchangeDiscordCode(code);
     const identity = await resolveDiscordIdentity(accessToken);
-    if (teamOrigin && identity.role !== "team") {
-      fail("team_required");
-      return;
-    }
     const ok = setAdminSessionCookie(res, req, {
       discordUserId: identity.user.id,
       discordUsername: identity.user.username,
@@ -346,7 +327,10 @@ router.get(
     const isTeam = session.role === "team";
     const ownedIds = isTeam
       ? installed.map((guild) => guild.id)
-      : session.guildIds;
+      : session.guildIds.filter(id => {
+          const guild = installed.find(item => item.id === id);
+          return !guild || canManageInstalledGuild(session, guild);
+        });
     const joinedIds = isTeam
       ? installed.map((guild) => guild.id)
       : session.memberGuildIds;
@@ -390,8 +374,8 @@ router.post(
       res.status(400).json({ error: "A server id is required" });
       return;
     }
-    const canManage =
-      session.role === "team" || session.guildIds.includes(guildId);
+    const guild = getInstalledGuilds().find(item => item.id === guildId);
+    const canManage = guild && canManageInstalledGuild(session, guild);
     if (!canManage) {
       res.status(403).json({ error: "You do not own that server" });
       return;
@@ -417,8 +401,9 @@ router.get(
       res.status(400).json({ error: "A server id is required" });
       return;
     }
-    const canManage =
-      session.role === "team" || session.guildIds.includes(guildId);
+    const guild = getInstalledGuilds().find(item => item.id === guildId);
+    const canManage = guild ? canManageInstalledGuild(session, guild)
+      : session.role === "team" || session.guildIds.includes(guildId);
     if (!canManage) {
       res.status(403).json({ error: "You do not own that server" });
       return;
@@ -700,6 +685,7 @@ router.get(
 
 router.post(
   "/admin/manual-actions",
+  requireSameOrigin,
   requireAdminRole("team"),
   async (req, res): Promise<void> => {
     const parsed = CreateAdminManualActionBody.safeParse(req.body);

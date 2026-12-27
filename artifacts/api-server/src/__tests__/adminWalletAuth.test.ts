@@ -30,6 +30,15 @@ import { approveCallerCertification } from "../services/certificationEngine";
 import * as marketChart from "../services/marketChart";
 import app from "../app";
 
+const discordTeamId = "verified-team-test";
+const teamActor = `discord:${discordTeamId}`;
+// These persistence tests exercise the actual team guards; membership lookup
+// itself is covered using Discord response fixtures in teamDashboard.test.ts.
+vi.mock("../services/discordOAuth", async (original) => ({
+  ...await original<typeof import("../services/discordOAuth")>(),
+  isCurrentTeamMember: (id: string) => id === discordTeamId,
+}));
+
 const previousSecret = process.env["SESSION_SECRET"];
 const previousAllowlist = process.env["ADMIN_WALLET_ALLOWLIST"];
 const previousVaultOnly = process.env["ADMIN_VAULT_ONLY"];
@@ -38,6 +47,7 @@ const previousAllowedOrigins = process.env["ADMIN_ALLOWED_ORIGINS"];
 const SESSION_SECRET = "admin-wallet-auth-test-secret-which-is-long-enough";
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (previousSecret === undefined) delete process.env["SESSION_SECRET"];
   else process.env["SESSION_SECRET"] = previousSecret;
   if (previousAllowlist === undefined) delete process.env["ADMIN_WALLET_ALLOWLIST"];
@@ -74,10 +84,12 @@ function makeWallet() {
 
 function mockRequest(cookie?: string): Request {
   return {
+    get: () => undefined,
+    protocol: "http",
     headers: {
       ...(cookie ? { cookie: `scanny_admin_session=${cookie}` } : {}),
     },
-  } as Request;
+  } as unknown as Request;
 }
 
 function mockResponse() {
@@ -97,15 +109,18 @@ function mockResponse() {
 describe("Solana admin wallet authentication", () => {
   it("does not trust a spoofed forwarded host for admin origin checks", () => {
     process.env["ADMIN_ALLOWED_ORIGINS"] = "https://scannybot.fun,https://scanny.cash";
-    const request = { get: (name: string) => ({ origin: "https://evil.example",
+    const request = { protocol: "https", get: (name: string) => ({ origin: "https://evil.example",
       host: "scannybot.fun", "x-forwarded-host": "evil.example" })[name.toLowerCase()] } as Request;
     expect(getTrustedAdminOrigin(request)).toBeNull();
-    const wrongHost = { get: (name: string) => ({ origin: "https://scannybot.fun",
+    const wrongHost = { protocol: "https", get: (name: string) => ({ origin: "https://scannybot.fun",
       host: "evil.example", "x-forwarded-host": "scannybot.fun" })[name.toLowerCase()] } as Request;
     expect(getTrustedAdminOrigin(wrongHost)).toBeNull();
-    const valid = { get: (name: string) => ({ origin: "https://scannybot.fun",
+    const valid = { protocol: "https", get: (name: string) => ({ origin: "https://scannybot.fun",
       host: "scannybot.fun" })[name.toLowerCase()] } as Request;
-    expect(getTrustedAdminOrigin(valid)).toBe("https://scannybot.fun");
+    expect(getTrustedAdminOrigin(valid)).toBeNull();
+    const canonical = { protocol: "https", get: (name: string) => ({ origin: "https://scanny.cash",
+      host: "scanny.cash", "x-forwarded-host": "scannybot.fun" })[name.toLowerCase()] } as Request;
+    expect(getTrustedAdminOrigin(canonical)).toBe("https://scanny.cash");
   });
   it("invalidates non-vault and Discord sessions when vault-only mode is enabled", () => {
     const vault = makeWallet();
@@ -123,7 +138,7 @@ describe("Solana admin wallet authentication", () => {
     expect(createAdminSessionToken(other.address)).toBeNull();
     expect(createAdminSessionToken({ discordUserId: "123", role: "team" })).toBeNull();
     expect(getAdminSessionFromToken(createAdminSessionToken(vault.address)!)).toMatchObject({
-      walletAddress: vault.address, role: "team",
+      walletAddress: vault.address, role: "viewer",
     });
     const issued = createAdminSessionToken(vault.address, 1_800_000_000_000)!;
     expect(getAdminSessionFromToken(issued, 1_800_000_000_000 + 60 * 60 * 1000)).toBeNull();
@@ -204,7 +219,7 @@ describe("Solana admin wallet authentication", () => {
     expect(authorizedResponse.locals.adminWalletAddress).toBe(address);
   });
 
-  it("authenticates a wallet, protects routes, and persists certification actions", async () => {
+  it("keeps vault wallet sign-in read-only and records Discord team actions", async () => {
     const { address, privateKey } = makeWallet();
     process.env["SESSION_SECRET"] = SESSION_SECRET;
     process.env["ADMIN_WALLET_ALLOWLIST"] = address;
@@ -370,10 +385,15 @@ describe("Solana admin wallet authentication", () => {
         },
       );
       expect(verificationResponse.status).toBe(200);
-      const cookie = verificationResponse.headers
+      const walletCookie = verificationResponse.headers
         .get("set-cookie")
         ?.split(";")[0];
-      expect(cookie).toContain("scanny_admin_session=");
+      expect(walletCookie).toContain("scanny_admin_session=");
+      expect(await verificationResponse.json()).toMatchObject({ role: "viewer", walletAddress: address });
+      expect((await fetch(`${baseUrl}/admin/callers`, { headers: { cookie: walletCookie! } })).status).toBe(403);
+      expect((await fetch(`${baseUrl}/overview`, { headers: { cookie: walletCookie! } })).status).toBe(403);
+      vi.stubEnv("ADMIN_VAULT_ONLY", "false"); // loopback route fixture, not a production OAuth origin
+      const cookie = `scanny_admin_session=${createAdminSessionToken({ discordUserId: discordTeamId, role: "team" })}`;
       const [selectedCall] = await db
         .select()
         .from(callsTable)
@@ -462,7 +482,7 @@ describe("Solana admin wallet authentication", () => {
         };
         expect(body).toMatchObject({
           action,
-          actorWallet: address,
+          actorWallet: teamActor,
           callId: selectedCall.id,
           callerId: testCaller!.id,
         });
@@ -475,7 +495,7 @@ describe("Solana admin wallet authentication", () => {
       expect(savedActions.map((entry) => entry.action).sort()).toEqual(
         [...actionKinds].sort(),
       );
-      expect(savedActions.every((entry) => entry.actorWallet === address)).toBe(true);
+      expect(savedActions.every((entry) => entry.actorWallet === teamActor)).toBe(true);
       const notificationsAfter = await db
         .select()
         .from(treasuryPaymentNotificationsTable)
@@ -570,8 +590,8 @@ describe("Solana admin wallet authentication", () => {
         .from(certificationAuditLogTable)
         .where(eq(certificationAuditLogTable.callerId, testCaller!.id));
       expect(persistedCaller?.certificationStatus).toBe("certified");
-      expect(persistedCaller?.certifiedBy).toBe(address);
-      expect(persistedAudit?.actor).toBe(address);
+      expect(persistedCaller?.certifiedBy).toBe(teamActor);
+      expect(persistedAudit?.actor).toBe(teamActor);
       expect(persistedAudit?.reason).toBe("Approved in authenticated route test");
 
       const repeatedApprovalResponse = await fetch(
@@ -633,7 +653,7 @@ describe("Solana admin wallet authentication", () => {
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const headers = {
       "content-type": "application/json", origin,
-      cookie: `scanny_admin_session=${createAdminSessionToken(address)}`,
+      cookie: `scanny_admin_session=${createAdminSessionToken({ discordUserId: discordTeamId, role: "team" })}`,
     };
     const update = (action: string, id = profile.id) =>
       fetch(`${origin}/api/callers/${id}/certify`, {
@@ -647,7 +667,7 @@ describe("Solana admin wallet authentication", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
         changed: true,
-        caller: { certificationStatus: "certified", certifiedBy: address },
+        caller: { certificationStatus: "certified", certifiedBy: teamActor },
         evaluation: { meetsAllAutomatedCriteria: false },
         notification: { status: "skipped" },
       });
@@ -664,7 +684,7 @@ describe("Solana admin wallet authentication", () => {
         .where(eq(certificationAuditLogTable.callerId, caller!.id));
       expect(audit).toHaveLength(1);
       expect(audit[0]).toMatchObject({
-        actor: address, reason: "Explicit test exception",
+        actor: teamActor, reason: "Explicit test exception",
         previousStatus: "unqualified", newStatus: "certified",
         metricsSnapshot: { exception: "one_time_admin_approval" },
       });

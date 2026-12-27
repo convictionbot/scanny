@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 
 vi.mock("@workspace/db", () => ({ db: {} }));
 
 import {
   computeWalletPositions,
+  fetchNewSignaturesForWallet,
   getConfiguredTradingWallets,
   parseWalletSwaps,
   type RpcSwapTransaction,
@@ -26,6 +27,66 @@ const WSOL = "So11111111111111111111111111111111111111112";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 const JUP_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+
+describe("wallet signature pagination", () => {
+  function page(newest: number, count: number) {
+    return Response.json({ result: Array.from({ length: count }, (_, i) => ({
+      signature: String(newest - i), err: null,
+    })) });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("walks back to the same cursor and orders the entire refresh oldest first", async () => {
+    const fetchRpc = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(page(150, 100))
+      .mockResolvedValueOnce(page(50, 50));
+    vi.stubGlobal("fetch", fetchRpc);
+    const result = await fetchNewSignaturesForWallet(WALLET, "0", true);
+    expect(fetchRpc.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).params)).toEqual([
+      [WALLET, { limit: 100, commitment: "finalized", until: "0" }],
+      [WALLET, { limit: 100, commitment: "finalized", until: "0", before: "51" }],
+    ]);
+    expect(result.newestSignature).toBe("150");
+    expect(result.signatures.map((s) => s.signature)).toEqual(
+      Array.from({ length: 150 }, (_, i) => String(i + 1)),
+    );
+  });
+
+  it("caps initial backfill at the configured count, including a partial final page", async () => {
+    vi.stubEnv("TRADING_WALLET_BACKFILL_LIMIT", "120");
+    const fetchRpc = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(page(150, 100))
+      .mockResolvedValueOnce(page(50, 20));
+    vi.stubGlobal("fetch", fetchRpc);
+    const result = await fetchNewSignaturesForWallet(WALLET, null, false);
+    expect(JSON.parse(String(fetchRpc.mock.calls[1]?.[1]?.body)).params[1]).toEqual({
+      limit: 20, commitment: "finalized", before: "51",
+    });
+    expect(result.signatures).toHaveLength(120);
+    expect(result.signatures[0]?.signature).toBe("31");
+    expect(result.newestSignature).toBe("150");
+  });
+
+  it("refuses to checkpoint when the RPC provider repeats a full page", async () => {
+    const fetchRpc = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(page(150, 100))
+      .mockResolvedValueOnce(page(150, 100));
+    vi.stubGlobal("fetch", fetchRpc);
+    await expect(fetchNewSignaturesForWallet(WALLET, "0", true)).rejects.toThrow("did not advance");
+  });
+
+  it("retains the scheduled watcher's single-page budget", async () => {
+    const fetchRpc = vi.fn<typeof fetch>().mockResolvedValueOnce(page(100, 100));
+    vi.stubGlobal("fetch", fetchRpc);
+    const result = await fetchNewSignaturesForWallet(WALLET, "0", true, 100);
+    expect(fetchRpc).toHaveBeenCalledTimes(1);
+    expect(result.signatures).toHaveLength(100);
+  });
+});
 
 describe("read-only trading wallet swap parser", () => {
   it("parses a SOL-quoted buy and credits back transaction fee lamports", () => {

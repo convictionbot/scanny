@@ -18,4 +18,5 @@ export interface AdminSessionResponse {
   /** @nullable */
   discordUsername: string | null;
   guildIds: string[];
+  memberGuildIds: string[];
 }

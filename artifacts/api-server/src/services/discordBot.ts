@@ -25,6 +25,7 @@ import {
 } from "discord.js";
 import { SCAN_FIELDS, isScanFieldList } from "../../../../shared/scanDisplay.mjs";
 import { db } from "@workspace/db";
+import { isCommunityFeatureEnabled, type CommunityFeature } from "./communityDashboard";
 import { postMonetizedCallWebhook } from "./monetizationWebhook";
 import { sendNewCallPrivateSignal } from "./privateTraderSignal";
 import { createCardShareRedirectUrl } from "./cardShareLinks";
@@ -132,6 +133,23 @@ export interface BotCommandContext {
   channelId?: string;
   guildId?: string;
   ephemeral?: boolean;
+}
+
+export function communityFeatureForCommand(command: string): CommunityFeature | null {
+  switch (command.toLowerCase().replace(/^[/!]/, "")) {
+    case "scan":
+    case "dp": return "scan";
+    case "pnl": return "pnl";
+    case "status":
+    case "callstatus": return "callerStatus";
+    default: return null;
+  }
+}
+
+export function disabledCommunityFeatureMessage(feature: CommunityFeature): string {
+  if (feature === "pnl") return "PnL cards are disabled in this community.";
+  if (feature === "callerStatus") return "Caller status is disabled in this community.";
+  return "Scanning is disabled in this community.";
 }
 
 export interface BotCommandResult {
@@ -1012,6 +1030,10 @@ async function buildLiveScanCard(
 
 // Viewing an existing card must never create a call or trigger trading signals.
 export async function refreshLiveScanCard(mint: string, ctx: BotCommandContext) {
+  // Both platforms can refresh an old card without executing a slash command.
+  if (!await isCommunityFeatureEnabled(ctx.guildId, "scan")) {
+    throw new Error(disabledCommunityFeatureMessage("scan"));
+  }
   const { scan, initialScan } = await loadLiveScan(mint, resolveGroupId(ctx));
   if (initialScan) {
     await saveTokenScanSnapshot(scan, ctx, "refresh");
@@ -1109,6 +1131,9 @@ export async function executeDiscordCommand(
   if (!rawCmd.startsWith("/") && !rawCmd.startsWith("!")) {
     const addresses = extractSolanaAddresses(trimmed);
     if (addresses.length > 0) {
+      if (!await isCommunityFeatureEnabled(ctx.guildId, "autoScan")) {
+        return { command: "auto_scan", content: "Automatic address scans are disabled in this community." };
+      }
       const result = await recordLiveScanAndCall({
         mint: addresses[0]!,
         ctx,
@@ -1126,6 +1151,10 @@ export async function executeDiscordCommand(
   }
 
   const cmd = rawCmd.replace(/^[/!]/, "");
+  const feature = communityFeatureForCommand(cmd);
+  if (feature && !await isCommunityFeatureEnabled(ctx.guildId, feature)) {
+    return { command: cmd, content: disabledCommunityFeatureMessage(feature) };
+  }
 
   if (cmd === "scan" || cmd === "dp") {
     if (!arg1 || !isValidSolanaAddress(arg1)) {
@@ -2063,6 +2092,10 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
         lastError: "Discord connection was interrupted.",
       };
       recordOperationSignal("discord", false, "Discord connection was interrupted.");
+    });
+    client.on("guildUpdate", (before, after) => {
+      if (before.ownerId !== after.ownerId) void refreshInstalledGuilds(client).catch(err =>
+        logger.warn({ err }, "Could not refresh Discord server ownership"));
     });
     client.on("guildCreate", () => {
       void refreshInstalledGuilds(client).catch((err) =>
