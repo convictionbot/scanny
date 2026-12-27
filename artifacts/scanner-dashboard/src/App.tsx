@@ -223,6 +223,8 @@ export default function App() {
   const account = JSON.stringify([session.data?.walletAddress, session.data?.discordUserId, session.data?.telegramUserId, role]);
   const [activeTab, setActiveTab] = useState<TabId>(() => window.location.hash === "#scan-cards" ? "cards" : home);
   const [profileId, setProfileId] = useState<number | null>(null);
+  const [callerSearch, setCallerSearch] = useState("");
+  useEffect(() => setCallerSearch(""), [account]);
   function selectTab(tab: TabId) {
     setProfileId(null);
     const url = new URL(window.location.href);
@@ -686,7 +688,7 @@ export default function App() {
 
         {isTeam && activeTab === "admin" && (
           <div className="mt-5">
-            <AdminPanel key={`${account}:${profileId ?? "default"}`} initialProfileId={profileId} onProfileSelect={id => { window.location.hash = `caller-${id}`; }} />
+            <AdminPanel key={`${account}:${profileId ?? "default"}`} initialProfileId={profileId} callerSearch={callerSearch} setCallerSearch={setCallerSearch} onProfileSelect={id => { window.location.hash = `caller-${id}`; }} />
           </div>
         )}
 
