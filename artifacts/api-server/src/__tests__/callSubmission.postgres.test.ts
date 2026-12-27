@@ -284,6 +284,9 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
     } });
     const [call] = await calls();
     expect(call!.calledAt).toEqual(new Date(requested + 1_000));
+    // The advanced clock makes this delivery immediately eligible. Let it
+    // finish under this test's fetch stub before the next test replaces it.
+    await vi.waitFor(async () => expect(await outbox(call!.id)).toMatchObject([{ status: "sent" }]));
     expect(await outbox(call!.id)).toMatchObject([{ payload: { scan: {
       mintAuthorityRevoked: null, freezeAuthorityRevoked: null, top10HolderPct: null },
       calledAt: new Date(requested).toISOString() } }]);
