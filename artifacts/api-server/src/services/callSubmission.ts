@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { callPreviewsTable as previews, callsTable, communityFeatureSettingsTable as settings, db, userWalletLinksTable as links } from "@workspace/db";
+import { db } from "@workspace/db";
+import { callPreviewsTable as previews, callsTable, communityFeatureSettingsTable as settings, userWalletLinksTable as links } from "@workspace/db/schema";
 import { isCommunityFeatureEnabled, normalizeCommunityFeatures } from "./communityDashboard";
 import type { GroupCaller } from "./callerGroupService";
 import type { LiveTokenAnalytics } from "./solanaScanner";
