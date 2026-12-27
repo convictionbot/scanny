@@ -133,3 +133,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: node scripts/ci/release-api.mjs
+
+  legacy-cards:
+    name: Legacy card hosts (DNS, TLS and isolation)
+    needs: deploy
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Check both legacy hosts independently of the production deployment
+        run: |
+          node --input-type=module <<'NODE'
+          for (const host of ['scannycards.fun', 'www.scannycards.fun']) {
+            try {
+              const response = await fetch('https://' + host + '/', {
+                redirect: 'manual', signal: AbortSignal.timeout(10000),
+              });
+              const guarded = response.status === 404
+                && response.headers.get('x-robots-tag')?.includes('noindex')
+                && response.headers.get('content-type')?.startsWith('text/plain')
+                && (await response.text()).trim() === 'Not found';
+              if (!guarded) throw new Error('Expected the Scanny card guard, received HTTP ' + response.status);
+              console.log(host + ' served the expected guard over HTTPS');
+            } catch (error) {
+              console.error('::error::' + host + ' — ' + (error.cause?.code ?? error.message));
+              process.exitCode = 1;
+            }
+          }
+          NODE
