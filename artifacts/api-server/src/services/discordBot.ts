@@ -2348,8 +2348,9 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
     };
     try {
       const result = await confirmScan(Number(resourceId), ctx, interaction.message.id);
-      await interaction.followUp({ flags: MessageFlags.Ephemeral, content: submissionMessage(result) });
-      if (result.status === "submitted") {
+      await interaction.followUp({ flags: MessageFlags.Ephemeral, content: submissionMessage(result) })
+        .catch(() => logger.warn("Discord submission acknowledgement failed"));
+      if (result.status === "submitted" || (result.status === "duplicate" && result.scan)) {
         try {
           const payload = renderScanCardDiscordEmbed(await buildLiveScanCard(result.scan, ctx));
           const { components } = await buildScanCardMessage({

@@ -760,7 +760,7 @@ export async function handleTelegramCallbackQuery(
     await telegramApi(token, "answerCallbackQuery", {
       callback_query_id: callback.id, text: submissionMessage(result),
     }).catch(err => logger.warn({ error: getSafeTelegramError(err, token) }, "Telegram callback expired"));
-    if (result.status === "submitted") {
+    if (result.status === "submitted" || (result.status === "duplicate" && result.scan)) {
       const card = formatTelegramScanResult(result.scan, {
         actions: { callId: result.call.id },
         theses: await loadTelegramThesisBlocks(ctx.guildId, result.scan.mint, 0),

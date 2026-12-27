@@ -64,6 +64,7 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
       saveSnapshot: async (scan, tx, callId, _chat, scannedAt) => {
         const [row] = await tx.insert(pg.tokenScansTable).values({
           guildId, mint, name: scan.name, symbol: scan.symbol, scannedAt,
+          scannedByDiscordId: senderId, channelId: source.channelId,
           priceUsd: scan.priceUsd, marketCapUsd: scan.marketCapUsd, liquidityUsd: 500,
           rawSnapshot: { ...scan, _botContext: { entryCallId: callId } },
         }).returning();
@@ -87,6 +88,17 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
     expect(await calls()).toHaveLength(0);
     expect(await svc.submitCall(args)).toMatchObject({ status: "submitted", call: { entryPriceUsd: 2, messageId: args.messageId } });
     expect(await svc.createCallPreview(source)).toMatchObject({ scan: { priceUsd: 1 }, submittedAt: expect.any(Date) });
+    const [entry] = await calls();
+    for (const mismatch of [{ senderId: randomUUID() }, { guildId: randomUUID() }, { channelId: randomUUID() }]) {
+      expect(await svc.submitCall({ ...args, ...mismatch })).toEqual({ status: "forbidden" });
+    }
+    expect(await svc.submitCall({ ...args, messageId: randomUUID() })).toEqual({ status: "duplicate", callId: entry!.id });
+    expect(await svc.submitCall(args)).toMatchObject({
+      status: "duplicate", callId: entry!.id, call: entry, scan: { mint: source.scan.mint, priceUsd: 2 },
+    });
+    expect(args.loadScan).toHaveBeenCalledOnce();
+    expect(args.getCaller).toHaveBeenCalledOnce();
+    expect(await calls()).toHaveLength(1);
   });
 
   it.each(["discord", "telegram"])("checks %s pending ownership before the original scan permission", async provider => {
@@ -141,6 +153,9 @@ describe.skipIf(!url)("durable call submission (PostgreSQL)", () => {
     expect(results.filter(r => r.status === "duplicate")).toHaveLength(4);
     const entries = await calls();
     expect(entries).toHaveLength(1);
+    for (const replay of results.filter(r => r.status === "duplicate")) {
+      expect(replay).toMatchObject({ call: { id: entries[0]!.id }, scan: { priceUsd: 2 } });
+    }
     const signal = await import("../services/privateTraderSignal");
     await Promise.all([signal.deliverPrivateTraderOutboxCall(entries[0]!.id), signal.deliverPrivateTraderOutboxCall(entries[0]!.id)]);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));

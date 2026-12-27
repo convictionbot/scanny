@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
-import { callPreviewsTable as previews, callsTable, communityFeatureSettingsTable as settings, userWalletLinksTable as links } from "@workspace/db/schema";
+import { callPreviewsTable as previews, callsTable, communityFeatureSettingsTable as settings, tokenScansTable as scans, userWalletLinksTable as links } from "@workspace/db/schema";
 import { isCommunityFeatureEnabled, normalizeCommunityFeatures } from "./communityDashboard";
 import type { GroupCaller } from "./callerGroupService";
 import type { LiveTokenAnalytics } from "./solanaScanner";
@@ -53,6 +53,30 @@ function rejected(row: Preview | undefined, input: Source) {
   }
   if (row.callId !== null) return { status: "duplicate", callId: row.callId } as const;
   return null;
+}
+
+// Only reached after the preview sender, guild and channel have matched.
+// Recover the exact entry, never the preview quote or a later observation.
+async function replaySubmission(
+  input: Source & { messageId?: string },
+  duplicate: { status: "duplicate"; callId: number },
+) {
+  const [entry] = await db.select({ call: callsTable, scanHistoryId: scans.id, snapshot: scans.rawSnapshot })
+    .from(callsTable).innerJoin(scans, and(
+      eq(scans.guildId, callsTable.guildId), eq(scans.mint, callsTable.mint),
+      eq(scans.scannedAt, callsTable.calledAt), eq(scans.channelId, callsTable.channelId),
+      eq(scans.scannedByDiscordId, input.senderId),
+      sql`${scans.rawSnapshot} #>> '{_botContext,entryCallId}' = ${String(duplicate.callId)}`,
+    )).where(and(
+      eq(callsTable.id, duplicate.callId), eq(callsTable.guildId, input.guildId),
+      eq(callsTable.channelId, input.channelId),
+    )).limit(1);
+  // Legacy or incomplete history can still acknowledge the committed call.
+  if (!entry?.snapshot || entry.snapshot.mint !== entry.call.mint ||
+      (entry.call.messageId !== null && entry.call.messageId !== input.messageId)) return { ...duplicate, call: undefined, scan: undefined } as const;
+  const { _botContext, _botAttribution, ...quote } = entry.snapshot;
+  return { ...duplicate, call: entry.call, scan: quote as unknown as LiveTokenAnalytics,
+    scanHistoryId: entry.scanHistoryId } as const;
 }
 
 function validId(id: number) {
@@ -124,10 +148,15 @@ export async function submitCall(input: Source & {
   const requestedAt = Math.min(now, input.receivedAt?.getTime() ?? now);
   if (!Number.isFinite(requestedAt)) throw new Error("Invalid callback receipt time");
   const preview = await checkCallPreview(input);
+  if (preview.status === "duplicate") return replaySubmission(input, preview);
   if (preview.status !== "allowed") return preview;
   const match = eq(previews.id, input.previewId);
   const blocked = await cooldown(db, await cooldownIdentities(db, input.senderId), requestedAt);
-  if (blocked) return blocked;
+  if (blocked) {
+    // Another click may have committed this very preview since our first read.
+    const latest = await checkCallPreview(input);
+    return latest.status === "duplicate" ? replaySubmission(input, latest) : blocked;
+  }
 
   // All provider I/O happens outside the lock. The preview quote never
   // becomes an entry, even when the user clicks Submit much later.
@@ -181,6 +210,7 @@ export async function submitCall(input: Source & {
     const queued = await enqueuePrivateTraderSignal(tx, call, caller, scan);
     return { status: "submitted", call, scan, caller, scanHistoryId, queued } as const;
   });
+  if (result.status === "duplicate") return replaySubmission(input, result);
   if (result.status === "submitted" && result.queued) {
     void deliverPrivateTraderOutboxCall(result.call.id).catch(() => {
       // The durable outbox worker will retry this same event.

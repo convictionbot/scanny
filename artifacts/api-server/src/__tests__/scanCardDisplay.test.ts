@@ -7,6 +7,7 @@ import {
   previewLiveScan,
   startDiscordBotIfConfigured,
 } from "../services/discordBot";
+import { handleTelegramCallbackQuery } from "../services/telegramBot";
 import { buildScanCardContainer, withThesesOnContainer } from "../services/scanCard";
 import { buildCanonicalScanCard, renderScanCardDiscordEmbed } from "../services/scanCardModel";
 import { scanSolanaTokenLive, type LiveTokenAnalytics } from "../services/solanaScanner";
@@ -345,6 +346,48 @@ describe("Discord scan audiences", () => {
     expect(updated).toContain("call:thesis:17");
     expect(updated).not.toContain("scan:submit:");
     expect(JSON.stringify(click.followUp.mock.calls)).toContain("already been submitted");
+  });
+
+  it.each(["Discord", "Telegram"])("restores the saved entry after a failed %s card edit", async platform => {
+    const call = { id: 17, channelId: "444", isFirstCall: true };
+    privateSignal.mockResolvedValueOnce({ status: "submitted", scan, caller: { id: 1 }, call })
+      .mockResolvedValueOnce({ status: "duplicate", callId: call.id, call, scan });
+    const edits: unknown[] = [];
+    if (platform === "Discord") {
+      const click = interaction("button");
+      click.editReply.mockRejectedValueOnce(new Error("Edit failed"));
+      const event = { ...click, customId: "scan:submit:99", message: { ...click.message, id: "555" } };
+      await interact(event);
+      await interact(event);
+      edits.push(...click.editReply.mock.calls.map(([card]) => card));
+    } else {
+      vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+        if (url.endsWith("/editMessageText")) {
+          edits.push(JSON.parse(String(options.body)));
+          if (edits.length === 1) return Response.json({ ok: false }, { status: 500 });
+        }
+        return Response.json({ ok: true, result: true });
+      });
+      const click = (id: string) => handleTelegramCallbackQuery("offline", {
+        id, data: "submit:99", from: { id: 111, first_name: "Viewer" },
+        message: { message_id: 555, chat: { id: -44, type: "group" } },
+      });
+      try {
+        await expect(click("first")).rejects.toThrow("editMessageText");
+        await click("retry");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+    expect(edits).toHaveLength(2);
+    const restored = JSON.stringify(edits[1]);
+    expect(restored).toContain(platform === "Discord" ? "call:thesis:17" : "thesis:c:17");
+    expect(restored).toContain("Call submitted");
+    expect(restored).toContain("900.0K");
+    expect(restored).not.toMatch(/Preview only|submit:99/);
+    expect(eligibility).toHaveBeenCalledOnce();
+    expect(monetized).toHaveBeenCalledOnce();
+    expect(scanSolanaTokenLive).not.toHaveBeenCalled();
   });
 
   it("leaves Telegram on defaults without reading Discord preferences", async () => {
