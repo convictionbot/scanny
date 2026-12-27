@@ -29,6 +29,8 @@ import {
 import { SCAN_FIELDS, isScanFieldList } from "../../../../shared/scanDisplay.mjs";
 import { db } from "@workspace/db";
 import { isCommunityFeatureEnabled, type CommunityFeature } from "./communityDashboard";
+import { createDiscordFeedGateway, isPublicFeedSourceChannel } from "./discordMonetizedFeedGateway";
+import { enqueueMonetizedFeed } from "./monetizedFeed";
 import { postMonetizedCallWebhook } from "./monetizationWebhook";
 import { checkCallPreview, createCallPreview, getPreviewFeature, submitCall } from "./callSubmission";
 import { createCardShareRedirectUrl } from "./cardShareLinks";
@@ -138,6 +140,8 @@ export interface BotCommandContext {
   channelId?: string;
   guildId?: string;
   ephemeral?: boolean;
+  /** Trusted visibility from the Discord Submit interaction only. */
+  publicFeedSource?: boolean;
 }
 
 export function communityFeatureForCommand(command: string): CommunityFeature | null {
@@ -182,6 +186,7 @@ export function createPnlShareActionRow(
 }
 
 let activeDiscordClient: Client | null = null;
+export const discordFeedGateway = createDiscordFeedGateway(() => activeDiscordClient);
 
 async function fetchDiscordAvatarUrl(
   discordUserId: string,
@@ -1003,6 +1008,12 @@ export async function confirmScan(
           callId: call.id, isFirstCall: call.isFirstCall, guildId, channelId: call.channelId,
           caller: synced.caller, evaluation: synced.evaluation, scan,
         }, { warn: message => logger.warn(message) });
+        if (ctx.publicFeedSource === true && ctx.ephemeral === false) {
+          try {
+            await enqueueMonetizedFeed({ callId: call.id, calledAt: call.calledAt, guildId, channelId: call.channelId,
+              ephemeral: ctx.ephemeral, publicChannel: ctx.publicFeedSource, certified: true, scan });
+          } catch { logger.warn("Could not enqueue public certified-call feed"); }
+        }
       }
     } catch (err) {
       logger.warn({ err, callId: call.id }, "Could not sync caller status after submission");
@@ -2387,6 +2398,7 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
       displayName: interaction.user.displayName, avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
       channelId: interaction.channelId, guildId: interaction.guildId ?? `discord-dm:${interaction.user.id}`,
       ephemeral: interaction.message.flags.has(MessageFlags.Ephemeral),
+      publicFeedSource: isPublicFeedSourceChannel(interaction.channel),
     };
     try {
       const result = await confirmScan(Number(resourceId), ctx, interaction.message.id);

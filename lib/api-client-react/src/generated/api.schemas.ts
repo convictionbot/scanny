@@ -49,6 +49,25 @@ export interface CommunityFeatureFlags {
   callerStatus: boolean;
 }
 
+export interface DiscordFeedChoice {
+  sharePublicCalls: boolean;
+  /** @nullable */
+  receiveChannelId: string | null;
+}
+
+export type DiscordFeedSettingsChannelsItem = {
+  id: string;
+  name: string;
+};
+
+export interface DiscordFeedSettings {
+  sharePublicCalls: boolean;
+  /** @nullable */
+  receiveChannelId: string | null;
+  available: boolean;
+  channels: DiscordFeedSettingsChannelsItem[];
+}
+
 export interface DashboardCommunity {
   id: string;
   communityId: string;
@@ -59,6 +78,7 @@ export interface DashboardCommunity {
   /** @nullable */
   memberCount: number | null;
   linked: boolean;
+  canManageFeed?: boolean;
   chatType?: string;
   features: CommunityFeatureFlags;
 }

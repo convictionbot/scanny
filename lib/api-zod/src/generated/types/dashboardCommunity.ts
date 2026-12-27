@@ -18,6 +18,7 @@ export interface DashboardCommunity {
   /** @nullable */
   memberCount: number | null;
   linked: boolean;
+  canManageFeed?: boolean;
   chatType?: string;
   features: CommunityFeatureFlags;
 }

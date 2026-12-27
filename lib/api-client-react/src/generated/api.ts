@@ -47,6 +47,8 @@ import type {
   CreateTelegramCommunityLinkCode200,
   CreateTelegramLoginChallenge200,
   DashboardCommunities,
+  DiscordFeedChoice,
+  DiscordFeedSettings,
   ErrorResponse,
   GetAdminManualActionsParams,
   GetCommunityTradingAnalyticsParams,
@@ -787,6 +789,181 @@ export function useGetDashboardCommunities<TData = Awaited<ReturnType<typeof get
 
 
 
+
+export const getGetDiscordFeedSettingsUrl = (communityId: string,) => {
+
+
+
+
+  return `/api/dashboard/communities/discord/${communityId}/feed`
+}
+
+/**
+ * @summary Read public certified-call sharing and receiving preferences as the current installed Discord guild owner
+ */
+export const getDiscordFeedSettings = async (communityId: string, options?: Parameters<typeof customFetch>[1]): Promise<DiscordFeedSettings> => {
+
+  return customFetch<DiscordFeedSettings>(getGetDiscordFeedSettingsUrl(communityId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDiscordFeedSettingsQueryKey = (communityId: string,) => {
+    const queryKey = [
+    `/api/dashboard/communities/discord/${communityId}/feed`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getDiscordFeedSettings>>, ErrorType<void>>;
+    }
+
+
+export const getGetDiscordFeedSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError = ErrorType<void>>(communityId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDiscordFeedSettingsQueryKey(communityId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDiscordFeedSettings>>> = ({ signal }) => getDiscordFeedSettings(communityId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: communityId !== null && communityId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError> }
+}
+
+export type GetDiscordFeedSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getDiscordFeedSettings>>>
+export type GetDiscordFeedSettingsQueryError = ErrorType<void>
+
+
+/** @summary Read public certified-call sharing and receiving preferences as the current installed Discord guild owner */
+export function useGetDiscordFeedSettings<TData = Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError = ErrorType<void>>(
+ communityId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDiscordFeedSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getDiscordFeedSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError> }
+/** @summary Read public certified-call sharing and receiving preferences as the current installed Discord guild owner */
+export function useGetDiscordFeedSettings<TData = Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError = ErrorType<void>>(
+ communityId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDiscordFeedSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getDiscordFeedSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError> }
+/** @summary Read public certified-call sharing and receiving preferences as the current installed Discord guild owner */
+export function useGetDiscordFeedSettings<TData = Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError = ErrorType<void>>(
+ communityId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError> }
+/** @summary Read public certified-call sharing and receiving preferences as the current installed Discord guild owner */
+export function useGetDiscordFeedSettings<TData = Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError = ErrorType<void>>(
+ communityId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError> } {
+
+  const queryOptions = getGetDiscordFeedSettingsQueryOptions(communityId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDiscordFeedSettings>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateDiscordFeedSettingsUrl = (communityId: string,) => {
+
+
+
+
+  return `/api/dashboard/communities/discord/${communityId}/feed`
+}
+
+/**
+ * @summary Save explicit prospective sharing and receiving consent
+ */
+export const updateDiscordFeedSettings = async (communityId: string,
+    discordFeedChoice: DiscordFeedChoice, options?: Parameters<typeof customFetch>[1]): Promise<DiscordFeedSettings> => {
+
+  return customFetch<DiscordFeedSettings>(getUpdateDiscordFeedSettingsUrl(communityId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(discordFeedChoice)
+  }
+);}
+
+
+
+
+
+export const getUpdateDiscordFeedSettingsMutationKey = () => ['updateDiscordFeedSettings'] as const;
+
+export const getUpdateDiscordFeedSettingsMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDiscordFeedSettings>>, TError,UpdateDiscordFeedSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDiscordFeedSettings>>, TError,UpdateDiscordFeedSettingsMutationVariables, TContext> => {
+
+const mutationKey = getUpdateDiscordFeedSettingsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDiscordFeedSettings>>, UpdateDiscordFeedSettingsMutationVariables> = (props) => {
+          const {communityId,data} = props ?? {};
+
+          return  updateDiscordFeedSettings(communityId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDiscordFeedSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof updateDiscordFeedSettings>>>
+    export type UpdateDiscordFeedSettingsMutationBody = BodyType<DiscordFeedChoice>
+    export type UpdateDiscordFeedSettingsMutationError = ErrorType<void>
+    export type UpdateDiscordFeedSettingsMutationVariables = {communityId: string;data: BodyType<DiscordFeedChoice>}
+
+    /** @summary Save explicit prospective sharing and receiving consent */
+export const useUpdateDiscordFeedSettings = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDiscordFeedSettings>>, TError,UpdateDiscordFeedSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDiscordFeedSettings>>,
+        TError,
+        UpdateDiscordFeedSettingsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateDiscordFeedSettingsMutationOptions(options), queryClient);
+    }
 
 export const getUpdateDashboardCommunityFeaturesUrl = (platform: CommunityPlatform,
     communityId: string,) => {

@@ -10,6 +10,7 @@ import {
   Shield,
   Unlink,
 } from "lucide-react";
+import DiscordFeedSettings from "./DiscordFeedSettings";
 import type { CommunityFeatureKey, DashboardCommunity } from "./types";
 
 type Props = { onManageServers?: () => void };
@@ -479,6 +480,7 @@ export default function CommunitySettings({ onManageServers }: Props) {
                   );
                 })}
               </div>
+              {community.platform === "discord" && community.canManageFeed && <DiscordFeedSettings guildId={community.communityId} />}
             </article>
           ))}
         </div>

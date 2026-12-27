@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
-import { startDiscordBotIfConfigured } from "./services/discordBot";
+import { startMonetizedFeedWorker } from "./services/monetizedFeed";
+import { startDiscordBotIfConfigured, discordFeedGateway } from "./services/discordBot";
 import { startTelegramBotIfConfigured } from "./services/telegramBot";
 import { startTreasuryPaymentWatcher } from "./services/treasuryPaymentWatcher";
 import { startTradingWalletWatcher } from "./services/tradingWalletWatcher";
@@ -44,6 +45,7 @@ app.listen(port, (err) => {
     startTradingDailyDigest,
     startSmartMoneyWatcher,
     startPrivateTraderOutbox,
+    startMonetizedFeedOutbox: () => startMonetizedFeedWorker(discordFeedGateway),
   })
     .then((started) => {
       if (!started) {
