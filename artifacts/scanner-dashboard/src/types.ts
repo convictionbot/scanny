@@ -12,6 +12,7 @@ export interface CallerRecord {
 
 export interface CertificationEval {
   legacyReviewCount?: number;
+  unverifiedCallsCount?: number;
   totalCallsCount: number;
   positiveCallsCount: number;
   hitRatePct: number;

@@ -53,7 +53,7 @@ export default function DashboardSummary({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="scanny-label">
-            All time · One profile per caller per community
+            All time · One profile per caller per community · Stored certification, not payout standing
           </p>
           <h2
             id="dashboard-summary-title"

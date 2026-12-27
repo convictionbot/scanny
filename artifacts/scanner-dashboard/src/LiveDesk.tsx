@@ -1,4 +1,5 @@
 import { peakText, verifiedPeak } from "./callOutcomes";
+import { countedPct } from "./CallerEvidence";
 import { useState } from "react";
 import { workspaceAccess } from "./workspaceAccess";
 import { useGetAdminRecommendations, useGetAdminWalletSession } from "@workspace/api-client-react";
@@ -290,7 +291,7 @@ export default function LiveDesk({
                   </div>
                   <div className="mt-1.5 flex items-center justify-between border-t border-scanny-border/80 pt-1.5 text-[11px]">
                     <span className="text-scanny-muted">{entry.allTimeCalls} calls</span>
-                    <span className="font-mono text-scanny-accent">{entry.certification.hitRatePct.toFixed(1)}% hit rate (1.5×+)</span>
+                    <span className="font-mono text-scanny-accent">{countedPct(entry.certification.hitRatePct, entry.certification.totalCallsCount)} hit rate (1.5×+)</span>
                   </div>
                 </article>
               ))
@@ -320,7 +321,7 @@ export default function LiveDesk({
             </div>
             <p className="mt-0.5 text-[11px] text-scanny-faint">
               {isTeam
-                ? "Ranked recent calls · last 24 hours"
+                ? "Ranked recent calls · last 24 hours · stored certification"
                 : "Recent caller activity · last 24 hours"}
             </p>
           </div>
@@ -356,7 +357,7 @@ export default function LiveDesk({
                         <span className="ml-1.5 font-normal text-scanny-faint">{item.name}</span>
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-scanny-muted">
-                        {item.caller.displayName || item.caller.username} · {item.caller.hitRatePct.toFixed(1)}% hits (1.5×+)
+                        {item.caller.displayName || item.caller.username} · {countedPct(item.caller.hitRatePct, item.caller.allTimeCalls)} hits (1.5×+)
                       </p>
                     </div>
                     <time className="shrink-0 text-[11px] text-scanny-faint" title={new Date(item.calledAt).toLocaleString()}>

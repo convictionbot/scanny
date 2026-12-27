@@ -1,4 +1,5 @@
 import { peakText, verifiedPeak } from "./callOutcomes";
+import { countedPct, countedPeak, EvidenceReviewNotice, PayoutWalletEvidence } from "./CallerEvidence";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -654,10 +655,10 @@ export default function AdminPanel() {
                       <Status value={entry.caller.certificationStatus} />
                     </div>
                     <p className="mt-1 text-[11px] text-scanny-muted">
-                      @{entry.caller.username} · {entry.allTimeCalls} calls · {pct(entry.certification.hitRatePct)} hit rate
+                      @{entry.caller.username} · {entry.allTimeCalls} counted calls · {countedPct(entry.certification.hitRatePct, entry.certification.totalCallsCount)} hit rate
                     </p>
                     <p className="mt-1 text-[11px] text-scanny-faint">
-                      {entry.certification.positiveCallsCount} calls reached 1.5× market cap in 24 hours · {pct(entry.certification.aggregateReturnPct)} total return
+                      {entry.certification.positiveCallsCount} calls reached 1.5× market cap in 24 hours · {countedPct(entry.certification.aggregateReturnPct, entry.certification.totalCallsCount)} scanner move
                     </p>
                   </div>
                   <button
@@ -733,7 +734,7 @@ export default function AdminPanel() {
                           {item.caller.displayName || item.caller.username} · @{item.caller.username}
                         </p>
                         <p className="mt-1 text-[11px] text-scanny-faint">
-                          {item.caller.allTimeCalls} calls · {pct(item.caller.hitRatePct)} all-time hit rate · {formatDate(item.calledAt)}
+                          {item.caller.allTimeCalls} counted calls · {countedPct(item.caller.hitRatePct, item.caller.allTimeCalls)} all-time hit rate · {formatDate(item.calledAt)}
                         </p>
                       </div>
                       <div className="text-right">
@@ -801,7 +802,7 @@ export default function AdminPanel() {
           count={(callers.data?.entries ?? []).filter((entry) => entry.caller.certificationStatus === "certified" && entry.caller.certifiedBy === "system:auto-certify").length}
         />
         <p className="mb-4 text-[11px] leading-5 text-scanny-faint">
-          Callers certified automatically when they hit the 10-call / 60% hit-rate gate. Discord team can still revoke or re-review any profile below.
+          Stored automatic certifications from the 10-call / 60% hit-rate gate. Earlier certifications may remain while historical evidence is reviewed; review the current verified record separately.
         </p>
         {callers.isLoading ? (
           <div className="space-y-2">
@@ -826,7 +827,7 @@ export default function AdminPanel() {
                       <span className="rounded-full border border-scanny-accent/25 px-2 py-0.5 text-[11px] uppercase tracking-[0.14em] text-scanny-accent">auto</span>
                     </div>
                     <p className="mt-1 text-[11px] text-scanny-muted">
-                      @{entry.caller.username} · {entry.allTimeCalls} calls · {pct(entry.hitRatePct)} hit rate
+                      @{entry.caller.username} · {entry.allTimeCalls} counted calls · {countedPct(entry.hitRatePct, entry.totalCalls)} hit rate
                       {entry.caller.certifiedAt ? ` · ${formatDate(entry.caller.certifiedAt)}` : ""}
                     </p>
                   </div>
@@ -915,8 +916,8 @@ export default function AdminPanel() {
                         <Status value={entry.caller.certificationStatus} />
                       </span>
                       <span className="mt-2 flex gap-3 font-mono text-[11px] text-scanny-muted">
-                        <span>{entry.allTimeCalls} calls</span>
-                        <span>{pct(entry.hitRatePct)} hit</span>
+                        <span>{entry.allTimeCalls} counted calls</span>
+                        <span>{countedPct(entry.hitRatePct, entry.totalCalls)} hit</span>
                       </span>
                     </span>
                   </button>
@@ -963,35 +964,27 @@ export default function AdminPanel() {
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {data.caller.payoutWallet ? (
-                        <CopyAddressButton
-                          address={data.caller.payoutWallet}
-                          label="Copy payout wallet address"
-                          buttonText="Copy payout wallet"
-                          className="rounded-lg px-3 py-2 text-xs"
-                          dataTestId="button-copy-payout-wallet"
-                        />
-                      ) : (
-                        <span className="rounded-lg border border-scanny-border px-3 py-2 text-xs text-scanny-faint">
-                          Payout wallet not configured
-                        </span>
+                      <PayoutWalletEvidence address={data.caller.payoutWallet} status={data.payoutWalletStatus} />
+                      {data.caller.payoutWallet && (
+                        <a
+                          href={`https://solscan.io/account/${encodeURIComponent(data.caller.payoutWallet)}`}
+                          target="_blank" rel="noreferrer"
+                          data-testid="link-solscan-payout-wallet"
+                          className="inline-flex self-start items-center gap-2 rounded-lg border border-scanny-border-strong px-3 py-2 text-xs text-scanny-muted hover:bg-scanny-surface-raised"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" /> Inspect requested address
+                        </a>
                       )}
-                      <a
-                        href={data.caller.payoutWallet ? `https://solscan.io/account/${encodeURIComponent(data.caller.payoutWallet)}` : undefined}
-                        target="_blank"
-                        rel="noreferrer"
-                        data-testid="link-solscan-payout-wallet"
-                        className={`inline-flex items-center gap-2 rounded-lg border border-scanny-border-strong px-3 py-2 text-xs text-scanny-muted hover:bg-scanny-surface-raised ${!data.caller.payoutWallet ? "pointer-events-none opacity-40" : ""}`}
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" /> Solscan
-                      </a>
                     </div>
                   </div>
                   <div className="mt-4 grid grid-cols-2 gap-y-4 border-t border-scanny-border pt-4 sm:grid-cols-4">
-                    <Metric label="Call count" value={String(evaluation?.totalCallsCount ?? 0)} detail={`${evaluation?.positiveCallsCount ?? 0} reached 1.5×`} />
-                    <Metric label="Hit rate" value={pct(evaluation?.hitRatePct)} detail="1.5× market cap in 24 hours" accent="text-scanny-accent" />
-                    <Metric label="Aggregate return" value={pct(evaluation?.aggregateReturnPct)} detail={`avg ${pct(evaluation?.avgReturnPct)}`} accent={(evaluation?.aggregateReturnPct ?? 0) >= 0 ? "text-scanny-accent" : "text-scanny-rose"} />
-                    <Metric label="Average / best 24h peak" value={`${evaluation?.avgAthMultiplier.toFixed(2) ?? "—"}× / ${evaluation?.bestAthMultiplier.toFixed(2) ?? "—"}×`} detail={`avg current multiple ${evaluation?.avgMultiplier.toFixed(2) ?? "—"}×`} accent="text-scanny-cyan" />
+                    <Metric label="Counted calls" value={evaluation ? String(evaluation.totalCallsCount) : "—"} detail={evaluation ? `${evaluation.positiveCallsCount} reached 1.5×` : "Unavailable"} />
+                    <Metric label="Hit rate" value={countedPct(evaluation?.hitRatePct, evaluation?.totalCallsCount)} detail="1.5× market cap in 24 hours" accent="text-scanny-accent" />
+                    <Metric label="Aggregate scanner move" value={countedPct(evaluation?.aggregateReturnPct, evaluation?.totalCallsCount)} detail={`avg ${countedPct(evaluation?.avgReturnPct, evaluation?.totalCallsCount)}`} accent={(evaluation?.aggregateReturnPct ?? 0) >= 0 ? "text-scanny-positive" : "text-scanny-rose"} />
+                    <Metric label="Average / best 24h peak" value={`${countedPeak(evaluation?.avgAthMultiplier, evaluation?.totalCallsCount)} / ${countedPeak(evaluation?.bestAthMultiplier, evaluation?.totalCallsCount)}`} detail={`avg current multiple ${countedPeak(evaluation?.avgMultiplier, evaluation?.totalCallsCount)}`} accent="text-scanny-cyan" />
+                  </div>
+                  <div className="mt-4">
+                    <EvidenceReviewNotice evaluation={evaluation} certified={data.caller.certificationStatus === "certified"} />
                   </div>
                 </div>
 
@@ -1016,7 +1009,7 @@ export default function AdminPanel() {
                       <input id="certification-reason" data-testid="input-certification-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Add context to the audit entry" className="w-full rounded-lg border border-scanny-border-strong bg-scanny-surface-muted/90 px-3 py-2 text-xs text-scanny-text outline-none placeholder:text-scanny-faint focus:border-scanny-cyan/50" />
                     </div>
                   </div>
-                  {evaluation?.failureReasons?.length ? (
+                  {evaluation?.totalCallsCount && evaluation.failureReasons.length ? (
                     <div className="mt-3 flex flex-wrap gap-2" data-testid="list-qualification-failures">
                       {evaluation.failureReasons.map((failure, index) => (
                         <span key={`${index}-${failure}`} className="inline-flex items-center gap-1.5 rounded-md border border-scanny-amber/15 bg-scanny-amber/5 px-2 py-1 text-[11px] text-scanny-amber/80">
@@ -1027,23 +1020,6 @@ export default function AdminPanel() {
                   ) : null}
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-scanny-border pt-3">
                     <div className="min-w-0 text-[11px] leading-5 text-scanny-faint">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span>Wallet:</span>
-                        {data.caller.payoutWallet ? (
-                          <>
-                            <code className="break-all font-mono text-scanny-muted" data-testid="text-caller-payout-wallet">
-                              {data.caller.payoutWallet}
-                            </code>
-                            <CopyAddressButton
-                              address={data.caller.payoutWallet}
-                              label="Copy payout wallet address"
-                              compact
-                            />
-                          </>
-                        ) : (
-                          <span data-testid="text-caller-payout-wallet">Not configured</span>
-                        )}
-                      </div>
                       <p className="mt-1">Since {formatDate(data.caller.createdAt)}</p>
                       {data.caller.certifiedBy === "system:auto-certify" && (
                         <p className="mt-1 text-scanny-accent" data-testid="text-auto-certified-badge">
