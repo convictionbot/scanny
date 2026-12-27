@@ -26,9 +26,9 @@ export async function getFeedSettings(guildId: string, ownerId: string): Promise
   return settingsView(row, ownerId);
 }
 
-export async function saveFeedSettings(guildId: string, ownerId: string, choice: FeedChoice, now = new Date()) {
+export async function saveFeedSettings(guildId: string, ownerId: string, choice: Partial<FeedChoice>, now = new Date()) {
   // Caller has already verified the actual installed guild owner and channel.
-  if (!discordId(guildId) || !discordId(ownerId) || (choice.receiveChannelId !== null && !discordId(choice.receiveChannelId))) {
+  if (!discordId(guildId) || !discordId(ownerId) || (choice.receiveChannelId !== undefined && choice.receiveChannelId !== null && !discordId(choice.receiveChannelId))) {
     throw new Error("Invalid feed settings");
   }
   return db.transaction(async tx => {
@@ -37,16 +37,19 @@ export async function saveFeedSettings(guildId: string, ownerId: string, choice:
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('scanny:monetized-feed-settings'))`);
     const [old] = await tx.select().from(settings).where(eq(settings.guildId, guildId)).for("update");
     const prior = old?.ownerId === ownerId ? old : undefined;
-    if (choice.receiveChannelId && !old?.receiveEnabledAt) {
+    const previousChoice = settingsView(prior, ownerId);
+    const sharePublicCalls = choice.sharePublicCalls ?? previousChoice.sharePublicCalls;
+    const receiveChannelId = choice.receiveChannelId === undefined ? previousChoice.receiveChannelId : choice.receiveChannelId;
+    if (receiveChannelId && !old?.receiveEnabledAt) {
       const [count] = await tx.select({ count: sql<number>`count(*)::int` }).from(settings).where(isNotNull(settings.receiveEnabledAt));
       if ((count?.count ?? 0) >= FEED_MAX_DESTINATIONS) return null;
     }
     const values = {
       guildId, ownerId,
-      sourceEnabledAt: choice.sharePublicCalls ? prior?.sourceEnabledAt ?? now : null,
-      receiveChannelId: choice.receiveChannelId,
-      receiveEnabledAt: choice.receiveChannelId === null ? null
-        : prior?.receiveChannelId === choice.receiveChannelId ? prior.receiveEnabledAt ?? now : now,
+      sourceEnabledAt: sharePublicCalls ? prior?.sourceEnabledAt ?? now : null,
+      receiveChannelId,
+      receiveEnabledAt: receiveChannelId === null ? null
+        : prior?.receiveChannelId === receiveChannelId ? prior.receiveEnabledAt ?? now : now,
       updatedAt: now,
     };
     const [saved] = await tx.insert(settings).values(values).onConflictDoUpdate({

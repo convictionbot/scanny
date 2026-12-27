@@ -30,7 +30,8 @@ import { SCAN_FIELDS, isScanFieldList } from "../../../../shared/scanDisplay.mjs
 import { db } from "@workspace/db";
 import { isCommunityFeatureEnabled, type CommunityFeature } from "./communityDashboard";
 import { createDiscordFeedGateway, isPublicFeedSourceChannel } from "./discordMonetizedFeedGateway";
-import { enqueueMonetizedFeed } from "./monetizedFeed";
+import { CALLFEED_COMMAND, handleCallFeedCommand } from "./discordCallFeedCommand";
+import { enqueueMonetizedFeed, getFeedSettings, saveFeedSettings, monetizedFeedEnabled } from "./monetizedFeed";
 import { postMonetizedCallWebhook } from "./monetizationWebhook";
 import { checkCallPreview, createCallPreview, getPreviewFeature, submitCall } from "./callSubmission";
 import { createCardShareRedirectUrl } from "./cardShareLinks";
@@ -1930,6 +1931,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
 
     const rest = new REST({ version: "10" }).setToken(token);
     const definitions = SLASH_COMMANDS.map(command => command.toJSON());
+    const guildDefinitions = [...definitions, CALLFEED_COMMAND.toJSON()];
     let commandIds = new Map<string, string>();
     const guildCommandIds = new Map<string, ReadonlyMap<string, string>>();
     let guildSyncReady = false;
@@ -1937,7 +1939,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
       isInstalled: guildId => client.isReady() && client.guilds.cache.has(guildId),
       sync: async guildId => {
         if (!client.isReady()) return;
-        const { ids, ...result } = await syncDiscordGuildCommandMenu(rest, client.user.id, guildId, definitions);
+        const { ids, ...result } = await syncDiscordGuildCommandMenu(rest, client.user.id, guildId, guildDefinitions);
         if (!client.guilds.cache.has(guildId)) return;
         guildCommandIds.set(guildId, ids);
         const evidence = { guildId, ...result,
@@ -2269,6 +2271,11 @@ async function handleSlashInteraction(
   receivedAt: Date,
 ) {
   const cmd = interaction.commandName;
+  if (cmd === "callfeed") {
+    await handleCallFeedCommand(interaction, { gateway: discordFeedGateway, getSettings: getFeedSettings,
+      saveSettings: saveFeedSettings, available: monetizedFeedEnabled });
+    return;
+  }
   // A personal installation alone cannot authorize access to server records.
   if (interaction.guildId && interaction.authorizingIntegrationOwners.guildId !== interaction.guildId
       && !["help", "commands", "treasury"].includes(cmd)) {
