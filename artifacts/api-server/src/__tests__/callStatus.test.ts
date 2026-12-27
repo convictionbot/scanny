@@ -164,6 +164,15 @@ describe("summarizeCallStatus", () => {
     expect(summary.recentWinRatePct).toBe(50);
   });
 
+  it("shows an early hit on its own line while both rates wait for the full window", () => {
+    const summary = summarize([win({ hoursAgo: 1 }), call({ hoursAgo: 2 }), call({ hoursAgo: 24 })]);
+    expect(summary.recent[0]?.outcome).toBe("win");
+    expect(summary).toMatchObject({
+      recentTracking: 2, recentWins: 0, recentWinRatePct: 0,
+      totalCalls: 1, totalWins: 0, allTimeWinRatePct: 0,
+    });
+  });
+
   it("uses only the market-cap peak, rejecting a generic stored multiplier", () => {
     const summary = summarize([
       call({
@@ -382,6 +391,7 @@ describe("buildCallStatusEmbed", () => {
     const embed = embedFor([call({ symbol: "NEW", hoursAgo: 1 })]);
 
     expect(embed.fields[1]!.value).toContain("1 still tracking");
+    expect(embed.fields[0]!.value).toContain("Win rate pending");
     expect(embed.fields[1]!.value).toContain("⏳ **$NEW**");
     expect(embed.fields[1]!.value).toContain("1h ago");
   });

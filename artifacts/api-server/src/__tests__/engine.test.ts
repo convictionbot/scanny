@@ -61,6 +61,7 @@ import {
   canApproveCertificationException,
   buildLeaderboard,
   evaluateCallerCertification,
+  isResolvedCall,
 } from "../services/certificationEngine";
 import {
   buildPnlCandlestickChartMarkup,
@@ -258,7 +259,8 @@ describe("M1: Caller Stats and Private Payout Wallet Commands", () => {
         .select()
         .from(callersTable)
         .where(eq(callersTable.discordUserId, discordUserId));
-      await executeDiscordCommand("/wallet So11111111111111111111111111111111111111112", {
+      const replacement = "So11111111111111111111111111111111111111112";
+      await executeDiscordCommand(`/wallet ${replacement}`, {
         ...ctx, guildId: `discord-dm:${discordUserId}`,
       });
       const [groupProfile] = await db
@@ -270,7 +272,7 @@ describe("M1: Caller Stats and Private Payout Wallet Commands", () => {
             eq(callerGroupProfilesTable.guildId, "wallet-test"),
           ),
         );
-      expect(groupProfile?.payoutWallet).toBe(wallet);
+      expect(groupProfile?.payoutWallet).toBe(replacement);
 
       const status = await executeDiscordCommand("/status", ctx);
       expect(status.embed?.title).toContain("Caller Status");
@@ -282,7 +284,7 @@ describe("M1: Caller Stats and Private Payout Wallet Commands", () => {
         (status.embed?.fields ?? []).map((field) => [field.name, field.value]),
       );
       expect(statusFields["Verified calls"]).toBe("**0 / 10**");
-      expect(statusFields["Hit Rate"]).toBe("**0%**");
+      expect(statusFields["Hit Rate"]).toBe("Awaiting verified results");
       expect(JSON.stringify(statusFields)).not.toMatch(/NEED MORE|PASS|FAIL/);
 
       expect(isPrivateSlashCommand("wallet")).toBe(true);
@@ -1189,7 +1191,7 @@ describe("Discord commands list", () => {
       const winners = await db.insert(callsTable).values(
         Array.from({ length: 10 }, (_, i) => ({
           callerId: identity!.id,
-          calledAt: new Date(Date.now() - 5000),
+          calledAt: new Date(Date.now() - 25 * 3_600_000),
           mint: `GroupACall${i}${suffix}${"C".repeat(20)}`.slice(0, 32),
           symbol: `GA${i}`,
           name: `Group A Coin ${i}`,
@@ -1678,8 +1680,8 @@ describe("M2: Caller Certification Gate & Leaderboards", () => {
   }
 
   it("passes with 10 all-time calls and exactly 60% reaching a 1.5x peak", () => {
-    const calls = makeCalls(10, { ageHours: 12, winCount: 6, winRet: 40, lossRet: -20 });
-    const res = evaluateCallerCertification(calls);
+    const calls = makeCalls(10, { ageHours: 24, winCount: 6, winRet: 40, lossRet: -20 });
+    const res = evaluateCallerCertification(calls, +now);
     expect(res.totalCallsCount).toBe(10);
     expect(res.positiveCallsCount).toBe(6);
     expect(res.hitRatePct).toBe(60);
@@ -1687,7 +1689,28 @@ describe("M2: Caller Certification Gate & Leaderboards", () => {
     expect(res.failureReasons).toHaveLength(0);
   });
 
-  it("counts calls regardless of age or timeframe", () => {
+  it("admits hits and covered misses together at 24h, leaving older gaps unknown", () => {
+    const calls = makeCalls(100, { ageHours: 24, winCount: 10 }).map((call, i) => ({
+      ...call, hasPricedCheckpoint: i >= 10,
+    }));
+    const gaps = makeCalls(2, { ageHours: 72, winCount: 0 }).map((call, i) => ({
+      ...call, hasPricedCheckpoint: false, legacyCall: i === 0,
+    }));
+    const history = [...calls, ...gaps];
+    expect(isResolvedCall(calls[0]!, +now - 1)).toBe(true);
+    for (const asOf of [+now - 20 * hourMs, +now - 1]) {
+      expect(evaluateCallerCertification(history, asOf)).toMatchObject({
+        totalCallsCount: 0, positiveCallsCount: 0, meetsAllAutomatedCriteria: false,
+        unverifiedCallsCount: 2, legacyReviewCount: 1,
+      });
+    }
+    expect(evaluateCallerCertification(history, +now)).toMatchObject({
+      totalCallsCount: 100, positiveCallsCount: 10, hitRatePct: 10, meetsAllAutomatedCriteria: false,
+      unverifiedCallsCount: 2, legacyReviewCount: 1,
+    });
+  });
+
+  it("counts completed calls regardless of timeframe", () => {
     const calls = makeCalls(10, { ageHours: 40 * 24, winCount: 6 });
     const res = evaluateCallerCertification(calls);
     expect(res.totalCallsCount).toBe(10);
@@ -1781,9 +1804,20 @@ describe("M2: Caller Certification Gate & Leaderboards", () => {
         netReturnPct: c.netReturnPct,
         isFirstCall: true,
         triggeredVaultBuy: false,
-        calledAt: new Date(now.getTime() - 3 * dayMs),
+        calledAt: c.calledAt,
         lastUpdatedAt: now,
       }));
+
+    const young = [{
+      caller: makeCaller(6, "tracking", "unqualified"),
+      calls: toDbCalls(6, makeCalls(100, { ageHours: 24, winCount: 10 })),
+    }];
+    expect(buildLeaderboard(young, { now: new Date(+now - 1) })[0]).toMatchObject({
+      totalCalls: 0, allTimeCalls: 0, certification: { meetsAllAutomatedCriteria: false },
+    });
+    expect(buildLeaderboard(young, { now })[0]).toMatchObject({
+      totalCalls: 100, allTimeCalls: 100, hitRatePct: 10, certification: { meetsAllAutomatedCriteria: false },
+    });
 
     const lb = buildLeaderboard(
       [

@@ -70,7 +70,7 @@
         <h2>2. What counts as a win</h2>
         <ul>
           <li>A hit is a recorded peak of at least 1.5× the entry market cap during the 24-hour tracking window. The window starts at submission. A price multiple or a peak after the deadline cannot establish a hit.</li>
-          <li>Hits count as soon as Scanny verifies them. Other calls stay pending until the window closes. A verified call that finishes below the target is a miss.</li>
+          <li>You can see a hit as soon as it happens. Hits and misses count toward rates and certification only after the full 24 hours. A verified call that finishes below the target is a miss.</li>
           <li>Scanny marks invalid entries and calls that finish without sufficient comparable market-cap data as Unverified. These calls count toward neither the certification total nor the hit rate.</li>
           <li>Hit rate is wins divided by counted calls. Your all-time record in a server or group is used for certification.</li>
         </ul>
@@ -80,6 +80,7 @@
         <h2>3. Getting certified</h2>
         <p>The standard gate is at least 10 counted calls and an all-time hit rate of 60% or better. Six hits from ten counted calls meet the numerical requirement.</p>
         <p>Scanny may certify callers automatically when the gate is cleared; staff may also review eligibility, approve exceptions for individual groups, or revoke certification. Exceptions do not change the rules for everyone else. Revoked certification requires an administrator's review before it can be restored.</p>
+        <p>Older calls that lack verifiable market-cap evidence stay in your history for review. They can reduce the number of counted calls shown after the update. They never count as losses. Existing certifications stay in place.</p>
         <p class="small">Use <code>/callstatus</code> in Discord to check your recent calls, all-time qualification progress and available reward standing.</p>
       </section>
       <section class="rule" id="rewards">
@@ -105,7 +106,7 @@
         <h2>6. Wallets, disputes and corrections</h2>
         <ul>
           <li>In <a href="/docs.html#dashboard">Dashboard → Positions</a>, verify the wallet you control. For Telegram, follow the private link from Positions to connect your account.</li>
-          <li>Use <code>/wallet</code> in a private chat with Scanny to request a payout destination. It must match your verified wallet. Check the masked address. Entering an address never links accounts or approves a payment. Each payment requires separate human approval. Never share a seed phrase or private key.</li>
+          <li>Use <code>/wallet</code> in a private chat with Scanny to request a payout destination. The private command updates your requested address across groups on that platform. It must match your verified wallet. Check the masked address. Entering an address never links accounts or approves a payment. Each payment requires separate human approval. Never share a seed phrase or private key.</li>
           <li>If a call looks wrong, or you have a reward question, use the Discord support panel or <code>/ticket</code> where available. Include the CA, approximate call time and relevant message link or screenshot.</li>
           <li>Staff can review incorrect entries and missing data using the original record. A correction is not an opportunity to choose a better entry after the fact.</li>
         </ul>

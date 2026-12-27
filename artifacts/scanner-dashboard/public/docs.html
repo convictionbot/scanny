@@ -47,7 +47,7 @@
         <p>In a Discord server or Telegram group with Scanny enabled, send <code>/scan</code> followed by the token’s Solana mint address. If automatic scans are enabled, pasting the address alone also works. A ticker is not enough: different tokens can share a symbol.</p>
         <p>The first card is a preview. Check the address and risk indicators. Only the original sender can press <strong>Submit</strong> to record a call. Scanny takes the entry at submission. Refresh updates the preview without recording a call.</p>
         <p>Wait at least <strong>120 seconds</strong> between submissions across groups and verified linked accounts. If you submit too early, check the time remaining and try again yourself. Scanny never queues a blocked call.</p>
-        <p>Scanny tracks the market-cap peak for 24 hours. A peak of at least 1.5× the submission entry counts as a hit. The peak alone tells you nothing about a trade’s actual sale price.</p>
+        <p>Scanny tracks the market-cap peak for 24 hours. A peak of at least 1.5× the submission entry counts as a hit. Hits and misses count toward rates and certification only after the full 24 hours. A peak does not establish a sale price.</p>
       </section>
       <section class="rule" id="commands">
         <h2>Get the right result</h2>
@@ -55,7 +55,7 @@
         <dl>
           <dt><code>/pnl</code></dt><dd>See performance for a token or your last call. This is a call-performance card, not a wallet statement.</dd>
           <dt><code>/callstatus</code></dt><dd>Check caller standing for the community. If Telegram asks you to start a private chat, open the bot directly first.</dd>
-          <dt><code>/wallet</code></dt><dd>In a private chat, request a payout destination matching the wallet you verified in <a href="#dashboard">Dashboard → Positions</a>. Typing an address does not link accounts. Each payment requires separate human approval.</dd>
+          <dt><code>/wallet</code></dt><dd>In a private chat, request a payout destination matching the wallet you verified in <a href="#dashboard">Dashboard → Positions</a>. A private request updates your address across groups on that platform. Typing an address does not link accounts. Each payment requires separate human approval.</dd>
           <dt><code>/positions</code></dt><dd>After linking Telegram and your wallet in the dashboard, use this in a private chat with Scanny. It won’t post your positions to a group.</dd>
         </dl>
       </section>
@@ -63,6 +63,8 @@
         <h2>Sign in and link your wallet</h2>
         <p>Open <a href="/login">the dashboard sign-in page</a>. With Discord, open <strong>Positions</strong> and sign the wallet-link message for the address you want to monitor. With a Solana wallet, sign in, open Positions and follow the Telegram link in a private chat. If a link expires, generate a new one.</p>
         <p>Use the private Telegram link from Positions to connect your account. The message signature verifies wallet control without transferring funds. Never send a seed phrase or private key.</p>
+        <p><strong>Returning callers</strong> · Older calls without verifiable market-cap evidence stay in your history for review. They can lower your displayed count without counting as losses. Existing certifications stay in place. Use <code>/callstatus</code> to check progress.</p>
+        <p>Verify your wallet even if you previously used <code>/wallet</code>. Conflicting addresses, a shared destination or a missing verified link can prevent reward matching. If your old accounts were combined, or a payment is missing, open a private support ticket for review.</p>
         <p>Community owners manage settings only for communities they own. Owning a server does not let you see other members’ personal positions. Only the Scanny Discord application team has cross-account support access.</p>
       </section>
       <section class="rule" id="rewards">

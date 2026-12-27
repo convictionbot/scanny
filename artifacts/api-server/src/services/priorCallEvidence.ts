@@ -25,9 +25,21 @@ export function inPriorCallWindow(call: Pick<Call, "calledAt">, observedAt: Date
   return observed > start && observed <= start + CALL_WINDOW_MS && observed <= decisionMs;
 }
 
-// A hit is conclusive immediately. Before expiry a nonhit is still tracking.
-// After expiry, no liquid in-window checkpoint means unknown, never a loss.
+export function hasCompleteWindow(calledAt: Date, asOfMs: number): boolean {
+  return asOfMs >= calledAt.getTime() + CALL_WINDOW_MS;
+}
+
+// Historical rates use the same cutoff for hits and misses. Do not let
+// conclusive early hits enter the denominator ahead of unfinished calls.
 export function priorCallEvidence(call: PriorCall, snapshots: CallOutcomeSnapshot[],
+  peaks: CallPeakObservation[], decisionMs: number) {
+  if (!hasCompleteWindow(call.calledAt, decisionMs)) return null;
+  return individualCallEvidence(call, snapshots, peaks, decisionMs);
+}
+
+// Individual results can show a verified hit before it counts in a rate.
+// After expiry, no liquid in-window checkpoint means unknown, never a loss.
+export function individualCallEvidence(call: PriorCall, snapshots: CallOutcomeSnapshot[],
   peaks: CallPeakObservation[], decisionMs: number) {
   if (!positive(call.entryPriceUsd) || !positive(call.entryMarketCapUsd)) return null;
   let best = 1;
@@ -52,7 +64,7 @@ export function priorCallEvidence(call: PriorCall, snapshots: CallOutcomeSnapsho
     if (peak.callId !== call.id || !verified(peak) || !inPriorCallWindow(call, peak.observedAt, decisionMs)) continue;
     observe(peak.marketCapUsd, peak.observedAt);
   }
-  const resolved = covered && decisionMs >= +call.calledAt + CALL_WINDOW_MS;
+  const resolved = covered && hasCompleteWindow(call.calledAt, decisionMs);
   const hit = (threshold: number) => best >= threshold ? 1 : resolved ? 0 : null;
   return hit(HIT_THRESHOLD_MULTIPLIER) === null ? null : { best, observedAt: observedAt as Date | null, hit };
 }

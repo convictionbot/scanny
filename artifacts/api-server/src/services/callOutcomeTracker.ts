@@ -1,4 +1,4 @@
-import { positive } from "./priorCallEvidence";
+import { hasCompleteWindow, positive } from "./priorCallEvidence";
 import { invalidEntry } from "./entryReview";
 import { quotesFor } from "./marketData";
 /**
@@ -20,7 +20,6 @@ import {
 } from "@workspace/db/schema";
 import { logger } from "../lib/logger";
 import {
-  isNetPositiveCall,
   CALL_WINDOW_MS,
   syncCallerEligibility,
 } from "./certificationEngine";
@@ -162,10 +161,40 @@ export async function fetchBatchTokenQuotes(mints: string[], fetcher = fetch, pr
   return quotes;
 }
 
-async function syncCrossings(targets: Iterable<CallerToSync>) {
+// One rescore per caller/group when a window closes, even if every provider
+// is offline. Restarting rechecks only the mature portion of the 32h lookback.
+// Keep just the newest completed call ID per group, rotating attempts to the
+// back so a failed lookup or a busy caller cannot starve other groups.
+const maturityChecks = new Map<string, number | null>();
+const MAX_MATURITY_CHECKS_PER_POLL = 32;
+type TrackedCall = CallerToSync & { id: number; calledAt: Date };
+
+async function syncMatureCalls(calls: TrackedCall[], recovered: CallerToSync[], nowMs: number) {
+  const latest = new Map<string, TrackedCall>();
+  for (const call of calls) {
+    if (!hasCompleteWindow(call.calledAt, nowMs)) continue;
+    const key = `${call.callerId}:${call.guildId}`;
+    // Calls arrive newest first. A single evaluation covers the full history.
+    if (!latest.has(key)) latest.set(key, call);
+    if (!maturityChecks.has(key)) maturityChecks.set(key, null);
+  }
+  for (const key of maturityChecks.keys()) {
+    if (!latest.has(key)) maturityChecks.delete(key);
+  }
+  for (const target of recovered) {
+    const key = `${target.callerId}:${target.guildId}`;
+    if (latest.has(key)) maturityChecks.set(key, null);
+  }
   let callersSynced = 0;
   let callersAutoCertified = 0;
-  for (const target of targets) {
+  let remaining = MAX_MATURITY_CHECKS_PER_POLL;
+  for (const [key, checkedId] of [...maturityChecks]) {
+    const target = latest.get(key)!;
+    if (checkedId === target.id) continue;
+    if (remaining === 0) break;
+    remaining -= 1;
+    maturityChecks.delete(key);
+    maturityChecks.set(key, target.id);
     try {
       const [profile] = await db
         .select({ id: callerGroupProfilesTable.id })
@@ -174,6 +203,7 @@ async function syncCrossings(targets: Iterable<CallerToSync>) {
           and(
             eq(callerGroupProfilesTable.callerId, target.callerId),
             eq(callerGroupProfilesTable.guildId, target.guildId),
+            inArray(callerGroupProfilesTable.certificationStatus, ["unqualified", "eligible"]),
           ),
         )
         .limit(1);
@@ -192,6 +222,7 @@ async function syncCrossings(targets: Iterable<CallerToSync>) {
         );
       }
     } catch (syncErr) {
+      maturityChecks.set(key, null);
       logger.warn(
         {
           err: syncErr,
@@ -228,7 +259,6 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       logger.warn({ err }, "Scan peak reconciliation failed, retrying next poll");
       return [];
     });
-    const recovered = await syncCrossings(targets);
     const liveRefreshCutoffMs = now.getTime() - LIVE_ATH_REFRESH_WINDOW_MS;
     const recentCalls = await db
       .select({
@@ -257,14 +287,16 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       .from(callsTable)
       .where(and(gte(callsTable.calledAt, windowStart), sql`not ${invalidEntry}`,
         sql`exists (select 1 from call_previews p where p.call_id = "calls"."id")`))
-      .orderBy(desc(callsTable.calledAt));
+      .orderBy(desc(callsTable.calledAt), desc(callsTable.id));
 
     if (recentCalls.length === 0) {
+      maturityChecks.clear();
       recordOperationSignal("callOutcomeTracker", true);
       return {
         snapshotsRecorded: 0,
         callsChecked: 0,
-        ...recovered,
+        callersSynced: 0,
+        callersAutoCertified: 0,
       };
     }
 
@@ -294,11 +326,12 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
     );
 
     if (!due.length && !activeAthCalls.length) {
+      const synced = await syncMatureCalls(recentCalls, targets, now.getTime());
       recordOperationSignal("callOutcomeTracker", true);
       return {
         snapshotsRecorded: 0,
         callsChecked: recentCalls.length,
-        ...recovered,
+        ...synced,
       };
     }
 
@@ -322,7 +355,6 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
     // A paced run can span multiple batches. Preserve each batch's receipt time.
     let snapshotsRecorded = 0;
     const refreshedCallIds = new Set<number>();
-    const callersToSync = new Map<string, CallerToSync>();
 
     const updateCallPeak = async (call: (typeof recentCalls)[number]) => {
       if (refreshedCallIds.has(call.id)) return;
@@ -367,20 +399,6 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         });
       } else {
         await writeMark(db);
-      }
-
-      // Trigger background eligibility check whenever a call crosses the 1.5x hit threshold
-      const crossedHitGate =
-        !isNetPositiveCall(call) && isNetPositiveCall({
-          entryMarketCapUsd: call.entryMarketCapUsd,
-          athMarketCapUsd: nextAthMcap,
-          athMultiplier: nextAthMult,
-        });
-      if (crossedHitGate) {
-        callersToSync.set(`${call.callerId}:${call.guildId}`, {
-          callerId: call.callerId,
-          guildId: call.guildId,
-        });
       }
     };
 
@@ -436,27 +454,17 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         snapshotsRecorded += 1;
       }
 
-      // A resolved miss can be the tenth qualifying call. Sync once on
-      // terminal capture even if a delayed price cannot change the peak.
-      if (task.horizon === "24h" && inserted.length) {
-        callersToSync.set(`${parentCall.callerId}:${parentCall.guildId}`, {
-          callerId: parentCall.callerId, guildId: parentCall.guildId,
-        });
-      }
       await updateCallPeak(parentCall);
     }
 
-    // Also keep live ATH fresh for all calls in the last 24h so newly hitting calls
-    // trigger monetization checks within 60 seconds without waiting for /pnl.
+    // Keep individual peaks visible while their windows are still open.
     for (const call of activeAthCalls) {
       await updateCallPeak(call);
     }
 
-    const synced = await syncCrossings(callersToSync.values());
+    const { callersSynced, callersAutoCertified } = await syncMatureCalls(recentCalls, targets, now.getTime());
     if (geckoQuotes.status === "rejected") throw geckoQuotes.reason;
     if (jupiterQuotes.status === "rejected") throw jupiterQuotes.reason;
-    const callersSynced = recovered.callersSynced + synced.callersSynced;
-    const callersAutoCertified = recovered.callersAutoCertified + synced.callersAutoCertified;
     recordOperationSignal("callOutcomeTracker", true);
     if (snapshotsRecorded > 0 || callersAutoCertified > 0) {
       logger.info(
@@ -499,6 +507,7 @@ export function startCallOutcomeTracker(): void {
 }
 
 export function stopCallOutcomeTracker(): void {
+  maturityChecks.clear();
   if (!trackerTimer) return;
   clearInterval(trackerTimer);
   trackerTimer = null;

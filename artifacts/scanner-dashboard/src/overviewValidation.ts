@@ -36,6 +36,8 @@ export function validLeaderboard(entries: unknown): boolean {
   return Array.isArray(entries) && entries.every(row =>
     record(row) && caller(row.caller) && count(row.caller.id) &&
     count(row.rank) && count(row.totalCalls) &&
+    (row.certification === undefined || (record(row.certification) &&
+      (row.certification.legacyReviewCount === undefined || count(row.certification.legacyReviewCount)))) &&
     Number.isFinite(row.hitRatePct) && Number.isFinite(row.aggregateReturnPct) &&
     Number.isFinite(row.bestAthMultiplier));
 }

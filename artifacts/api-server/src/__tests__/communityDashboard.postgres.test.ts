@@ -68,7 +68,7 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
     const [caller] = await pg.db.insert(pg.callersTable).values({ discordUserId: callerId, username: "fixture", displayName: "Fixture" }).returning();
     const fixtureCalls = await pg.db.insert(pg.callsTable).values([ownGuild, otherGuild].map(guildId => ({ guildId, callerId: caller!.id, mint: guildId,
       name: "test", symbol: "T", entryPriceUsd: 1, entryMarketCapUsd: 1, currentPriceUsd: 1, currentMarketCapUsd: 1,
-      athPriceUsd: 2, athMarketCapUsd: 2, athMultiplier: 99, calledAt: new Date(Date.now() - 60_000) }))).returning();
+      athPriceUsd: 2, athMarketCapUsd: 2, athMultiplier: 99, calledAt: new Date(Date.now() - 2 * 86_400_000) }))).returning();
     await pg.db.insert(pg.callPeakObservationsTable).values(fixtureCalls.map(call => ({
       callId: call.id, observedAt: new Date(+call.calledAt + 1000), marketCapUsd: 2, priceUsd: 1,
       athMultiplier: 99, source: "jupiter", marketCapBasis: "market_cap", pairAddress: "P".repeat(32), quoteQuality: "verified",
@@ -99,6 +99,42 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
     expect(JSON.stringify(data)).not.toContain(otherGuild);
   });
 
+  it("keeps an early hit and a priced non-hit out of every result until exactly 24 hours", async () => {
+    const guildId = randomUUID();
+    const start = Date.now() - 3_600_000;
+    const end = start + 86_400_000;
+    await pg.db.transaction(async tx => {
+      const [caller] = await tx.insert(pg.callersTable).values({
+        discordUserId: randomUUID(), username: "timing", displayName: "Timing",
+      }).returning();
+      const rows = await tx.insert(pg.callsTable).values(["win", "miss", "unknown"].map(symbol => ({
+        guildId, callerId: caller!.id, mint: guildId + symbol, symbol, name: symbol,
+        calledAt: new Date(start), entryPriceUsd: 1, entryMarketCapUsd: 100,
+        currentPriceUsd: 1, currentMarketCapUsd: 100, athPriceUsd: 9, athMarketCapUsd: 900,
+      }))).returning();
+      const observed = new Date(start + 300_000);
+      await tx.insert(pg.callOutcomeSnapshotsTable).values(rows.slice(0, 2).map((call, i) => ({
+        callId: call.id, mint: call.mint, horizon: "5m", targetAt: observed, capturedAt: observed,
+        captureLagSec: 0, source: "jupiter", marketCapBasis: "market_cap", pairAddress: "P".repeat(32),
+        quoteQuality: "verified", liquidityUsd: 200, priceUsd: 1, marketCapUsd: i ? 110 : 150, returnMultiple: i ? 1.1 : 1.5,
+      })));
+      const clock = vi.spyOn(Date, "now").mockReturnValue(end - 1);
+      try {
+        expect(await svc.getCommunityTradingAnalytics(guildId, "7d", tx)).toMatchObject({
+          summary: { calls: 0, positiveCalls: 0, hitRatePct: 0 }, daily: [], recent: [],
+        });
+        clock.mockReturnValue(end);
+        expect(await svc.getCommunityTradingAnalytics(guildId, "7d", tx)).toMatchObject({
+          summary: { calls: 2, positiveCalls: 1, hitRatePct: 50 },
+          daily: [{ calls: 2, positiveCalls: 1 }], recent: [{ symbol: "miss" }, { symbol: "win" }],
+        });
+      } finally {
+        clock.mockRestore();
+      }
+      await tx.delete(pg.callersTable).where(eq(pg.callersTable.id, caller!.id));
+    });
+  });
+
   it("aggregates all resolved calls in SQL but returns only the latest 30 verified details", async () => {
     const { evaluateCallerCertification, scoredCallFields } = await import("../services/certificationEngine");
     const guildId = randomUUID();
@@ -110,7 +146,7 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
         discordUserId: randomUUID(), username: "analyst", displayName: "Analyst",
       }).returning();
       // Keep the highest verified peak outside both the recent page and the 30-day range.
-      const ages = [...Array.from({ length: 31 }, (_, i) => (i + 1) * 60_000), 40 * day, 2 * day, 1_000, 2_000, 3_000];
+      const ages = [...Array.from({ length: 31 }, (_, i) => day + (i + 1) * 60_000), 40 * day, 3 * day, day + 1_000, day + 2_000, day + 3_000];
       const rows = await tx.insert(pg.callsTable).values(ages.map((age, i) => ({
         callerId: caller!.id, guildId, mint: guildId + i, symbol: "T", name: "Test",
         calledAt: new Date(now - age), entryPriceUsd: i === 35 ? 0 : 1, entryMarketCapUsd: 100,

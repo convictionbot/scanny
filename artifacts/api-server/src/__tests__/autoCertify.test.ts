@@ -6,6 +6,7 @@ import {
   callersTable,
   callsTable,
   callOutcomeSnapshotsTable,
+  callPreviewsTable,
   certificationAuditLogTable,
 } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
@@ -24,6 +25,8 @@ vi.mock("../services/certificationNotifications", () => ({
 }));
 
 import * as groupService from "../services/callerGroupService";
+import * as marketData from "../services/marketData";
+import { pollCallOutcomesOnce, stopCallOutcomeTracker } from "../services/callOutcomeTracker";
 import { getFullLeaderboard, syncCallerEligibility, approveCallerCertification, revokeCallerCertification } from "../services/certificationEngine";
 
 function qualifyingCalls(callerId: number, guildId: string) {
@@ -118,6 +121,45 @@ describe("syncCallerEligibility auto-certify", () => {
         totalCallsCount: 10, positiveCallsCount: 6, hitRatePct: 60, unverifiedCallsCount: 0,
       }) },
     );
+  });
+
+  it.skipIf(!process.env.SCANNY_TEST_DATABASE_URL)("checks a group once at maturity even without a terminal provider quote", async () => {
+    // This poll spans all groups, so only exercise it in the disposable suite.
+    expect(new URL(process.env.DATABASE_URL!).hostname).toBe("127.0.0.1");
+    const calls = await db.select().from(callsTable).where(eq(callsTable.callerId, callerId));
+    const maturities = calls.map(call => +call.calledAt + 86_400_000);
+    const maturity = Math.max(...maturities);
+    const senderId = `maturity-${callerId}`;
+    await db.insert(callPreviewsTable).values(calls.map(call => ({
+      platform: "discord", sourceEventId: String(call.id), senderId, guildId, channelId: "channel-1",
+      mint: call.mint, scan: {}, submittedAt: call.calledAt, callId: call.id,
+    })));
+    const quotes = vi.spyOn(marketData, "quotesFor").mockResolvedValue(new Map());
+    const check = vi.spyOn(groupService, "getGroupCallerByProfileId");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Math.min(...maturities) - 1);
+      expect((await syncCallerEligibility(profileId)).evaluation.totalCallsCount).toBe(0);
+      expect((await pollCallOutcomesOnce()).callersAutoCertified).toBe(0);
+      expect(notifyMock).not.toHaveBeenCalled();
+      vi.setSystemTime(maturity);
+      expect(await pollCallOutcomesOnce()).toMatchObject({
+        snapshotsRecorded: 0, callersSynced: 1, callersAutoCertified: 1,
+      });
+      expect(quotes).toHaveBeenCalled();
+      expect(notifyMock).toHaveBeenCalledOnce();
+      check.mockClear();
+      vi.setSystemTime(maturity + 60_000);
+      expect((await pollCallOutcomesOnce()).callersSynced).toBe(0);
+      expect(check).not.toHaveBeenCalled();
+      expect(notifyMock).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      stopCallOutcomeTracker();
+      check.mockRestore();
+      quotes.mockRestore();
+      await db.delete(callPreviewsTable).where(eq(callPreviewsTable.senderId, senderId));
+    }
   });
 
   it("promotes eligible callers that still meet the gate to certified", async () => {

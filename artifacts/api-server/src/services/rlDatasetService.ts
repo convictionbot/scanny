@@ -8,7 +8,7 @@
  * CSV, or JSON for offline RL / supervised ML decision models.
  */
 
-import { priorCallEvidence, HIT_THRESHOLD_MULTIPLIER } from "./priorCallEvidence";
+import { individualCallEvidence, priorCallEvidence, HIT_THRESHOLD_MULTIPLIER } from "./priorCallEvidence";
 import { asc, desc, eq, gte, lte, and } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
@@ -431,7 +431,7 @@ export function buildRlDecisionDataset(input: {
     const s4h = unverifiedEntry ? undefined : snapByKey.get(`${call.id}:4h`);
     const s24h = unverifiedEntry ? undefined : snapByKey.get(`${call.id}:24h`);
 
-    const evidence = unverifiedEntry ? null : priorCallEvidence(call, snapshotsByCallId.get(call.id) ?? [],
+    const evidence = unverifiedEntry ? null : individualCallEvidence(call, snapshotsByCallId.get(call.id) ?? [],
       peaksByCallId.get(call.id) ?? [], nowMs);
     const hit = (threshold: number) => evidence?.hit(threshold) ?? null;
     const exitEfficiency = evidence && pos?.realizedMultiple != null

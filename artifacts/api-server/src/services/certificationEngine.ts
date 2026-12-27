@@ -1,4 +1,4 @@
-import { CALL_WINDOW_MS, HIT_THRESHOLD_MULTIPLIER, positive } from "./priorCallEvidence";
+import { CALL_WINDOW_MS, hasCompleteWindow, HIT_THRESHOLD_MULTIPLIER, positive } from "./priorCallEvidence";
 import { invalidEntry } from "./entryReview";
 import { db } from "@workspace/db";
 import {
@@ -116,7 +116,13 @@ export function isUnverifiedCall(call: CallMetricInput, nowMs: number, windowMs 
 
 export function isResolvedCall(call: CallMetricInput, nowMs: number) {
   return !isUnverifiedCall(call, nowMs) && (isNetPositiveCall(call) ||
-    (call.hasPricedCheckpoint !== false && (!call.calledAt || nowMs - +call.calledAt >= CALL_WINDOW_MS)));
+    (call.hasPricedCheckpoint !== false && (!call.calledAt || hasCompleteWindow(call.calledAt, nowMs))));
+}
+
+// A verified peak can be displayed immediately. Both sides of the aggregate
+// hit rate must have the same opportunity to finish their observation window.
+export function isCountedCall(call: CallMetricInput, nowMs: number) {
+  return (!call.calledAt || hasCompleteWindow(call.calledAt, nowMs)) && isResolvedCall(call, nowMs);
 }
 
 export interface CallerCertificationEvaluation {
@@ -140,7 +146,7 @@ export function evaluateCallerCertification(
   history: CallMetricInput[],
   nowMs = Date.now(),
 ): CallerCertificationEvaluation {
-  const calls = history.filter(call => isResolvedCall(call, nowMs));
+  const calls = history.filter(call => isCountedCall(call, nowMs));
   const totalCallsCount = calls.length;
   const positiveCallsCount = calls.filter(isNetPositiveCall).length;
 
@@ -259,7 +265,7 @@ export function buildLeaderboard(
     .map(({ caller, calls }) => {
       const certification = evaluateCallerCertification(calls, now.getTime());
       const scopedCalls = calls.filter((c) =>
-        c.calledAt.getTime() >= cutoffMs && isResolvedCall(c, now.getTime()));
+        c.calledAt.getTime() >= cutoffMs && isCountedCall(c, now.getTime()));
 
       const totalCalls = scopedCalls.length;
       const positive = scopedCalls.filter(isNetPositiveCall).length;

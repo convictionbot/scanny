@@ -58,6 +58,9 @@ test("public guides agree on caller submission, scoring and wallet ownership", a
     assert.match(html, /120 seconds.+across groups/);
     assert.match(html, /market.cap.+24.hour/i);
     assert.match(html, /separate human approval/);
+    assert.match(html, /Hits and misses count toward rates and certification only after the full 24 hours/);
+    assert.match(html, /stay in your history for review/);
+    assert.match(html, /across groups on that platform/);
     assert.doesNotMatch(html, /15 seconds|recorded price multiple instead/);
   }
 });

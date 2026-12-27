@@ -553,8 +553,8 @@ export default function App() {
                   Caller performance
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
-                  Hit rate counts calls whose recorded market-cap peak reaches 1.5× the entry
-                  market cap within 24 hours. Scanner moves do not show realized profit.
+                  Only verified results count after the full 24 hours. A hit requires 1.5× the entry
+                  market cap. Scanner moves do not show realized profit.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -624,11 +624,16 @@ export default function App() {
                       </td>
                       <td className="scanny-num px-4 py-3 font-mono text-scanny-text">
                         {entry.totalCalls}
+                        {(entry.certification?.legacyReviewCount ?? 0) > 0 && (
+                          <div className="text-xs text-scanny-muted">
+                            {entry.certification.legacyReviewCount} older calls awaiting review
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <span className="scanny-num w-14 font-mono text-scanny-text">
-                            {entry.hitRatePct.toFixed(1)}%
+                            {entry.totalCalls ? `${entry.hitRatePct.toFixed(1)}%` : "—"}
                           </span>
                           <span className="scanny-meter w-20">
                             <span style={{ width: `${Math.min(100, entry.hitRatePct)}%` }} />
@@ -641,10 +646,10 @@ export default function App() {
                         }`}
                       >
                         {entry.aggregateReturnPct > 0 ? "+" : ""}
-                        {entry.aggregateReturnPct.toFixed(1)}%
+                        {entry.totalCalls ? `${entry.aggregateReturnPct.toFixed(1)}%` : "—"}
                       </td>
                       <td className="scanny-num px-4 py-3 font-mono text-scanny-cyan">
-                        {entry.bestAthMultiplier.toFixed(2)}×
+                        {entry.totalCalls ? `${entry.bestAthMultiplier.toFixed(2)}×` : "—"}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button

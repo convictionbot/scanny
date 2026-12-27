@@ -196,8 +196,8 @@ export default function TradingAnalytics({ account }: { account: string }) {
                 </div>
                 <p className="mt-4 text-sm leading-6 text-scanny-muted">
                   A hit requires a verified market-cap peak of at least 1.5×
-                  the submission entry within 24 hours. Pending and unverified calls are
-                  excluded from the hit rate. Peaks do not establish a fill price.
+                  the entry within 24 hours. Only completed 24-hour windows with verified results count.
+                  Peaks do not establish a fill price.
                 </p>
               </div>
               <div className="mt-6 border-t border-scanny-border pt-4">
@@ -296,7 +296,7 @@ export default function TradingAnalytics({ account }: { account: string }) {
               </div>
             ) : (
               <p className="p-8 text-center text-sm text-scanny-faint">
-                No tracked calls in this range.
+                No completed, verified results in this range. Older calls may still need evidence review.
               </p>
             )}
           </section>

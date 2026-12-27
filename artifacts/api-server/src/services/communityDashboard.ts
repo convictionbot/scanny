@@ -209,8 +209,8 @@ export async function getCommunityTradingAnalytics(
   const threshold = CERTIFICATION_RULES.MIN_NET_POSITIVE_MULTIPLIER;
   // Keep one statement on the authorized connection. Materialize only the narrow
   // projection so the verified peak is evaluated once, before any caller join.
-  // As in isResolvedCall, a hit resolves immediately. Every other call needs
-  // both a completed window and a verified priced checkpoint, including legacy calls.
+  // As in isResolvedCall, wait for the full window before counting either
+  // outcome. A mature call without a verified hit or checkpoint stays unknown.
   const result = await conn.execute<{
     calls: number; hits: number; average: number; best: number; totalReturn: number;
     daily: { day: string; calls: number; positiveCalls: number }[];
@@ -221,10 +221,9 @@ export async function getCommunityTradingAnalytics(
   }>(sql`
     with projected as materialized (
       select id, called_at, net_return_pct, ${scoredCallFields.athMultiplier.sql} as peak,
-        case when called_at <= ${cutoff.toISOString()}::timestamp
-          then ${scoredCallFields.hasPricedCheckpoint.sql} else false end as covered
+        ${scoredCallFields.hasPricedCheckpoint.sql} as covered
       from calls
-      where guild_id = ${communityId} and called_at <= ${new Date(now).toISOString()}::timestamp
+      where guild_id = ${communityId} and called_at <= ${cutoff.toISOString()}::timestamp
         ${since ? sql`and called_at >= ${since.toISOString()}::timestamp` : sql.empty()}
         and entry_price_usd > 0 and entry_price_usd < 'Infinity'::float8
         and entry_market_cap_usd > 0 and entry_market_cap_usd < 'Infinity'::float8

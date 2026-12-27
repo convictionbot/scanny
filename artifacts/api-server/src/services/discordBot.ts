@@ -1407,21 +1407,26 @@ export async function executeDiscordCommand(
     const caller = await getOrCreateCaller(ctx);
     if (arg1) {
       const now = new Date();
+      const acrossGroups = isPrivateGroupId(guildId);
       await db.transaction(async tx => {
-        if (isPrivateGroupId(guildId)) {
+        if (acrossGroups) {
           await tx.update(callersTable)
             .set({ payoutWallet: arg1, updatedAt: now })
             .where(eq(callersTable.id, caller.callerId));
         }
+        // A DM replaces stale registrations for this platform identity only.
+        // A command in a group changes only that group's profile.
         await tx.update(callerGroupProfilesTable)
           .set({ payoutWallet: arg1, updatedAt: now })
-          .where(eq(callerGroupProfilesTable.id, caller.id));
+          .where(acrossGroups
+            ? eq(callerGroupProfilesTable.callerId, caller.callerId)
+            : eq(callerGroupProfilesTable.id, caller.id));
       });
       const maskedWallet = maskPayoutWalletAddress(arg1);
       return {
         command: "wallet",
         ephemeral: true,
-        content: `Payout address saved as \`${maskedWallet}\`. Verify the same wallet in your dashboard before payout. Accounts remain separate.`,
+        content: `Payout address saved as \`${maskedWallet}\`. ${acrossGroups ? "Updated all your groups on this platform." : "Updated this group only."} Verify the same wallet in your dashboard before payout. Accounts remain separate.`,
         data: { updated: true, maskedWallet, linked: false },
       };
     }
@@ -1467,7 +1472,7 @@ export async function executeDiscordCommand(
           },
           {
             name: "Hit Rate",
-            value: `**${evalRes.hitRatePct}%**`,
+            value: evalRes.totalCallsCount ? `**${evalRes.hitRatePct}%**` : "Awaiting verified results",
             inline: true,
           },
           {
@@ -1477,7 +1482,9 @@ export async function executeDiscordCommand(
           },
         ],
         footerText: [
-          `Best verified peak: ${formatMultiplier(evalRes.bestAthMultiplier)} • Average: ${formatMultiplier(evalRes.avgAthMultiplier)}`,
+          evalRes.totalCallsCount
+            ? `Best verified peak: ${formatMultiplier(evalRes.bestAthMultiplier)} • Average: ${formatMultiplier(evalRes.avgAthMultiplier)}`
+            : "Hits and misses count after the full 24 hours.",
           evalRes.legacyReviewCount ? `Older calls awaiting evidence review: ${evalRes.legacyReviewCount}` : "",
         ].filter(Boolean).join(" · "),
         timestamp: new Date().toISOString(),

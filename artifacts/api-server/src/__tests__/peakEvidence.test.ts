@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchBatchTokenQuotes, pollCallOutcomesOnce, quoteQuality } from "../services/callOutcomeTracker";
+import { fetchBatchTokenQuotes, pollCallOutcomesOnce, quoteQuality, stopCallOutcomeTracker } from "../services/callOutcomeTracker";
 import { parseMarkets, tradedPoolMinutes } from "../services/geckoMarket";
 import * as marketData from "../services/marketData";
 import { scanSolanaTokenLive } from "../services/solanaScanner";
 import { marketFixture } from "./marketFixture";
-import { callOutcomeSnapshotsTable, callPeakObservationsTable } from "@workspace/db/schema";
+import { callOutcomeSnapshotsTable, callPeakObservationsTable, callsTable } from "@workspace/db/schema";
 
 const db = vi.hoisted(() => ({
   transaction: vi.fn(), execute: vi.fn(), select: vi.fn(), insert: vi.fn(), update: vi.fn(),
@@ -205,14 +205,42 @@ describe("official call peak deadline", () => {
       }
       expect(db.update).toHaveBeenCalledTimes(Number(score));
       expect(db.insert.mock.calls.filter(([table]) => table === callPeakObservationsTable)).toHaveLength(Number(score));
-      expect(eligibilityLookup).toHaveBeenCalledTimes(Number(score || pollMs >= 0));
+      expect(eligibilityLookup).toHaveBeenCalledTimes(Number(pollMs >= 0));
     } finally {
+      stopCallOutcomeTracker();
       quotes.mockRestore();
       vi.resetAllMocks();
     }
   });
 });
 
+
+it("bounds maturity checks after restart, coalesces each group and retries failed lookups", async () => {
+  const now = new Date("2026-01-02T12:00:00Z");
+  // Outside the final capture lag, still inside the 32-hour restart window.
+  const calls = Array.from({ length: 35 }, (_, i) => ({
+    id: i + 1, callerId: Math.max(i, 1), guildId: "g", calledAt: new Date(+now - 31 * 3_600_000),
+  }));
+  const lookup = vi.fn(async () => []).mockRejectedValueOnce(new Error("temporary database error"));
+  db.execute.mockResolvedValue({ rows: [] });
+  db.select.mockImplementation(() => ({
+    from: (table: unknown) => ({
+      where: () => table === callsTable ? { orderBy: async () => calls }
+        : table === callOutcomeSnapshotsTable ? [] : { limit: lookup },
+    }),
+  }));
+  try {
+    await pollCallOutcomesOnce(now);
+    expect(lookup).toHaveBeenCalledTimes(32);
+    await pollCallOutcomesOnce(new Date(+now + 60_000));
+    expect(lookup).toHaveBeenCalledTimes(35); // 34 groups plus one retry
+    await pollCallOutcomesOnce(new Date(+now + 120_000));
+    expect(lookup).toHaveBeenCalledTimes(35);
+  } finally {
+    stopCallOutcomeTracker();
+    vi.resetAllMocks();
+  }
+});
 
 it("does not score a changed pool, basis, unsupported price or fallback provider", () => {
   const entry = { source: "geckoterminal", pairAddress: pool, marketCapBasis: "market_cap" } as const;

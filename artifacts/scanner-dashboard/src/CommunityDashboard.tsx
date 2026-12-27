@@ -299,7 +299,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
               </div>
             ) : (
               <p className="mt-5 rounded-xl border border-dashed border-scanny-border p-6 text-center text-sm text-scanny-faint">
-                No counted calls in this range yet.
+                No counted calls in this range yet. Rates update after 24 hours. Older calls without verified evidence stay in your history for review.
               </p>
             )}
           </section>

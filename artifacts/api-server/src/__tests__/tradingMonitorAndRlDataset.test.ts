@@ -451,9 +451,11 @@ describe("prior evidence in desk signals and training features", () => {
     });
   });
 
-  it("cuts off evidence at the earlier decision even during an active call", () => {
+  it("keeps early hits out of prior rates until the full decision window closes", () => {
     expect(histories([checkpoint], [60_001], 60_000).desk.priorHits).toBe(0);
-    expect(histories([], [60_000], 60_000).desk.priorHits).toBe(1);
+    expect(histories([], [60_000], 60_000).desk).toMatchObject({ priorCalls: 0, priorHits: 0, priorHitRate: null });
+    expect(histories([], [60_000], day - 1).desk.priorCalls).toBe(0);
+    expect(histories([], [60_000], day).desk).toMatchObject({ priorCalls: 1, priorHits: 1, priorHitRate: 1 });
   });
 
   it.each([{ quoteQuality: "pool_mismatch" }, { marketCapBasis: "fdv" }, { mint: USDC }, { pairDead: true }, { capturedAt: time(day - 1) }])(
