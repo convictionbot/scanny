@@ -1,3 +1,4 @@
+import ScannyAccessPanel from "./ScannyAccessPanel";
 import CallerDirectorySearch from "./CallerDirectorySearch";
 import { manualActionScope, scopedManualActions } from "./callerProfileLinks";
 import { peakText, verifiedPeak } from "./callOutcomes";
@@ -1006,6 +1007,9 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect, c
                     <EvidenceReviewNotice evaluation={evaluation} certified={data.caller.certificationStatus === "certified"} />
                   </div>
                 </div>
+
+                {data.caller.id === activeId && <ScannyAccessPanel key={`${session.data?.discordUserId}:${activeId}`} profileId={activeId}
+                  displayName={data.caller.displayName || data.caller.username} username={data.caller.username} />}
 
                 <div className={`${panel} p-4 sm:p-5`}>
                   <div className="flex flex-wrap items-start justify-between gap-4">

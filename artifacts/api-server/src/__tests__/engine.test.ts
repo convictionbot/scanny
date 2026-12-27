@@ -1871,3 +1871,13 @@ describe("M2: Caller Certification Gate & Leaderboards", () => {
     expect(defaultTimeframe[0]!.totalCalls).toBe(160);
   });
 });
+
+// These rendering and accounting fixtures supply a new quote per invocation.
+// Exercise the real ingress policy and shared reads in scannyAccess.postgres.test.
+vi.mock("../services/scannyAccess", async load => ({
+  ...await load<typeof import("../services/scannyAccess")>(), admit: vi.fn(),
+  withProviderBudget: (_scope: unknown, _lane: string, load: () => Promise<unknown>) => load(),
+}));
+vi.mock("../services/scanReadCache", () => ({
+  sharedRead: (_key: string, load: () => Promise<unknown>) => load(),
+}));

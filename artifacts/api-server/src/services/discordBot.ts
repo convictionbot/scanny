@@ -1,3 +1,5 @@
+import { admit, withProviderBudget, AccessError, scannyAccess, restricted } from "./scannyAccess";
+import { sharedRead } from "./scanReadCache";
 import { discordHelpMessage, readDiscordCommandMenu, syncDiscordCommandMenu } from "./discordCommandMenu";
 import { createDiscordGuildCommandQueue, syncDiscordGuildCommandMenu } from "./discordGuildCommandMenu";
 import { invalidEntry } from "./entryReview";
@@ -132,6 +134,7 @@ import {
 export interface BotCommandContext {
   /** Stable platform event ID. Anonymous channel messages can only be viewed. */
   sourceEventId?: string;
+  channelDelivery?: string;
   receivedAt?: Date;
   discordUserId: string;
   username: string;
@@ -910,8 +913,9 @@ async function getFirstCallerPerformanceForMintInGuild(
     : firstChatCa;
 }
 
-async function loadLiveScan(mint: string, guildId: string) {
-  const scan = await scanSolanaTokenLive(mint, { includeWebacyDetails: true });
+async function loadLiveScan(mint: string, guildId: string, scope: Awaited<ReturnType<typeof admit>>) {
+  const scan = await sharedRead("card:" + mint, () =>
+    withProviderBudget(scope, "read", () => scanSolanaTokenLive(mint, { includeWebacyDetails: true })), scope);
   const [initialScan] = await db
     .select({
       fdvUsd: tokenScansTable.fdvUsd,
@@ -960,7 +964,8 @@ export async function refreshLiveScanCard(mint: string, ctx: BotCommandContext, 
   if (!await isCommunityFeatureEnabled(guildId, feature)) {
     throw new Error(disabledCommunityFeatureMessage(feature));
   }
-  const { scan, initialScan } = await loadLiveScan(mint, guildId);
+  const scope = await admit(ctx, mint, "refresh");
+  const { scan, initialScan } = await loadLiveScan(mint, guildId, scope);
   await saveTokenScanSnapshot(scan, ctx, "refresh");
   return { scan, scanCard: await buildLiveScanCard(scan, ctx, initialScan) };
 }
@@ -973,7 +978,8 @@ export async function previewLiveScan(params: {
   const { ctx } = params;
   const guildId = resolveGroupId(ctx);
   const receivedAt = ctx.receivedAt ?? new Date();
-  const { scan: live, initialScan } = await loadLiveScan(params.mint, guildId);
+  const scope = await admit(ctx, params.mint, "scan");
+  const { scan: live, initialScan } = await loadLiveScan(params.mint, guildId, scope);
   const preview = ctx.sourceEventId && ctx.channelId
     ? await createCallPreview({
         sourceEventId: ctx.sourceEventId, senderId: ctx.discordUserId,
@@ -995,7 +1001,11 @@ export async function confirmScan(
   const result = await submitCall({
     previewId, receivedAt: ctx.receivedAt, senderId: ctx.discordUserId, guildId, channelId: ctx.channelId, messageId,
     getCaller: () => getOrCreateCaller(ctx),
-    loadScan: mint => scanSolanaTokenLive(mint, { includeWebacyDetails: true, freshEntry: true }),
+    loadScan: async mint => {
+      const scope = await admit(ctx, mint, "submit");
+      return withProviderBudget(scope, "submit", () =>
+        scanSolanaTokenLive(mint, { includeWebacyDetails: true, freshEntry: true }));
+    },
     saveSnapshot: (scan, tx, callId, pasted, submittedAt) =>
       saveTokenScanSnapshot(scan, ctx, pasted ? "chat-ca" : "scan", tx, callId, submittedAt),
   });
@@ -1143,6 +1153,7 @@ export async function executeDiscordCommand(
           : latestCall!.mint;
     }
 
+    const scope = await admit(ctx, selectedMint, "pnl");
     const [firstCall, firstChatCa, firstScan] = await Promise.all([
       getFirstPnlCallForMint(selectedMint, guildId),
       getFirstPnlChatCaForMint(selectedMint, guildId),
@@ -1176,7 +1187,8 @@ export async function executeDiscordCommand(
 
     let scan: LiveTokenAnalytics;
     try {
-      scan = await scanSolanaTokenLive(selectedMint);
+      scan = await sharedRead("pnl:" + selectedMint, () =>
+        withProviderBudget(scope, "read", () => scanSolanaTokenLive(selectedMint)), scope);
     } catch {
       return {
         command: "pnl",
@@ -1207,11 +1219,14 @@ export async function executeDiscordCommand(
     }
 
     const [marketCapHistory, observedPeakMarketCapRows] = await Promise.all([
-      getPnlMarketCapCandles(
+      withProviderBudget(scope, "chart", () => getPnlMarketCapCandles(
         selectedMint,
         trackedAt.toISOString(),
         scan.bondingCurvePool,
-      ),
+      )).catch(error => {
+        if (error instanceof AccessError) return null;
+        throw error;
+      }),
       call
         ? db
             .select({ marketCapUsd: tokenScansTable.marketCapUsd })
@@ -2363,6 +2378,11 @@ async function handleSlashInteraction(
       });
     }
   } catch (err) {
+    if (err instanceof AccessError) {
+      await interaction.deleteReply().catch(() => undefined);
+      await interaction.followUp({ flags: MessageFlags.Ephemeral, content: err.message });
+      return;
+    }
     await interaction.editReply({
       content: `Error executing /${cmd}: ${err instanceof Error ? err.message : String(err)}`,
     });
@@ -2401,6 +2421,7 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
     await interaction.deferUpdate();
     const ctx = {
       receivedAt,
+      sourceEventId: `discord:interaction:${interaction.id}`,
       discordUserId: interaction.user.id, username: interaction.user.username,
       displayName: interaction.user.displayName, avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
       channelId: interaction.channelId, guildId: interaction.guildId ?? `discord-dm:${interaction.user.id}`,
@@ -2424,7 +2445,7 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
       }
     } catch (err) {
       logger.warn({ err }, "Discord submission could not be confirmed");
-      await interaction.followUp({ flags: MessageFlags.Ephemeral, content: "Could not confirm submission. Retry this same preview." });
+      await interaction.followUp({ flags: MessageFlags.Ephemeral, content: err instanceof AccessError ? err.message : "Could not confirm submission. Retry this same preview." });
     }
     return;
   }
@@ -2471,6 +2492,7 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
     try {
       const guildId = interaction.guildId ?? `discord-dm:${interaction.user.id}`;
       const res = await executeDiscordCommand(`/pnl ${mint}`, {
+        sourceEventId: `discord:interaction:${interaction.id}`,
         discordUserId: interaction.user.id,
         username: interaction.user.username,
         displayName: interaction.user.displayName,
@@ -2496,6 +2518,11 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
         content: res.content || `Could not build a PnL card for ${mint}.`,
       });
     } catch (err) {
+      if (err instanceof AccessError) {
+        await interaction.deleteReply().catch(() => undefined);
+        await interaction.followUp({ flags: MessageFlags.Ephemeral, content: err.message });
+        return;
+      }
       logger.warn({ err, mint }, "Discord scan PnL card failed");
       await interaction.editReply({
         content: "Could not build the PnL card. Try again shortly.",
@@ -2512,6 +2539,7 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
       const ephemeral = interaction.message.flags.has(MessageFlags.Ephemeral);
       const result = await refreshLiveScanCard(mint, {
         ephemeral,
+        sourceEventId: `discord:interaction:${interaction.id}`,
         discordUserId: interaction.user.id,
         username: interaction.user.username,
         displayName: interaction.user.displayName,
@@ -2531,7 +2559,7 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
     } catch (err) {
       logger.warn({ err, mint }, "Discord scan refresh failed");
       await interaction.followUp({
-        content: "Could not refresh this scan. Try again shortly.",
+        content: err instanceof AccessError ? err.message : "Could not refresh this scan. Try again shortly.",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -2750,6 +2778,10 @@ async function handleThesisModalSubmit(
       name = scan.name;
     }
 
+    if ((await scannyAccess({ sender: interaction.user.id })).banned) {
+      await interaction.reply({ content: restricted, flags: MessageFlags.Ephemeral });
+      return;
+    }
     const saved = await upsertCallThesis({
       callId,
       guildId,

@@ -49,9 +49,26 @@ try {
             RAILWAY_SERVICE_ID: '5dfae435-eb41-440e-8741-9cccc750676f',
           },
         });
-      apply();
+      // Reproduce the populated pre-access release. Only the packaged
+      // pre-deploy command may create the new tables on this database.
+      for (const file of ['0003_roles_positions', '0004_call_previews', '0005_outcome_provenance',
+        '0006_telegram_login', '0007_monetized_feed_mirror']) {
+        await client.query(read('lib/db/migrations/' + file + '.sql'));
+      }
+      assert.deepEqual((await client.query("SELECT to_regclass('scanny_access_events') AS audit, to_regclass('scanny_requests') AS receipts")).rows,
+        [{audit:null, receipts:null}]);
       await client.query("INSERT INTO user_wallet_links(provider,provider_user_id,wallet_address) VALUES ('discord','test','fixture')");
       apply();
+      await client.query("INSERT INTO scanny_access_events(subject,banned,actor,reason) VALUES ('fixture',false,'test','replay')");
+      await client.query("INSERT INTO scanny_requests(delivery,sender,mint,action) VALUES ('fixture','test','test','refresh')");
+      await client.query("INSERT INTO scanny_provider_starts(lane,community,principal,started_at) VALUES ('read','test','fixture',now())");
+      apply();
+      assert.deepEqual((await client.query('SELECT lane,community,principal FROM scanny_provider_starts')).rows,
+        [{lane:'read', community:'test', principal:'fixture'}]);
+      assert.deepEqual((await client.query('SELECT subject,banned,actor,reason FROM scanny_access_events')).rows,
+        [{subject:'fixture', banned:false, actor:'test', reason:'replay'}]);
+      assert.deepEqual((await client.query('SELECT delivery,sender,mint,action FROM scanny_requests')).rows,
+        [{delivery:'fixture', sender:'test', mint:'test', action:'refresh'}]);
       assert.deepEqual((await client.query("SELECT fields FROM scan_display_preferences WHERE scope='legacy'")).rows, [{fields:['keep']}]);
       assert.deepEqual((await client.query('SELECT wallet_address FROM user_wallet_links')).rows, [{wallet_address:'fixture'}]);
     } finally { await client.end(); }
