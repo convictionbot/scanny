@@ -1,3 +1,4 @@
+import { syncDiscordCommandMenu } from "./discordCommandMenu";
 import { invalidEntry } from "./entryReview";
 import {
   ActionRowBuilder,
@@ -15,7 +16,6 @@ import {
   AttachmentBuilder,
   MessageFlags,
   REST,
-  Routes,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
   type ButtonInteraction,
@@ -2062,12 +2062,18 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
 
       try {
         const rest = new REST({ version: "10" }).setToken(token);
-        await rest.put(Routes.applicationCommands(readyClient.user.id), {
-          body: SLASH_COMMANDS.map((c) => c.toJSON()),
-        });
-        logger.info("Registered Discord slash commands");
-      } catch (err) {
-        logger.error({ err }, "Failed to register Discord slash commands");
+        const menu = await syncDiscordCommandMenu(
+          rest, readyClient.user.id, SLASH_COMMANDS.map((command) => command.toJSON()),
+        );
+        if (menu.missing.length) {
+          logger.warn(menu, "Discord slash command verification incomplete");
+          recordOperationSignal("discord", false, "Discord slash command verification incomplete.");
+        } else {
+          logger.info(menu, "Verified Discord slash commands");
+        }
+      } catch {
+        logger.error("Could not register and verify Discord slash commands");
+        recordOperationSignal("discord", false, "Discord slash command sync failed.");
       }
 
       // /ticket is per server: only where a ticket category exists.
@@ -2142,8 +2148,25 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
 
     client.on("messageCreate", async (message) => {
       if (message.author.bot) return;
-      if (message.channel.isDMBased()) {
-        const input = message.content.trim();
+      const input = message.content.trim();
+      const dm = message.channel.isDMBased();
+      const mention = /^<@!?(\d+)>(?:\s+[!/]?(?:help|commands))?$/i.exec(input);
+      if ((mention && mention[1] === client.user?.id) || (dm && /^[!/]?(?:help|commands|start)$/i.test(input))) {
+        // A plain response needs no embed permissions. Never treat help as a
+        // token scan, and do not repeat the incoming text or ping the sender.
+        const content = [
+          `**${SCANNY_HELP_TITLE}**`,
+          ...buildHelpEmbedFields().map(field => `**${field.name}**\n${field.value}`),
+          "Missing slash commands? Ask a server admin to check Scanny under Integrations and your channel’s Use Application Commands permission.",
+        ].join("\n\n");
+        try {
+          await message.reply({ content, allowedMentions: { parse: [], repliedUser: false } });
+        } catch {
+          logger.warn("Could not send Discord command list");
+        }
+        return;
+      }
+      if (dm) {
         const requestsWallet = /^\/wallet(?:\s|$)/i.test(input);
         if (requestsWallet) {
           const walletAddress = parsePrivateWalletReply(input);
