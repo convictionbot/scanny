@@ -1,3 +1,4 @@
+import { scannyAccess, restricted } from "../services/scannyAccess";
 import { Router, type ErrorRequestHandler, type IRouter, type Response } from "express";
 import { adminAuthRateLimit, positionRefreshRateLimit } from "../lib/rateLimits";
 import {
@@ -92,6 +93,10 @@ router.post(
         return;
       }
       res.setHeader("Cache-Control", "private, no-store");
+      if ((await scannyAccess({ verifiedWallet: walletAddress })).banned) {
+        res.status(403).json({ error: restricted });
+        return;
+      }
       res.json(await refreshUserWalletPositions(walletAddress));
     } catch (error) {
       next(error);

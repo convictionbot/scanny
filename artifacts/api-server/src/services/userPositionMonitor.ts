@@ -1,3 +1,4 @@
+import { scannyAccess } from "./scannyAccess";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
@@ -428,7 +429,7 @@ export async function getUserPositionSnapshot(
   let quotes: Awaited<ReturnType<typeof fetchQuotes>> = new Map();
   if (openMints.length) {
     try {
-      quotes = await fetchQuotes(openMints);
+      if (!(await scannyAccess({ verifiedWallet: walletAddress })).banned) quotes = await fetchQuotes(openMints);
     } catch {
       // On-chain position history remains available when market quote APIs are down.
     }

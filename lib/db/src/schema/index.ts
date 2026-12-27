@@ -17,6 +17,7 @@ export * from "./cardShareLinks";
 export * from "./scanDisplay";
 export * from "./callPreviews";
 export * from "./monetizedFeed";
+export * from "./scannyAccess";
 
 export const callersTable = pgTable("callers", {
   id: serial("id").primaryKey(),
