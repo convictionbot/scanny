@@ -2,16 +2,22 @@ import type { AdminSessionResponse } from "@workspace/api-client-react";
 
 type Identity = Pick<
   AdminSessionResponse,
-  "authenticated" | "role" | "discordUserId" | "walletAddress"
+  "authenticated" | "role" | "discordUserId" | "walletAddress" | "telegramUserId"
 >;
 
 function isWalletViewer(session?: Identity) {
   return (
     session?.authenticated === true &&
     !session.discordUserId &&
+    !session.telegramUserId &&
     session.role === "viewer" &&
     !!session.walletAddress
   );
+}
+
+function isTelegramViewer(session?: Identity) {
+  return session?.authenticated === true && session.role === "viewer" &&
+    !!session.telegramUserId && !session.discordUserId && !session.walletAddress;
 }
 
 // Presentation policy only; every API operation must authorize its own scope.
@@ -19,7 +25,7 @@ export function workspaceAccess(session?: Identity) {
   const discord =
     session?.authenticated === true &&
     !!session.discordUserId &&
-    !session.walletAddress;
+    !session.walletAddress && !session.telegramUserId;
   const isTeam = discord && session.role === "team";
   const managesServers = discord && (isTeam || session.role === "owner");
   // Telegram links belong to a signed-in account, independent of Discord ownership.
@@ -32,7 +38,7 @@ export function canOpenWorkspace(
   connectedWallet: string | null,
 ) {
   return (
-    workspaceAccess(session).discord ||
+    workspaceAccess(session).discord || isTelegramViewer(session) ||
     (isWalletViewer(session) && connectedWallet === session?.walletAddress)
   );
 }
@@ -43,6 +49,8 @@ export const signedOutSession: AdminSessionResponse = {
   role: null,
   discordUserId: null,
   discordUsername: null,
+  telegramUserId: null,
+  telegramUsername: null,
   guildIds: [],
   memberGuildIds: [],
 };

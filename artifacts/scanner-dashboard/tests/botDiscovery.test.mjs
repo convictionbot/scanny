@@ -27,7 +27,8 @@ test("both public invite pairs install the intended bots and explain missing men
   assert.match(login, /Positions → Link Telegram/);
   assert.match(login, /Communities → Connect Telegram/);
   assert.match(login, /href="\/api\/admin\/auth\/discord"/);
-  assert.doesNotMatch(login, /Continue with Telegram/);
+  assert.match(login, /Continue with Telegram/);
+  assert.doesNotMatch(login, /scanny-shades-phone\.webp/);
   const docs = await readFile(new URL("../public/docs.html", import.meta.url), "utf8");
   for (const page of [home, docs]) {
     assert.match(page, /@Scanny help/);

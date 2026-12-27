@@ -45,6 +45,7 @@ import type {
   CommunityPlatform,
   CommunityTradingAnalytics,
   CreateTelegramCommunityLinkCode200,
+  CreateTelegramLoginChallenge200,
   DashboardCommunities,
   ErrorResponse,
   GetAdminManualActionsParams,
@@ -52,6 +53,7 @@ import type {
   HealthStatus,
   ManualPayoutCardInput,
   ManualPayoutCardResponse,
+  TelegramLoginProofInput,
   TelegramPositionLinkCodeResponse,
   UnlinkTelegramCommunity200,
   UpdateDashboardCommunityFeatures200,
@@ -60,7 +62,8 @@ import type {
   UserWalletLinkChallengeRequest,
   UserWalletLinkChallengeResponse,
   UserWalletLinkVerifyRequest,
-  UserWalletLinkVerifyResponse
+  UserWalletLinkVerifyResponse,
+  VerifyTelegramLogin200
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -363,6 +366,150 @@ export const useVerifyAdminWalletSignature = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getVerifyAdminWalletSignatureMutationOptions(options), queryClient);
+    }
+
+export const getCreateTelegramLoginChallengeUrl = () => {
+
+
+
+
+  return `/api/admin/auth/telegram/challenge`
+}
+
+/**
+ * @summary Start a browser-bound Telegram viewer sign-in
+ */
+export const createTelegramLoginChallenge = async ( options?: Parameters<typeof customFetch>[1]): Promise<CreateTelegramLoginChallenge200> => {
+
+  return customFetch<CreateTelegramLoginChallenge200>(getCreateTelegramLoginChallengeUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreateTelegramLoginChallengeMutationKey = () => ['createTelegramLoginChallenge'] as const;
+
+export const getCreateTelegramLoginChallengeMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTelegramLoginChallenge>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createTelegramLoginChallenge>>, TError,void, TContext> => {
+
+const mutationKey = getCreateTelegramLoginChallengeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createTelegramLoginChallenge>>, void> = () => {
+
+
+          return  createTelegramLoginChallenge(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateTelegramLoginChallengeMutationResult = NonNullable<Awaited<ReturnType<typeof createTelegramLoginChallenge>>>
+
+    export type CreateTelegramLoginChallengeMutationError = ErrorType<void>
+
+
+    /** @summary Start a browser-bound Telegram viewer sign-in */
+export const useCreateTelegramLoginChallenge = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTelegramLoginChallenge>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createTelegramLoginChallenge>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getCreateTelegramLoginChallengeMutationOptions(options), queryClient);
+    }
+
+export const getVerifyTelegramLoginUrl = () => {
+
+
+
+
+  return `/api/admin/auth/telegram/verify`
+}
+
+/**
+ * @summary Redeem a private Telegram code in its original browser
+ */
+export const verifyTelegramLogin = async (telegramLoginProofInput: TelegramLoginProofInput, options?: Parameters<typeof customFetch>[1]): Promise<VerifyTelegramLogin200> => {
+
+  return customFetch<VerifyTelegramLogin200>(getVerifyTelegramLoginUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(telegramLoginProofInput)
+  }
+);}
+
+
+
+
+
+export const getVerifyTelegramLoginMutationKey = () => ['verifyTelegramLogin'] as const;
+
+export const getVerifyTelegramLoginMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyTelegramLogin>>, TError,VerifyTelegramLoginMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof verifyTelegramLogin>>, TError,VerifyTelegramLoginMutationVariables, TContext> => {
+
+const mutationKey = getVerifyTelegramLoginMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyTelegramLogin>>, VerifyTelegramLoginMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  verifyTelegramLogin(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyTelegramLoginMutationResult = NonNullable<Awaited<ReturnType<typeof verifyTelegramLogin>>>
+    export type VerifyTelegramLoginMutationBody = BodyType<TelegramLoginProofInput>
+    export type VerifyTelegramLoginMutationError = ErrorType<void>
+    export type VerifyTelegramLoginMutationVariables = {data: BodyType<TelegramLoginProofInput>}
+
+    /** @summary Redeem a private Telegram code in its original browser */
+export const useVerifyTelegramLogin = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyTelegramLogin>>, TError,VerifyTelegramLoginMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof verifyTelegramLogin>>,
+        TError,
+        VerifyTelegramLoginMutationVariables,
+        TContext
+      > => {
+      return useMutation(getVerifyTelegramLoginMutationOptions(options), queryClient);
     }
 
 export const getGetAdminWalletSessionUrl = () => {

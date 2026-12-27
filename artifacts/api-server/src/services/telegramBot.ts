@@ -5,6 +5,7 @@ import { recordOperationSignal } from "./operationsHealth";
 import { db } from "@workspace/db";
 import { callsTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
+import { approveTelegramLogin, parseTelegramLoginStartCode } from "./telegramLogin";
 import { claimTelegramCommunityLink } from "./communityDashboard";
 import {
   isTelegramPositionsCommand,
@@ -1100,6 +1101,28 @@ export async function handleTelegramDashboardCommand(token: string, update: Pick
   if (!message?.text) return false;
   const target = /^\/\w+@(\w+)(?:\s|$)/.exec(message.text.trim())?.[1];
   if (target && target.toLowerCase() !== telegramBotStatus.botTag?.toLowerCase()) return true;
+  const loginStart = parseTelegramLoginStartCode(message.text);
+  if (loginStart || /^\/start(?:@\w+)?\s+login_/i.test(message.text.trim())) {
+    const { chat, from } = message;
+    // Never deliver sign-in codes to groups, channels, bots or anonymous senders.
+    if (!loginStart || !update.message || chat.type !== "private" || !from || from.is_bot ||
+      message.sender_chat || from.id !== chat.id || !Number.isSafeInteger(from.id) || from.id <= 0) return true;
+    try {
+      const proof = await approveTelegramLogin({
+        start: loginStart, telegramUserId: String(from.id), telegramUsername: from.username ?? null,
+      });
+      await telegramApi(token, "sendMessage", {
+        chat_id: chat.id,
+        text: proof
+          ? `Your Scanny sign-in code: ${proof}\nCopy it only into the original https://scanny.cash/login tab where you requested it. Never share it with another person. If you didn't start this sign-in, ignore this message.`
+          : "This sign-in link was used or expired. Start again at https://scanny.cash/login.",
+      });
+    } catch {
+      // Never log an upstream error that could include the sign-in code.
+      logger.warn("Telegram sign-in approval or private delivery failed");
+    }
+    return true;
+  }
   const code = parseTelegramPositionStartCode(message.text);
   const showPositions = isTelegramPositionsCommand(message.text);
   const communityCode = parseTelegramLinkCommand(message.text);

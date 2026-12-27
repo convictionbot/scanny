@@ -217,7 +217,7 @@ export default function App() {
   const role = session.data?.role ?? null;
   const { discord, isTeam, managesServers, canAccessCommunities } = workspaceAccess(session.data);
   const home: TabId = managesServers ? "workspace" : "positions";
-  const account = JSON.stringify([session.data?.walletAddress, session.data?.discordUserId, role]);
+  const account = JSON.stringify([session.data?.walletAddress, session.data?.discordUserId, session.data?.telegramUserId, role]);
   const [activeTab, setActiveTab] = useState<TabId>(() => window.location.hash === "#scan-cards" ? "cards" : home);
   function selectTab(tab: TabId) {
     if (tab === "performance" || tab === "cards" || activeTab === "cards") {
@@ -488,7 +488,7 @@ export default function App() {
           <CommunitySettings onManageServers={discord ? () => selectTab("guilds") : undefined} />
         )}
         {canAccessCommunities && activeTab === "trading" && <TradingAnalytics account={account} />}
-        {activeTab === "positions" && <MyPositions account={account} isTeam={isTeam} hasDiscordSession={discord} />}
+        {activeTab === "positions" && <MyPositions account={account} isTeam={isTeam} hasDiscordSession={discord} hasTelegramSession={!!session.data?.telegramUserId} />}
         {isTeam && activeTab === "performance" && <CallerPerformancePanel key={account} />}
 
         {isTeam && overview && activeTab === "desk" && (

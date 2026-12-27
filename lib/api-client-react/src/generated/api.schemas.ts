@@ -257,6 +257,10 @@ export interface AdminWalletAuthResult {
   role: AdminWalletAuthResultRole;
 }
 
+export interface TelegramLoginProofInput {
+  proof: string;
+}
+
 /**
  * @nullable
  */
@@ -279,6 +283,10 @@ export interface AdminSessionResponse {
   discordUserId: string | null;
   /** @nullable */
   discordUsername: string | null;
+  /** @nullable */
+  telegramUserId: string | null;
+  /** @nullable */
+  telegramUsername: string | null;
   guildIds: string[];
   memberGuildIds: string[];
 }
@@ -730,6 +738,15 @@ export interface AdminCallerDetailsResponse {
   scans: AdminScanSnapshot[];
   auditLog: AdminCertificationAudit[];
 }
+
+export type CreateTelegramLoginChallenge200 = {
+  deepLink: string;
+  expiresAt: string;
+};
+
+export type VerifyTelegramLogin200 = {
+  authenticated: boolean;
+};
 
 export type UpdateDashboardCommunityFeatures200 = {
   communityId: string;

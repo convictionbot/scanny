@@ -5,7 +5,7 @@ import express from "express";
 import { CreateTelegramPositionLinkCodeResponse, CreateUserWalletLinkChallengeResponse, GetUserPositionsResponse } from "@workspace/api-zod";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ADMIN_SESSION_COOKIE, createAdminSessionToken, type AdminSessionInput } from "../services/adminWalletAuth";
+import { ADMIN_SESSION_COOKIE, createAdminSessionToken, getAdminSessionFromToken, type AdminSessionInput } from "../services/adminWalletAuth";
 
 // No production bot, RPC, quote or OAuth requests. Exercise the real route
 // guard, signed cookies, signature verification, Postgres and position reducer.
@@ -146,6 +146,17 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     expect(results.filter(Boolean)).toHaveLength(1);
     expect(await service.getWalletForTelegramUser(ids[results.indexOf(true)]!)).toBe(key.address);
     expect(await service.getWalletForTelegramUser(ids[results.indexOf(false)]!)).toBeNull();
+    const telegramSession = (id: string) => getAdminSessionFromToken(
+      createAdminSessionToken({ telegramUserId: id }, Date.now(), "https://scanny.cash")!,
+      Date.now(), "https://scanny.cash",
+    )!;
+    const winner = telegramSession(ids[results.indexOf(true)]!);
+    expect(await service.getWalletForSession(winner)).toBe(key.address);
+    expect(await service.getWalletForSession(telegramSession(ids[results.indexOf(false)]!))).toBeNull();
+    expect(await service.createTelegramPositionLinkCode(winner, "Scannydotbot")).toBeNull();
+    const { dashboardPrincipal } = await import("../services/communityDashboard");
+    expect(dashboardPrincipal(winner)).toBeNull();
+
     expect((await request("/api/user/positions", signed)).status).toBe(200);
     const expired = await issue();
     await pg.db.update(pg.telegramPositionLinkChallengesTable).set({ expiresAt: new Date(0) }).where(eq(pg.telegramPositionLinkChallengesTable.walletAddress, key.address));

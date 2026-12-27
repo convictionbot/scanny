@@ -61,6 +61,7 @@ export async function getWalletForSession(
     if (!isValidSolanaPublicKey(session.walletAddress)) return null;
     return await hasVerifiedSocialLink(session.walletAddress) ? session.walletAddress : null;
   }
+  if (session.telegramUserId) return getWalletForTelegramUser(session.telegramUserId);
   if (!session.discordUserId) return null;
   const [link] = await db
     .select({ walletAddress: userWalletLinksTable.walletAddress })
@@ -194,6 +195,8 @@ export async function createTelegramPositionLinkCode(
   session: AdminSession,
   botTag: string | null,
 ): Promise<{ code: string; deepLink: string | null; expiresAt: Date } | null> {
+  // Telegram login already proves the Telegram account; never relink another account from it.
+  if (session.telegramUserId) return null;
   // A verified wallet session can bootstrap its first Telegram link.
   const walletAddress = session.walletAddress ?? await getWalletForSession(session);
   if (!walletAddress || !isValidSolanaPublicKey(walletAddress)) return null;

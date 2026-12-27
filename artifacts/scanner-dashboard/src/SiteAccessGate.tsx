@@ -72,7 +72,7 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   }, [client]);
 
   const identity = JSON.stringify([
-    session.data?.discordUserId, session.data?.walletAddress, session.data?.role,
+    session.data?.discordUserId, session.data?.telegramUserId, session.data?.walletAddress, session.data?.role,
     session.data?.guildIds, session.data?.memberGuildIds,
   ]);
   // Unmount the previous account before clearing queries; canceling from a
@@ -203,6 +203,11 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
           theme={theme}
           onToggleTheme={onToggleTheme}
           onWalletSignIn={() => void signIn()}
+          onTelegramSignedIn={async () => {
+            const confirmed = await session.refetch();
+            if (!confirmed.data?.authenticated || !confirmed.data.telegramUserId || confirmed.data.role !== "viewer")
+              throw new Error("Could not confirm your Telegram sign-in. Try again.");
+          }}
           onBackToSite={() => {
             window.history.pushState(null, "", "/");
             setWorkspaceRequested(false);
@@ -242,7 +247,7 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
           </div>
           <div className="workspace-account">
             <span data-testid="text-site-session-role">
-              {session.data?.discordUserId ? `Discord · ${session.data.discordUsername ?? "Discord user"} · ${ROLE_LABEL[role] ?? role}` : `Wallet verified · ${ROLE_LABEL[role] ?? role}`}
+              {session.data?.discordUserId ? `Discord · ${session.data.discordUsername ?? "Discord user"} · ${ROLE_LABEL[role] ?? role}` : session.data?.telegramUserId ? `Telegram · ${session.data.telegramUsername ? "@" + session.data.telegramUsername : "Telegram user"} · ${ROLE_LABEL[role] ?? role}` : `Wallet verified · ${ROLE_LABEL[role] ?? role}`}
             </span>
             <button type="button" onClick={() => void signOut()} className="guide-pill">
               <LogOut aria-hidden="true" /> Sign out

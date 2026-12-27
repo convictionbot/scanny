@@ -155,10 +155,12 @@ export default function MyPositions({
   account,
   isTeam,
   hasDiscordSession,
+  hasTelegramSession,
 }: {
   account: string;
   isTeam: boolean;
   hasDiscordSession: boolean;
+  hasTelegramSession?: boolean;
 }) {
   const positions = useGetUserPositions({
     query: { queryKey: ["self-positions", account], retry: false, gcTime: 0 },
@@ -282,8 +284,14 @@ export default function MyPositions({
           <div className="mt-3 max-w-xl rounded-xl border border-scanny-border bg-scanny-surface-muted p-3 text-xs text-scanny-muted">
             <p className="font-semibold text-scanny-text">Payout wallet verification</p>
             <p className="mt-1">
-              {linkedWallet ? "This wallet is available for your positions. " : "Start by linking the wallet you control. "}
-              Use the same platform identity you called with; link Telegram here if needed.
+              {linkedWallet
+                ? "This wallet is available for your positions. "
+                : hasTelegramSession
+                  ? "First, sign in with the Solana wallet you control and use Positions → Link Telegram with this same Telegram account. "
+                  : "Start by linking the wallet you control. "}
+              {hasTelegramSession
+                ? "Use the same Telegram identity you called with. "
+                : "Use the same platform identity you called with; link Telegram here if needed. "}
               Then request that exact verified address with <code>/wallet</code> in a private Scanny chat, even if you registered an older address.
               Linking or requesting a wallet does not approve payment.{" "}
               <a className="text-scanny-cyan underline" href="/rules.html#support">Wallet help</a>
@@ -353,7 +361,13 @@ export default function MyPositions({
       )}
       {snapshot && <PositionTable positions={snapshot.positions} />}
 
-      {(linkedWallet || (linkRequired && !hasDiscordSession)) && (
+      {linkRequired && hasTelegramSession && (
+        <div className="scanny-panel rounded-2xl p-5">
+          <h2 className="scanny-display text-base font-semibold text-scanny-text">Connect your Solana wallet</h2>
+          <p className="mt-1 text-sm text-scanny-muted">Sign out and sign in with your Solana wallet, then use Positions → Link Telegram and complete the link in this same Telegram account. Sign in with Telegram again to view the verified positions. No wallet is linked just by signing in.</p>
+        </div>
+      )}
+      {!hasTelegramSession && (linkedWallet || (linkRequired && !hasDiscordSession)) && (
         <div className="scanny-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
           <div>
             <h2 className="scanny-display text-base font-semibold text-scanny-text">
@@ -398,7 +412,7 @@ export default function MyPositions({
         </div>
       )}
 
-      {linkRequired && !hasDiscordSession && (
+      {linkRequired && !hasDiscordSession && !hasTelegramSession && (
         <button
           type="button"
           className="scanny-btn"

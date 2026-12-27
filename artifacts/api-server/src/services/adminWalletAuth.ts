@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
   verify as verifyEd25519,
 } from "node:crypto";
+import { isValidTelegramUserId } from "./telegramPositionCommands";
 import type {
   NextFunction,
   Request,
@@ -32,6 +33,8 @@ export interface AdminSession {
   walletAddress: string | null;
   discordUserId: string | null;
   discordUsername: string | null;
+  telegramUserId?: string | null;
+  telegramUsername?: string | null;
   role: AdminRole;
   /** Discord guilds owned at sign-in, including candidates for installation. */
   guildIds: string[];
@@ -44,6 +47,8 @@ export interface AdminSessionInput {
   walletAddress?: string | null;
   discordUserId?: string | null;
   discordUsername?: string | null;
+  telegramUserId?: string | null;
+  telegramUsername?: string | null;
   role?: AdminRole;
   guildIds?: string[];
   memberGuildIds?: string[];
@@ -111,8 +116,12 @@ export function requiresVaultWallet(origin: string | null): boolean {
 function allowedIdentity(input: AdminSessionInput, origin: string | null) {
   // Login methods prove separate principals. A linked wallet lives in the DB,
   // never in a Discord session (including cookies from previous releases).
+  const principals = [input.discordUserId, input.walletAddress, input.telegramUserId].filter(Boolean);
+  if (principals.length !== 1) return false;
+  if (input.telegramUserId) {
+    return isValidTelegramUserId(input.telegramUserId) && isPublicDashboardOrigin(origin);
+  }
   if (input.discordUserId) {
-    if (input.walletAddress) return false;
     if (isPublicDashboardOrigin(origin)) return true;
     return !isVaultOnlyMode();
   }
@@ -182,11 +191,12 @@ export function createAdminSessionToken(
   if (!allowedIdentity(input, origin) || (origin && !isAllowedDashboardOrigin(origin))) return null;
   const payload = Buffer.from(
     JSON.stringify({
-      v: 3,
+      v: input.telegramUserId ? 4 : 3,
       origin,
       walletAddress: input.walletAddress ?? null,
       discordUserId: input.discordUserId ?? null,
       discordUsername: input.discordUsername ?? null,
+      ...(input.telegramUserId ? { telegramUserId: input.telegramUserId, telegramUsername: input.telegramUsername ?? null } : {}),
       role: input.discordUserId ? input.role ?? "viewer" : "viewer",
       guildIds: input.discordUserId ? input.guildIds ?? [] : [],
       memberGuildIds: input.discordUserId ? input.memberGuildIds ?? [] : [],
@@ -227,6 +237,8 @@ export function getAdminSessionFromToken(
       walletAddress?: unknown;
       discordUserId?: unknown;
       discordUsername?: unknown;
+      telegramUserId?: unknown;
+      telegramUsername?: unknown;
       role?: unknown;
       guildIds?: unknown;
       memberGuildIds?: unknown;
@@ -242,19 +254,23 @@ export function getAdminSessionFromToken(
       typeof parsed.discordUserId === "string" ? parsed.discordUserId : null;
     const discordUsername =
       typeof parsed.discordUsername === "string" ? parsed.discordUsername : null;
+    const telegramUserId = typeof parsed.telegramUserId === "string" ? parsed.telegramUserId : null;
+    const telegramUsername = typeof parsed.telegramUsername === "string" ? parsed.telegramUsername : null;
+    if (telegramUserId && (parsed.v !== 4 || !isValidTelegramUserId(telegramUserId))) return null;
+    if (parsed.v === 4 && (!telegramUserId || discordUserId || walletAddress)) return null;
     const storedRole: AdminRole =
       parsed.role === "team" || parsed.role === "owner" || parsed.role === "viewer"
         ? parsed.role
         : "viewer";
-    if (!walletAddress && !discordUserId) return null;
+    if (!walletAddress && !discordUserId && !telegramUserId) return null;
     // Older Discord cookies considered guild administrators owners (and, for
     // apps without a team, the app owner a team member). Resolve them afresh.
     if (discordUserId && parsed.v !== 3) return null;
     const role: AdminRole = discordUserId ? storedRole : "viewer";
-    const origin = parsed.v === 3 && typeof parsed.origin === "string" ? parsed.origin : null;
+    const origin = (parsed.v === 3 || parsed.v === 4) && typeof parsed.origin === "string" ? parsed.origin : null;
     if (process.env["NODE_ENV"] === "production" && !isPublicDashboardOrigin(origin)) return null;
     if (origin && (!isAllowedDashboardOrigin(origin) || (requestOrigin !== undefined && requestOrigin !== origin))) return null;
-    if (!allowedIdentity({ walletAddress, discordUserId, role }, origin)) return null;
+    if (!allowedIdentity({ walletAddress, discordUserId, telegramUserId, role }, origin)) return null;
     const stringList = (value: unknown): string[] =>
       Array.isArray(value)
         ? value.filter((entry): entry is string => typeof entry === "string")
@@ -263,6 +279,7 @@ export function getAdminSessionFromToken(
       walletAddress,
       discordUserId,
       discordUsername,
+      ...(telegramUserId ? { telegramUserId, telegramUsername } : {}),
       role,
       guildIds: discordUserId ? stringList(parsed.guildIds) : [],
       memberGuildIds: discordUserId ? stringList(parsed.memberGuildIds) : [],
@@ -298,6 +315,7 @@ export function getAdminActor(
   if (session.discordUserId) {
     return `discord:${session.discordUserId}`;
   }
+  if (session.telegramUserId) return `telegram:${session.telegramUserId}`;
   return null;
 }
 

@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import adminRouter from "./admin";
+import telegramLoginRouter from "./telegramLogin";
 import tradingDatasetRouter from "./tradingDataset";
 import scannerRouter from "./scanner";
 import scanDisplayRouter from "./scanDisplay";
@@ -19,6 +20,7 @@ router.use(healthRouter);
 router.use(vaultMeterRouter);
 router.use(communityDashboardRouter);
 router.use(userPositionsRouter);
+router.use(telegramLoginRouter);
 router.use(adminRouter);
 router.use(tradingDatasetRouter);
 router.use(scannerRouter);
