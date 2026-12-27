@@ -31,12 +31,14 @@ import {
   MessageFlags,
   OverwriteType,
   PermissionFlagsBits,
+  PermissionsBitField,
   SlashCommandBuilder,
   type ButtonInteraction,
   type CategoryChannel,
   type ChatInputCommandInteraction,
   type Guild,
   type GuildMember,
+  type GuildBasedChannel,
   type TextChannel,
 } from "discord.js";
 import { logger } from "../lib/logger";
@@ -56,6 +58,9 @@ export const TICKET_PANEL_DESCRIPTION =
 
 const TICKET_TOPIC_PREFIX = "Scanny support ticket";
 const CHANNEL_NAME_LIMIT = 90;
+const ARCHIVE_CATEGORY_NAME = "Scanny Closed Tickets";
+const ARCHIVE_CATEGORY_LIMIT = 10;
+const CATEGORY_CHILD_LIMIT = 50;
 
 /** What the member who opens a ticket is allowed to do inside it. */
 const REQUESTER_OPEN_PERMISSIONS = {
@@ -66,12 +71,11 @@ const REQUESTER_OPEN_PERMISSIONS = {
   ReadMessageHistory: true,
 } as const;
 
-const REQUESTER_CLOSED_PERMISSIONS = {
-  ViewChannel: true,
-  ReadMessageHistory: true,
-  SendMessages: false,
-  AddReactions: false,
-} as const;
+// Explicitly deny posting in threads too, not just sending to the parent.
+const CLOSED_REQUESTER_DENIES = [PermissionFlagsBits.SendMessages, PermissionFlagsBits.AddReactions,
+  PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.CreatePublicThreads,
+  PermissionFlagsBits.CreatePrivateThreads] as const;
+const CLOSED_REQUESTER_ALLOWS = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] as const;
 
 /** What the bot needs in the ticket category for tickets to work. */
 const BOT_CATEGORY_PERMISSIONS = [
@@ -145,17 +149,30 @@ interface NamedChannel {
 }
 
 /** The configured category, else the first one whose name mentions tickets. */
+function isArchiveCategoryName(name: string): boolean {
+  return /(?:closed|archive|archived)[\s_-]+tickets?|tickets?[\s_-]+(?:closed|archive|archived)/i.test(name);
+}
+
+function archiveName(number: number): string {
+  return number === 1 ? ARCHIVE_CATEGORY_NAME : `${ARCHIVE_CATEGORY_NAME} ${number}`;
+}
+
+function isManagedArchiveName(name: string): boolean {
+  const normalized = name.toLowerCase();
+  return Array.from({ length: ARCHIVE_CATEGORY_LIMIT }, (_, i) => archiveName(i + 1).toLowerCase()).includes(normalized);
+}
+
 export function pickTicketCategory<T extends NamedChannel>(
   categories: T[],
   configuredId?: string,
 ): T | null {
   if (configuredId) {
-    return categories.find((category) => category.id === configuredId) ?? null;
+    return categories.find((category) => category.id === configuredId && !isArchiveCategoryName(category.name)) ?? null;
   }
   return (
     [...categories]
       .sort((a, b) => (a.rawPosition ?? 0) - (b.rawPosition ?? 0))
-      .find((category) => /ticket/i.test(category.name)) ?? null
+      .find((category) => /ticket/i.test(category.name) && !isArchiveCategoryName(category.name)) ?? null
   );
 }
 
@@ -307,7 +324,12 @@ function findOpenTicket(
   requesterId: string,
 ): TextChannel | null {
   for (const channel of guild.channels.cache.values()) {
-    if (!isTicketChannelIn(channel, category)) continue;
+    const inActive = isTicketChannelIn(channel, category);
+    const parent = channel.type === ChannelType.GuildText && channel.parentId ? guild.channels.cache.get(channel.parentId) : null;
+    const inArchive = parent?.type === ChannelType.GuildCategory && isManagedArchiveName(parent.name);
+    // A rare inconsistent move response might leave an open topic in the
+    // archive; do not let the requester accidentally open a second ticket.
+    if (channel.type !== ChannelType.GuildText || (!inActive && !inArchive)) continue;
     const ticket = parseTicketTopic(channel.topic);
     if (ticket?.status === "open" && ticket.requesterId === requesterId) {
       return channel;
@@ -464,91 +486,156 @@ async function openTicket(
   }
 }
 
+type TicketOverwrite = { id: string; type: OverwriteType; allow: bigint; deny: bigint };
+function copyOverwrites(channel: CategoryChannel | TextChannel): TicketOverwrite[] {
+  return [...channel.permissionOverwrites.cache.values()].map(overwrite => ({
+    id: overwrite.id, type: overwrite.type, allow: overwrite.allow.bitfield, deny: overwrite.deny.bitfield,
+  }));
+}
+
+function withBits(overwrites: TicketOverwrite[], id: string, type: OverwriteType,
+  allow: readonly bigint[], deny: readonly bigint[]): TicketOverwrite[] {
+  const current = overwrites.find(row => row.id === id && row.type === type);
+  const allowBits = new PermissionsBitField(current?.allow ?? 0n).remove([...deny]).add([...allow]).bitfield;
+  const denyBits = new PermissionsBitField(current?.deny ?? 0n).remove([...allow]).add([...deny]).bitfield;
+  return [...overwrites.filter(row => row.id !== id || row.type !== type), { id, type, allow: allowBits, deny: denyBits }];
+}
+
+function privateOverwrites(channel: CategoryChannel | TextChannel, guild: Guild): TicketOverwrite[] {
+  // Keep every staff/member overwrite intact; make the existing private default
+  // explicit even if the guild's base role did not currently have View Channel.
+  return withBits(copyOverwrites(channel), guild.id, OverwriteType.Role, [], [PermissionFlagsBits.ViewChannel]);
+}
+
+function closedOverwrites(channel: TextChannel, guild: Guild, requesterId: string): TicketOverwrite[] {
+  return withBits(privateOverwrites(channel, guild), requesterId, OverwriteType.Member,
+    CLOSED_REQUESTER_ALLOWS, CLOSED_REQUESTER_DENIES);
+}
+
+function sameOverwrites(a: TicketOverwrite[], b: TicketOverwrite[]): boolean {
+  return a.length === b.length && a.every(x => b.some(y => x.id === y.id && x.type === y.type && x.allow === y.allow && x.deny === y.deny));
+}
+
+function privateAndManageable(channel: CategoryChannel | TextChannel, guild: Guild, me: GuildMember): boolean {
+  return !channel.permissionsFor(guild.roles.everyone).has(PermissionFlagsBits.ViewChannel) &&
+    channel.permissionsFor(me).has(BOT_CATEGORY_PERMISSIONS);
+}
+
+/** Resolve only a private, compatible archive. Never move existing channels
+ * or overwrite a category's settings to make it compatible. */
+async function archiveCategory(guild: Guild, me: GuildMember, active: CategoryChannel,
+  channels: Iterable<GuildBasedChannel>): Promise<CategoryChannel> {
+  const all = [...channels];
+  const expected = privateOverwrites(active, guild);
+  let unusedName: string | undefined;
+  for (let i = 1; i <= ARCHIVE_CATEGORY_LIMIT; i++) {
+    const name = archiveName(i);
+    const matches = all.filter(channel => channel.type === ChannelType.GuildCategory && channel.name.toLowerCase() === name.toLowerCase()) as CategoryChannel[];
+    if (!matches.length) { unusedName ??= name; continue; }
+    if (matches.length !== 1) continue;
+    const category = matches[0]!;
+    if (category.id !== active.id && privateAndManageable(category, guild, me) &&
+      sameOverwrites(copyOverwrites(category), expected) &&
+      all.filter(channel => "parentId" in channel && channel.parentId === category.id).length < CATEGORY_CHILD_LIMIT) return category;
+  }
+  if (!unusedName) throw Error("No compatible archive category has capacity");
+  // Explicit overwrites at creation, never create a public archive and then
+  // try to fix it. A guild-scoped Manage Channels grant may be required.
+  const category = await guild.channels.create({ name: unusedName, type: ChannelType.GuildCategory,
+    permissionOverwrites: expected, reason: "Private Scanny support ticket archive" });
+  if (!privateAndManageable(category, guild, me) || !sameOverwrites(copyOverwrites(category), expected))
+    throw Error("Archive category did not retain private permissions");
+  return category;
+}
+
+function confirmedArchived(channel: TextChannel, archive: CategoryChannel, ticket: TicketTopic,
+  expected: TicketOverwrite[], guild: Guild, me: GuildMember): boolean {
+  const current = parseTicketTopic(channel.topic);
+  return current?.status === "closed" && current.requesterId === ticket.requesterId &&
+    channel.parentId === archive.id && channel.name.startsWith("closed-") &&
+    privateAndManageable(channel, guild, me) && sameOverwrites(copyOverwrites(channel), expected);
+}
+
+// Serialize close attempts within a guild: archive creation/capacity and ticket
+// edits cannot race each other in this bot process. No background mutations.
+const ticketsBeingClosed = new Set<string>();
+
 async function closeTicket(interaction: ButtonInteraction): Promise<void> {
-  const channel = interaction.channel;
-  const ticket =
-    interaction.inCachedGuild() &&
-    channel?.type === ChannelType.GuildText
-      ? parseTicketTopic(channel.topic)
-      : null;
-  if (
-    !interaction.inCachedGuild() ||
-    channel?.type !== ChannelType.GuildText ||
-    !ticket
-  ) {
-    await interaction.reply({
-      content: "This is not a support ticket.",
-      flags: MessageFlags.Ephemeral,
-    });
+  if (!interaction.inCachedGuild() || interaction.channel?.type !== ChannelType.GuildText || !parseTicketTopic(interaction.channel.topic)) {
+    await interaction.reply({ content: "This is not a support ticket.", flags: MessageFlags.Ephemeral });
     return;
   }
-  if (ticket.status === "closed") {
-    await interaction.reply({
-      content: "This ticket is already closed.",
-      flags: MessageFlags.Ephemeral,
-    });
-    return;
-  }
-
   const { guild, user } = interaction;
+  const channelId = interaction.channel.id;
   await interaction.deferUpdate();
-  const closedName = channel.name.replace(/^ticket-/, "closed-");
-  try {
-    // The topic is what marks a ticket closed, so it goes first: once it is
-    // written the requester can open a new ticket. One edit covers the topic
-    // and the name because Discord rate-limits those changes per channel.
-    await channel.edit({
-      name: closedName,
-      topic: buildTicketTopic({
-        requesterId: ticket.requesterId,
-        status: "closed",
-      }),
-      reason: `Support ticket closed by ${user.username} (${user.id})`,
-    });
-  } catch (err) {
-    logger.error(
-      { err, guildId: guild.id, channelId: channel.id },
-      "Could not close a support ticket",
-    );
-    await interaction.followUp({
-      content: "I couldn't close this ticket. Please let a moderator know.",
-      flags: MessageFlags.Ephemeral,
-    });
+  const followUp = (content: string) => interaction.followUp({ content, flags: MessageFlags.Ephemeral });
+  if (ticketsBeingClosed.has(guild.id)) {
+    await followUp("A support ticket is already being closed. Try again shortly.");
     return;
   }
-
-  // Read-only for the requester: the conversation stays for staff to review.
-  let readOnly = true;
+  ticketsBeingClosed.add(guild.id);
   try {
-    await channel.permissionOverwrites.edit(
-      ticket.requesterId,
-      REQUESTER_CLOSED_PERMISSIONS,
-      {
-        type: OverwriteType.Member,
-        reason: `Support ticket closed by ${user.username} (${user.id})`,
-      },
-    );
+    // Refresh registry before moving a ticket or creating an archive, including
+    // after an earlier ambiguous create response. Never guess from stale IDs.
+    const channels = await guild.channels.fetch();
+    const channel = channels.get(channelId);
+    const all = [...channels.values()].filter(item => item !== null);
+    const active = pickTicketCategory(all.filter((item): item is CategoryChannel => item.type === ChannelType.GuildCategory),
+      process.env["SUPPORT_TICKET_CATEGORY_ID"]?.trim() || undefined);
+    const ticket = channel?.type === ChannelType.GuildText ? parseTicketTopic(channel.topic) : null;
+    if (!channel || channel.type !== ChannelType.GuildText || !ticket || !active) {
+      await followUp("This support ticket or its active category is no longer available.");
+      return;
+    }
+    const parent = channel.parentId ? channels.get(channel.parentId) : null;
+    const inArchive = parent?.type === ChannelType.GuildCategory && isManagedArchiveName(parent.name);
+    if (channel.parentId !== active.id && !inArchive) {
+      await followUp("This ticket is outside the managed support categories. Ask a moderator to review it.");
+      return;
+    }
+    // The requester or a member allowed into the configured support category
+    // may close; a ticket-like topic alone is not authority.
+    if (user.id !== ticket.requesterId && !active.permissionsFor(interaction.member).has(PermissionFlagsBits.ViewChannel)) {
+      await followUp("Only the requester or support staff can close this ticket.");
+      return;
+    }
+    const me = guild.members.me ?? await guild.members.fetchMe();
+    if (!privateAndManageable(active, guild, me) || !privateAndManageable(channel, guild, me))
+      throw Error("Ticket privacy or bot permissions could not be verified");
+    const expected = closedOverwrites(channel, guild, ticket.requesterId);
+    if (inArchive && parent?.type === ChannelType.GuildCategory && privateAndManageable(parent, guild, me) && confirmedArchived(channel, parent, ticket, expected, guild, me)) {
+      await interaction.editReply({ components: [buildCloseRow(true)] }).catch(() => undefined);
+      await followUp("This ticket is already closed and archived.");
+      return;
+    }
+    const archive = await archiveCategory(guild, me, active, all);
+    const reason = `Support ticket closed by ${user.username} (${user.id})`;
+    let edited: TextChannel;
+    try {
+      // Single Discord channel PATCH: parent/name/topic and requester read-only
+      // ACL move together. Explicit ACL and lockPermissions:false preserve the
+      // existing ticket's members/roles instead of syncing to archive defaults.
+      const closedName = trimDash((channel.name.startsWith("closed-") ? channel.name :
+        `closed-${channel.name.replace(/^ticket-/, "")}`).slice(0, CHANNEL_NAME_LIMIT));
+      edited = await channel.edit({ name: closedName,
+        topic: buildTicketTopic({ requesterId: ticket.requesterId, status: "closed" }), parent: archive.id,
+        lockPermissions: false, permissionOverwrites: expected, reason });
+    } catch (error) {
+      // A network error may follow a committed PATCH. Read once rather than
+      // blindly retrying, rolling back permissions, or logging a second close.
+      const current = await guild.channels.fetch(channel.id, { force: true }).catch(() => null);
+      if (current?.type !== ChannelType.GuildText || !confirmedArchived(current, archive, ticket, expected, guild, me)) throw error;
+      edited = current;
+    }
+    if (!confirmedArchived(edited, archive, ticket, expected, guild, me)) throw Error("Archive move readback did not confirm the expected state");
+    await interaction.editReply({ components: [buildCloseRow(true)] }).catch(() => undefined);
+    await edited.send({ content: `🔒 Ticket closed by <@${user.id}>. Archived as a read-only transcript for the requester. Open a new ticket if you need more help.`,
+      allowedMentions: { parse: [] } }).catch(() => undefined);
+    await postTicketLog(guild, `Ticket closed: <#${edited.id}> · requester <@${ticket.requesterId}> (${ticket.requesterId}) · closed by <@${user.id}> (${user.id}) · archived`);
   } catch (err) {
-    readOnly = false;
-    logger.warn(
-      { err, guildId: guild.id, channelId: channel.id },
-      "Closed a support ticket but could not make it read-only",
-    );
-  }
-
-  await interaction
-    .editReply({ components: [buildCloseRow(true)] })
-    .catch(() => undefined);
-  await channel
-    .send({
-      content: `🔒 Ticket closed by <@${user.id}>.${readOnly ? " This channel is now read-only." : ""} Open a new ticket if you need more help.`,
-      allowedMentions: { parse: [] },
-    })
-    .catch(() => undefined);
-  await postTicketLog(
-    guild,
-    `Ticket closed: <#${channel.id}> · requester <@${ticket.requesterId}> (${ticket.requesterId}) · closed by <@${user.id}> (${user.id})`,
-  );
+    logger.warn({ err, guildId: guild.id, channelId }, "Could not confirm archive of a support ticket");
+    await followUp("I couldn't confirm this ticket was closed and archived. Your transcript was not deleted. Ask a moderator to check the private archive category and bot permissions, then try Close ticket again.");
+  } finally { ticketsBeingClosed.delete(guild.id); }
 }
 
 /** Returns true when the button belonged to the ticket system. */
