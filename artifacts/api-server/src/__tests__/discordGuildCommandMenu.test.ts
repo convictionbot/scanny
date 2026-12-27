@@ -1,5 +1,6 @@
 import { ApplicationCommandType, Routes, type REST } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CALLFEED_COMMAND } from "../services/discordCallFeedCommand";
 import { SLASH_COMMANDS } from "../services/discordBot";
 import { discordHelpMessage } from "../services/discordCommandMenu";
 import { createDiscordGuildCommandQueue, syncDiscordGuildCommandMenu } from "../services/discordGuildCommandMenu";
@@ -9,7 +10,7 @@ vi.mock("@workspace/db", () => ({ db: {} }));
 const application = "1111111111111111111";
 const guildId = "2222222222222222222";
 const route = Routes.applicationGuildCommands(application, guildId);
-const definitions = SLASH_COMMANDS.map(command => command.toJSON());
+const definitions = [...SLASH_COMMANDS.map(command => command.toJSON()), CALLFEED_COMMAND.toJSON()];
 const standard = definitions.filter(command => command.name !== "ticketpanel");
 const names = standard.map(command => command.name);
 const noPause = async () => {};
@@ -58,19 +59,19 @@ describe("Discord guild-local command registry", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("reads first, creates only the eight missing standards, preserves existing callstatus, ticket and unrelated commands", async () => {
+  it("reads first, creates only the nine missing standards, preserves existing callstatus, ticket and unrelated commands", async () => {
     const localCall = callstatus();
     const rest = provider([localCall, ticket, unrelated, contextMenu]);
     const result = await syncDiscordGuildCommandMenu(rest, application, guildId, definitions, noPause);
     expect(rest.get.mock.calls).toEqual([[route], [route]]);
-    expect(rest.post).toHaveBeenCalledTimes(8);
+    expect(rest.post).toHaveBeenCalledTimes(9);
     expect(rest.patch).not.toHaveBeenCalled();
     expect(rest.put).not.toHaveBeenCalled();
     expect(rest.delete).not.toHaveBeenCalled();
     expect(result.verified).toEqual(names);
     expect(result.ids.get("callstatus")).toBe(localCall.id);
     expect(result.created.map(row => row.name)).not.toContain("callstatus");
-    expect(result.created).toHaveLength(8);
+    expect(result.created).toHaveLength(9);
     expect(result.updated).toEqual([]);
     expect(rest.table).toEqual(expect.arrayContaining([localCall, ticket, unrelated, contextMenu]));
     expect(discordHelpMessage(result.ids)).toContain(`</callstatus:${localCall.id}>`);

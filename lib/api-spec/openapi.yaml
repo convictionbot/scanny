@@ -192,6 +192,42 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DashboardCommunities" }
         "401": { description: Session required }
+  /dashboard/communities/discord/{communityId}/feed:
+    parameters:
+      - { name: communityId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getDiscordFeedSettings
+      tags: [communities]
+      summary: Read public certified-call sharing and receiving preferences as the current installed Discord guild owner
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: Preferences and eligible destination channels
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiscordFeedSettings" }
+        "403": { description: Current owner required }
+        "503": { description: Temporarily unavailable }
+    put:
+      operationId: updateDiscordFeedSettings
+      tags: [communities]
+      summary: Save explicit prospective sharing and/or receiving consent; omitted choices remain unchanged
+      security: [{ adminCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiscordFeedChoice" }
+      responses:
+        "200":
+          description: Persisted preferences and eligible channels
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiscordFeedSettings" }
+        "400": { description: Invalid preferences or ineligible channel }
+        "403": { description: Current owner required }
+        "409": { description: Destination capacity reached }
+        "503": { description: Temporarily unavailable }
   /dashboard/communities/{platform}/{communityId}/features:
     put:
       operationId: updateDashboardCommunityFeatures
@@ -840,6 +876,29 @@ components:
         autoScan: { type: boolean }
         pnl: { type: boolean }
         callerStatus: { type: boolean }
+    DiscordFeedChoice:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Update only supplied consent fields; an omitted choice remains unchanged.
+      properties:
+        sharePublicCalls: { type: boolean }
+        receiveChannelId: { type: [string, "null"] }
+    DiscordFeedSettings:
+      type: object
+      required: [sharePublicCalls, receiveChannelId, available, channels]
+      properties:
+        sharePublicCalls: { type: boolean }
+        receiveChannelId: { type: [string, "null"] }
+        available: { type: boolean }
+        channels:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string }
+              name: { type: string }
     DashboardCommunity:
       type: object
       required: [id, communityId, platform, name, iconUrl, memberCount, linked, features]
@@ -851,6 +910,7 @@ components:
         iconUrl: { type: [string, "null"] }
         memberCount: { type: [integer, "null"] }
         linked: { type: boolean }
+        canManageFeed: { type: boolean }
         chatType: { type: string }
         features: { $ref: "#/components/schemas/CommunityFeatureFlags" }
     DashboardCommunities:

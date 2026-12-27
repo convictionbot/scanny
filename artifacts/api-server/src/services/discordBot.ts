@@ -29,6 +29,9 @@ import {
 import { SCAN_FIELDS, isScanFieldList } from "../../../../shared/scanDisplay.mjs";
 import { db } from "@workspace/db";
 import { isCommunityFeatureEnabled, type CommunityFeature } from "./communityDashboard";
+import { createDiscordFeedGateway, isPublicFeedSourceChannel } from "./discordMonetizedFeedGateway";
+import { CALLFEED_COMMAND, handleCallFeedCommand } from "./discordCallFeedCommand";
+import { enqueueMonetizedFeed, getFeedSettings, saveFeedSettings, monetizedFeedEnabled } from "./monetizedFeed";
 import { postMonetizedCallWebhook } from "./monetizationWebhook";
 import { checkCallPreview, createCallPreview, getPreviewFeature, submitCall } from "./callSubmission";
 import { createCardShareRedirectUrl } from "./cardShareLinks";
@@ -138,6 +141,8 @@ export interface BotCommandContext {
   channelId?: string;
   guildId?: string;
   ephemeral?: boolean;
+  /** Trusted visibility from the Discord Submit interaction only. */
+  publicFeedSource?: boolean;
 }
 
 export function communityFeatureForCommand(command: string): CommunityFeature | null {
@@ -182,6 +187,7 @@ export function createPnlShareActionRow(
 }
 
 let activeDiscordClient: Client | null = null;
+export const discordFeedGateway = createDiscordFeedGateway(() => activeDiscordClient);
 
 async function fetchDiscordAvatarUrl(
   discordUserId: string,
@@ -1003,6 +1009,12 @@ export async function confirmScan(
           callId: call.id, isFirstCall: call.isFirstCall, guildId, channelId: call.channelId,
           caller: synced.caller, evaluation: synced.evaluation, scan,
         }, { warn: message => logger.warn(message) });
+        if (ctx.publicFeedSource === true && ctx.ephemeral === false) {
+          try {
+            await enqueueMonetizedFeed({ callId: call.id, calledAt: call.calledAt, guildId, channelId: call.channelId,
+              ephemeral: ctx.ephemeral, publicChannel: ctx.publicFeedSource, certified: true, scan });
+          } catch { logger.warn("Could not enqueue public certified-call feed"); }
+        }
       }
     } catch (err) {
       logger.warn({ err, callId: call.id }, "Could not sync caller status after submission");
@@ -1919,6 +1931,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
 
     const rest = new REST({ version: "10" }).setToken(token);
     const definitions = SLASH_COMMANDS.map(command => command.toJSON());
+    const guildDefinitions = [...definitions, CALLFEED_COMMAND.toJSON()];
     let commandIds = new Map<string, string>();
     const guildCommandIds = new Map<string, ReadonlyMap<string, string>>();
     let guildSyncReady = false;
@@ -1926,7 +1939,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
       isInstalled: guildId => client.isReady() && client.guilds.cache.has(guildId),
       sync: async guildId => {
         if (!client.isReady()) return;
-        const { ids, ...result } = await syncDiscordGuildCommandMenu(rest, client.user.id, guildId, definitions);
+        const { ids, ...result } = await syncDiscordGuildCommandMenu(rest, client.user.id, guildId, guildDefinitions);
         if (!client.guilds.cache.has(guildId)) return;
         guildCommandIds.set(guildId, ids);
         const evidence = { guildId, ...result,
@@ -2258,6 +2271,11 @@ async function handleSlashInteraction(
   receivedAt: Date,
 ) {
   const cmd = interaction.commandName;
+  if (cmd === "callfeed") {
+    await handleCallFeedCommand(interaction, { gateway: discordFeedGateway, getSettings: getFeedSettings,
+      saveSettings: saveFeedSettings, available: monetizedFeedEnabled });
+    return;
+  }
   // A personal installation alone cannot authorize access to server records.
   if (interaction.guildId && interaction.authorizingIntegrationOwners.guildId !== interaction.guildId
       && !["help", "commands", "treasury"].includes(cmd)) {
@@ -2387,6 +2405,7 @@ async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date
       displayName: interaction.user.displayName, avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
       channelId: interaction.channelId, guildId: interaction.guildId ?? `discord-dm:${interaction.user.id}`,
       ephemeral: interaction.message.flags.has(MessageFlags.Ephemeral),
+      publicFeedSource: isPublicFeedSourceChannel(interaction.channel),
     };
     try {
       const result = await confirmScan(Number(resourceId), ctx, interaction.message.id);

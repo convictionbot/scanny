@@ -111,6 +111,7 @@ export const GetDashboardCommunitiesResponse = zod.object({
   "iconUrl": zod.string().nullable(),
   "memberCount": zod.int().nullable(),
   "linked": zod.boolean(),
+  "canManageFeed": zod.boolean().optional(),
   "chatType": zod.string().optional(),
   "features": zod.object({
   "scan": zod.boolean(),
@@ -124,6 +125,47 @@ export const GetDashboardCommunitiesResponse = zod.object({
   "connected": zod.boolean(),
   "botTag": zod.string().nullable()
 })
+})
+
+
+/**
+ * @summary Read public certified-call sharing and receiving preferences as the current installed Discord guild owner
+ */
+export const GetDiscordFeedSettingsParams = zod.object({
+  "communityId": zod.coerce.string()
+})
+
+export const GetDiscordFeedSettingsResponse = zod.object({
+  "sharePublicCalls": zod.boolean(),
+  "receiveChannelId": zod.string().nullable(),
+  "available": zod.boolean(),
+  "channels": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string()
+}))
+})
+
+
+/**
+ * @summary Save explicit prospective sharing and/or receiving consent; omitted choices remain unchanged
+ */
+export const UpdateDiscordFeedSettingsParams = zod.object({
+  "communityId": zod.coerce.string()
+})
+
+export const UpdateDiscordFeedSettingsBody = zod.object({
+  "sharePublicCalls": zod.boolean().optional(),
+  "receiveChannelId": zod.string().nullish()
+}).describe('Update only supplied consent fields; an omitted choice remains unchanged.')
+
+export const UpdateDiscordFeedSettingsResponse = zod.object({
+  "sharePublicCalls": zod.boolean(),
+  "receiveChannelId": zod.string().nullable(),
+  "available": zod.boolean(),
+  "channels": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string()
+}))
 })
 
 

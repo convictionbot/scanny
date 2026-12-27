@@ -20,7 +20,9 @@ import {
   requireAdminWallet,
   requireSameOrigin,
 } from "../services/adminWalletAuth";
-import { getInstalledGuilds } from "../services/discordBot";
+import { discordFeedGateway, getInstalledGuilds } from "../services/discordBot";
+import { getFeedSettings, saveFeedSettings, monetizedFeedEnabled } from "../services/monetizedFeed";
+import { discordId } from "../services/monetizedFeedPolicy";
 import { getTelegramBotStatus } from "../services/telegramBot";
 
 const router: IRouter = Router();
@@ -46,6 +48,7 @@ router.get("/dashboard/communities", async (_req, res, next): Promise<void> => {
         iconUrl: guild.iconUrl,
         memberCount: guild.memberCount,
         linked: true,
+        canManageFeed: guild.ownerId === session.discordUserId,
         features: await getCommunityFeatures("discord", guild.id),
       })),
       ...telegramLinks.map((link) => ({
@@ -63,6 +66,52 @@ router.get("/dashboard/communities", async (_req, res, next): Promise<void> => {
     const { connected, botTag } = getTelegramBotStatus();
     res.json({ communities, telegramBot: { connected, botTag }, canLinkTelegram: Boolean(principal) });
   } catch (error) { next(error); }
+});
+
+// A feed shared outside the source server must have explicit consent from its actual owner.
+const feedPath = "/dashboard/communities/discord/:communityId/feed";
+router.get(feedPath, adminAuthRateLimit, async (req, res): Promise<void> => {
+  try {
+    const ownerId = getAdminSessionFromLocals(res)?.discordUserId;
+    const guildId = routeParam(req.params["communityId"]);
+    if (!discordId(ownerId) || !discordId(guildId)) { res.status(403).json({ error: "Only the installed Discord server owner may manage its feed" }); return; }
+    const allowed = await discordFeedGateway.ownedChannels(guildId, ownerId);
+    if (!allowed) { res.status(403).json({ error: "Only the installed Discord server owner may manage its feed" }); return; }
+    res.json({ ...await getFeedSettings(guildId, ownerId), channels: allowed.channels, available: monetizedFeedEnabled() });
+  } catch { res.status(503).json({ error: "Feed settings are temporarily unavailable" }); }
+});
+router.put(feedPath, requireSameOrigin, adminAuthRateLimit, async (req, res): Promise<void> => {
+  try {
+    const ownerId = getAdminSessionFromLocals(res)?.discordUserId;
+    const guildId = routeParam(req.params["communityId"]);
+    if (!discordId(ownerId) || !discordId(guildId)) { res.status(403).json({ error: "Only the installed Discord server owner may manage its feed" }); return; }
+    const allowed = await discordFeedGateway.ownedChannels(guildId, ownerId);
+    if (!allowed) { res.status(403).json({ error: "Only the installed Discord server owner may manage its feed" }); return; }
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !Object.keys(body).length ||
+        Object.keys(body).some(key => key !== "sharePublicCalls" && key !== "receiveChannelId")) {
+      res.status(400).json({ error: "Supply at least one feed preference" }); return;
+    }
+    const patch: { sharePublicCalls?: boolean; receiveChannelId?: string | null } = {};
+    if (Object.hasOwn(body, "sharePublicCalls")) {
+      if (typeof body.sharePublicCalls !== "boolean") {
+        res.status(400).json({ error: "Sharing consent must be true or false" }); return;
+      }
+      patch.sharePublicCalls = body.sharePublicCalls;
+    }
+    // A stale or inaccessible saved destination must never prevent revoking
+    // independent public sharing. Validate only an explicitly submitted receive choice.
+    if (Object.hasOwn(body, "receiveChannelId")) {
+      if (!(body.receiveChannelId === null ||
+          (discordId(body.receiveChannelId) && allowed.channels.some(channel => channel.id === body.receiveChannelId)))) {
+        res.status(400).json({ error: "Choose an eligible channel in this server or turn reception off" }); return;
+      }
+      patch.receiveChannelId = body.receiveChannelId;
+    }
+    const saved = await saveFeedSettings(guildId, ownerId, patch);
+    if (!saved) { res.status(409).json({ error: "Feed destination capacity is currently full" }); return; }
+    res.json({ ...saved, channels: allowed.channels, available: monetizedFeedEnabled() });
+  } catch { res.status(503).json({ error: "Feed settings are temporarily unavailable" }); }
 });
 
 router.put(

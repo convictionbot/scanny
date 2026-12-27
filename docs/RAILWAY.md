@@ -108,3 +108,24 @@ Before enabling verified scoring and wallet matching, compare the previous relea
 Record outstanding cases for review before release. When investigating a discrepancy, retain the last reviewed deployment, snapshot and existing evidence. A rollback of application code must preserve new records and additive schema.
 
 Telegram sign-in adds the CREATE-only `0006_telegram_login.sql` migration (browser-bound hashed challenge, expiry, one-time redemption). Before release, verify the new route and migration in CI, then manually test a private bot DM, wrong-browser/expired code, and existing Discord/Solana sign-ins. Roll back the application without dropping the additive table.
+
+### Public certified-call feed mirror (disabled by default)
+
+The installed Discord server **owner**, not team staff, ordinary members or wallet-only accounts,
+can manage the feed in Communities or use the guild-only Discord command: `/callfeed status`,
+`/callfeed on channel:#channel`, `/callfeed off` (reception only), and `/callfeed share enabled:true|false`
+(public source consent, separately). The command is guild-local and runtime owner-checked; it
+never changes the global operator flag. Sharing public certified Submit events and receiving them are
+separate opt-ins. Only future public guild text channel calls from opted-in owners are eligible;
+DMs, ephemeral/role-private channels, threads, tickets, caller identities, internal strategy,
+private wallets and the pre-existing team-only webhook are never syndicated. The receiving owner
+selects one text channel where Scanny has view/send/embed permissions; "Off" stops reception.
+The bot verifies ownership and permissions again before delivery; a change requires renewed consent.
+
+Keep `MONETIZED_FEED_MIRROR_ENABLED` unset or false until this feature has been reviewed and tested;
+the additive 0007 migration creates the opt-in settings and outbox without any backfill. The worker
+is production-only and disabled by default; 100 destination cap, 5,000 pending cap, five-minute
+message TTL, at most three attempts after explicit transient failures. A timeout or ambiguous
+Discord acknowledgment is terminal/uncertain rather than blindly resending. Turning the flag off
+and restarting the worker disables all new deliveries; leave stored consent and outbox records
+intact for audit. Do not replay expired/uncertain events or repurpose the private webhook.
