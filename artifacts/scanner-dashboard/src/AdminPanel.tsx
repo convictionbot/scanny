@@ -217,11 +217,13 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect, c
       retry: false,
     },
   });
+  const directoryReady = !callers.isLoading && !callers.isError && !!callers.data?.entries.length;
   useEffect(() => {
-    if (!isAuthenticated || !initialProfileId || details.isError || details.data?.caller.id !== initialProfileId) return;
-    const frame = window.requestAnimationFrame(() => document.getElementById("caller-profile-detail")?.scrollIntoView({block: "start", behavior:"auto"}));
+    if (!isAuthenticated || !initialProfileId || adminView !== "callers" || !directoryReady ||
+        details.isError || details.data?.caller.id !== initialProfileId) return;
+    const frame = window.requestAnimationFrame(() => document.getElementById(`caller-${initialProfileId}`)?.scrollIntoView({block: "start", behavior:"auto"}));
     return () => window.cancelAnimationFrame(frame);
-  }, [isAuthenticated, initialProfileId, details.isError, details.data?.caller.id]);
+  }, [isAuthenticated, initialProfileId, adminView, directoryReady, details.isError, details.data?.caller.id]);
   const actionScope = details.isError ? null : manualActionScope(details.data, activeId);
   const actionCallerId = actionScope?.callerId;
   const manualActions = useGetAdminManualActions(
@@ -954,7 +956,7 @@ export default function AdminPanel({ initialProfileId = null, onProfileSelect, c
               </div>
             ) : (
               <>
-                <div id="caller-profile-detail" data-profile-id={data.caller.id} className={`${panel} scroll-mt-4 p-4 sm:p-5`}>
+                <div id={`caller-${data.caller.id}`} data-testid="caller-profile-detail" data-profile-id={data.caller.id} className={`${panel} scroll-mt-4 p-4 sm:p-5`}>
                   {callerSearch.trim() && <button type="button" className="scanny-btn mb-3 min-h-10" onClick={() => {
                     document.getElementById("caller-directory-search")?.scrollIntoView({block: "start", behavior:"auto"});
                     document.getElementById("caller-directory-query")?.focus({preventScroll:true});

@@ -55,7 +55,7 @@ export default function CallerDirectorySearch({ entries, query, setQuery, loadin
               // clicks and ordinary different-profile navigation alone.
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
                   window.location.hash !== `#caller-${caller.id}`) return;
-              const detail = document.getElementById("caller-profile-detail");
+              const detail = document.getElementById(`caller-${caller.id}`);
               if (detail?.dataset.profileId !== String(caller.id)) return;
               event.preventDefault();
               detail.scrollIntoView({ block: "start", behavior: "auto" });
