@@ -433,6 +433,8 @@ export const GetAdminCallersResponse = zod.object({
   "avgAthMultiplier": zod.number(),
   "bestAthMultiplier": zod.number(),
   "certification": zod.object({
+  "legacyReviewCount": zod.int().optional().describe('Older calls requiring evidence review; may overlap unverified calls.'),
+  "unverifiedCallsCount": zod.int().optional().describe('Unverified calls excluded from counted results.'),
   "totalCallsCount": zod.int(),
   "positiveCallsCount": zod.int(),
   "hitRatePct": zod.number(),
@@ -479,6 +481,8 @@ export const GetAdminRecommendationsResponse = zod.object({
   "avgAthMultiplier": zod.number(),
   "bestAthMultiplier": zod.number(),
   "certification": zod.object({
+  "legacyReviewCount": zod.int().optional().describe('Older calls requiring evidence review; may overlap unverified calls.'),
+  "unverifiedCallsCount": zod.int().optional().describe('Unverified calls excluded from counted results.'),
   "totalCallsCount": zod.int(),
   "positiveCallsCount": zod.int(),
   "hitRatePct": zod.number(),
@@ -537,6 +541,8 @@ export const GetAdminCallerPerformanceResponse = zod.object({
   "calls": zod.int(),
   "hits": zod.int(),
   "groups": zod.int(),
+  "legacyReviewCount": zod.int().optional().describe('Older calls requiring evidence review; may overlap unverified calls.'),
+  "unverifiedCallsCount": zod.int().optional().describe('Unverified calls excluded from counted results.'),
   "trades": zod.union([zod.object({
   "open": zod.int(),
   "pending": zod.int(),
@@ -691,7 +697,10 @@ export const GetAdminCallerDetailsResponse = zod.object({
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
 }),
+  "payoutWalletStatus": zod.enum(['missing', 'unverified', 'mismatch', 'verified', 'unavailable']).optional().describe('Same-platform verified ownership for the displayed request only; not payout eligibility or approval.'),
   "evaluation": zod.object({
+  "legacyReviewCount": zod.int().optional().describe('Older calls requiring evidence review; may overlap unverified calls.'),
+  "unverifiedCallsCount": zod.int().optional().describe('Unverified calls excluded from counted results.'),
   "totalCallsCount": zod.int(),
   "positiveCallsCount": zod.int(),
   "hitRatePct": zod.number(),
@@ -785,7 +794,10 @@ export const GetCallerDetailsResponse = zod.object({
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
 }),
+  "payoutWalletStatus": zod.enum(['missing', 'unverified', 'mismatch', 'verified', 'unavailable']).optional().describe('Same-platform verified ownership for the displayed request only; not payout eligibility or approval.'),
   "evaluation": zod.object({
+  "legacyReviewCount": zod.int().optional().describe('Older calls requiring evidence review; may overlap unverified calls.'),
+  "unverifiedCallsCount": zod.int().optional().describe('Unverified calls excluded from counted results.'),
   "totalCallsCount": zod.int(),
   "positiveCallsCount": zod.int(),
   "hitRatePct": zod.number(),

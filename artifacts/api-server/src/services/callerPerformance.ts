@@ -130,6 +130,7 @@ export function buildPerformance(callers: Caller[], standings: Map<number, Rewar
         status: resolveVerdict("certified", true, standing),
         points: standing?.state === "ledger" ? standing.points : null,
         calls: score.totalCallsCount, hits: score.positiveCallsCount,
+        legacyReviewCount: score.legacyReviewCount, unverifiedCallsCount: score.unverifiedCallsCount,
         trades: tradeTotals(history, trades),
       };
     }),

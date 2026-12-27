@@ -1,4 +1,5 @@
 import { peakText, topVerifiedCall, verifiedPeak } from "./callOutcomes";
+import { EvidenceReviewNotice } from "./CallerEvidence";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -554,7 +555,7 @@ export default function App() {
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
                   Only verified results count after the full 24 hours. A hit requires 1.5× the entry
-                  market cap. Scanner moves do not show realized profit.
+                  market cap. Older and unverified review counts can overlap. Scanner moves do not show realized profit.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -624,11 +625,7 @@ export default function App() {
                       </td>
                       <td className="scanny-num px-4 py-3 font-mono text-scanny-text">
                         {entry.totalCalls}
-                        {(entry.certification?.legacyReviewCount ?? 0) > 0 && (
-                          <div className="text-xs text-scanny-muted">
-                            {entry.certification.legacyReviewCount} older calls awaiting review
-                          </div>
-                        )}
+                        <EvidenceReviewNotice evaluation={entry.certification} compact scopeLabel="All-time review" />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">

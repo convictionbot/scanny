@@ -17,6 +17,7 @@ a:hover { text-decoration-thickness: 2px; }
   border-bottom: var(--guide-outline);
 }
 .doc-intro > div { padding-bottom: 28px; }
+.doc-intro:not(:has(> img)) { display: block; }
 .doc-intro img {
   align-self: end;
   width: clamp(136px, 17vw, 210px);

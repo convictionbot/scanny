@@ -18,5 +18,9 @@ export interface CallerPerformance {
   calls: number;
   hits: number;
   groups: number;
+  /** Older calls requiring evidence review; may overlap unverified calls. */
+  legacyReviewCount?: number;
+  /** Unverified calls excluded from counted results. */
+  unverifiedCallsCount?: number;
   trades: CallerTradeTotals | null;
 }

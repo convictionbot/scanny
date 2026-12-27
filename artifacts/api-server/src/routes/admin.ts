@@ -23,6 +23,7 @@ import {
 } from "@workspace/db/schema";
 import { loadCallerPerformance } from "../services/callerPerformance";
 import { getGroupCallerByProfileId } from "../services/callerGroupService";
+import { getCallerPayoutWalletStatus } from "../services/callerWalletEvidence";
 import {
   ADMIN_CHALLENGE_TTL_MS,
   clearAdminSessionCookie,
@@ -824,6 +825,7 @@ router.get(
 
     res.json({
       caller,
+      payoutWalletStatus: await getCallerPayoutWalletStatus(caller),
       evaluation: evaluateCallerCertification(calls, evaluatedAt),
       calls: safeCalls,
       scans,

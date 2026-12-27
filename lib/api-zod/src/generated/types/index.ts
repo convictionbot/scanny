@@ -11,6 +11,7 @@ export * from './adminCall';
 export * from './adminCaller';
 export * from './adminCallerCertificationStatus';
 export * from './adminCallerDetailsResponse';
+export * from './adminCallerDetailsResponsePayoutWalletStatus';
 export * from './adminCallerEntry';
 export * from './adminCallerEvaluation';
 export * from './adminCallerListResponse';
