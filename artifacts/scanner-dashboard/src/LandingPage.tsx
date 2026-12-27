@@ -6,7 +6,7 @@ import DocumentLinks from "./DocumentLinks";
 import "./lander.css";
 
 const DISCORD_URL =
-  "https://discord.com/oauth2/authorize?client_id=1585112363684864002";
+  "https://discord.com/oauth2/authorize?client_id=1585112363684864002&integration_type=0&scope=bot%20applications.commands&permissions=117760";
 const TELEGRAM_URL = "https://t.me/Scannydotbot?startgroup=true";
 const X_URL = "https://x.com/scannycash";
 const HIT = 1.5;
@@ -524,6 +524,10 @@ export default function LandingPage() {
             </div>
             <div className="step-actions">
               <InviteLinks place="top" />
+              <p className="note mt-4 max-w-md">
+                Missing the command menu? Try <strong>@Scanny help</strong> in Discord
+                or <strong>/help@Scannydotbot</strong> in a Telegram group.
+              </p>
             </div>
             <Arrow />
             <div className="step-image">

@@ -1,4 +1,5 @@
 import { checkCallPreview } from "./callSubmission";
+import { syncTelegramCommandMenu, telegramPrivateCommandNames } from "./telegramCommandMenu";
 import { logger } from "../lib/logger";
 import { recordOperationSignal } from "./operationsHealth";
 import { db } from "@workspace/db";
@@ -97,12 +98,14 @@ interface TelegramApiResponse<T> {
   ok: boolean;
   result: T;
   description?: string;
+  parameters?: { retry_after?: number };
 }
 
 class TelegramApiError extends Error {
   constructor(
     message: string,
     readonly statusCode: number,
+    readonly retryAfter?: number,
   ) {
     super(message);
   }
@@ -121,7 +124,8 @@ let telegramBotStatus: TelegramBotStatus = {
 };
 
 export function getTelegramBotStatus(): TelegramBotStatus {
-  return telegramBotStatus;
+  // A running retry loop is not a healthy connection.
+  return { ...telegramBotStatus, connected: telegramBotStatus.connected && !telegramBotStatus.lastError };
 }
 
 async function telegramApi<T>(
@@ -153,6 +157,7 @@ async function telegramApi<T>(
     throw new TelegramApiError(
       `Telegram API ${method} failed: ${payload.description ?? `HTTP ${response.status}`}`,
       response.status || 400,
+      payload.parameters?.retry_after,
     );
   }
   recordOperationSignal("telegram", true);
@@ -230,7 +235,10 @@ export function formatTelegramResult(result: {
     }
   }
   if (result.content) {
-    sections.unshift(discordMarkdownToTelegramHtml(result.content));
+    const content = result.command === "wallet"
+      ? result.content.replace("/wallet address:", "/wallet ")
+      : result.content;
+    sections.unshift(discordMarkdownToTelegramHtml(content));
   }
 
   const htmlText = sections.join("\n\n");
@@ -535,21 +543,45 @@ function getTelegramCommandContext(message: TelegramMessage) {
   };
 }
 
-/** Publish the / command menu Telegram shows when the user types "/". */
+function telegramRetryDelay(err: unknown, attempt: number): number | null {
+  if (err instanceof TelegramApiError) {
+    if (err.statusCode === 429) {
+      const seconds = err.retryAfter ?? 3;
+      return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 300 ? seconds * 1000 : null;
+    }
+    if (err.statusCode < 500) return null;
+  }
+  return 1000 * 2 ** attempt;
+}
+
+// Safe for idempotent menu operations only. Never rerun
+// an incoming command, submit a call or retry an ambiguous sendMessage.
+async function telegramSetup<T>(token: string, method: string, body?: Record<string, unknown>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await telegramApi<T>(token, method, body);
+    } catch (err) {
+      const delay = telegramRetryDelay(err, attempt);
+      if (attempt >= 2 || delay === null) throw err;
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+}
+
 async function registerTelegramCommandMenu(token: string): Promise<void> {
-  await telegramApi(token, "setMyCommands", {
-    commands: [
-      { command: "scan", description: "Scan a Solana token" },
-      { command: "pnl", description: "PnL card for a token or your last call" },
-      { command: "status", description: "Your caller status and hit rate" },
-      { command: "callstatus", description: "Your last 10 calls and monetization eligibility" },
-      { command: "wallet", description: "Set your payout wallet (private chat)" },
-      { command: "positions", description: "Show your linked wallet positions (private chat)" },
-      { command: "link", description: "Connect this group or channel to the Scanny dashboard" },
-      { command: "treasury", description: "Open the treasury on Solscan" },
-      { command: "help", description: "Every Scanny command" },
-    ],
-  });
+  try {
+    const result = await syncTelegramCommandMenu(
+      <T>(method: string, body?: Record<string, unknown>) => telegramSetup<T>(token, method, body),
+    );
+    if (result.failed.length || result.menuButton === "failed") {
+      logger.warn(result, "Telegram command menu verification incomplete");
+      recordOperationSignal("telegram", false, "Telegram command menu verification incomplete.");
+    } else {
+      logger.info(result, "Verified Telegram command menus");
+    }
+  } catch (err) {
+    logger.warn({ error: getSafeTelegramError(err, token) }, "Telegram command menu could not be registered");
+  }
 }
 
 export async function startTelegramBotIfConfigured(): Promise<void> {
@@ -564,6 +596,10 @@ export async function startTelegramBotIfConfigured(): Promise<void> {
     return;
   }
 
+  return connectTelegram(token, 0);
+}
+
+async function connectTelegram(token: string, attempt: number): Promise<void> {
   try {
     const me = await telegramApi<TelegramUser>(token, "getMe");
     telegramBotStatus = {
@@ -572,12 +608,8 @@ export async function startTelegramBotIfConfigured(): Promise<void> {
       lastError: null,
     };
     logger.info({ botTag: me.username }, "Telegram bot connected");
-    await registerTelegramCommandMenu(token).catch((err) =>
-      logger.warn(
-        { error: getSafeTelegramError(err, token) },
-        "Telegram command menu could not be registered",
-      ),
-    );
+    // A slow menu API must not prevent typed commands from reaching the bot.
+    void registerTelegramCommandMenu(token);
     void pollTelegramUpdates(token);
   } catch (err) {
     const message = getSafeTelegramError(err, token);
@@ -587,6 +619,13 @@ export async function startTelegramBotIfConfigured(): Promise<void> {
       lastError: "Telegram connection could not be established.",
     };
     recordOperationSignal("telegram", false, "Telegram connection could not be established.");
+    // Let the other workers start while Telegram enforces a retry delay.
+    const delay = telegramRetryDelay(err, attempt);
+    if (delay !== null && attempt < 2) {
+      logger.warn({ retryMs: delay }, "Retrying Telegram bot connection");
+      setTimeout(() => { void connectTelegram(token, attempt + 1); }, delay).unref();
+      return;
+    }
     logger.error({ error: message }, "Telegram bot failed to connect");
   }
 }
@@ -1059,9 +1098,18 @@ export async function deliverPrivateCallStatus(
 export async function handleTelegramDashboardCommand(token: string, update: Pick<TelegramUpdate, "message" | "channel_post">): Promise<boolean> {
   const message = update.message ?? update.channel_post;
   if (!message?.text) return false;
+  const target = /^\/\w+@(\w+)(?:\s|$)/.exec(message.text.trim())?.[1];
+  if (target && target.toLowerCase() !== telegramBotStatus.botTag?.toLowerCase()) return true;
   const code = parseTelegramPositionStartCode(message.text);
   const showPositions = isTelegramPositionsCommand(message.text);
   const communityCode = parseTelegramLinkCommand(message.text);
+  if (!communityCode && /^\/link(?:@\w+)?(?:\s|$)/i.test(message.text.trim()) && !message.from?.is_bot) {
+    await safeSendTelegramMessage(token, {
+      chat_id: message.chat.id,
+      text: "Open Communities → Connect Telegram in the Scanny dashboard. As a group admin, send /link CODE in the group using the one-time code.",
+    }, "Could not send Telegram linking instructions");
+    return true;
+  }
   if (!code && !showPositions && !communityCode) return false;
   const { chat, from } = message;
   const reply = (text: string) => safeSendTelegramMessage(token, { chat_id: chat.id, text }, "Could not send Telegram dashboard response");
@@ -1129,6 +1177,37 @@ export async function handleTelegramDashboardCommand(token: string, update: Pick
   return true;
 }
 
+// A private one-time keyboard keeps commands discoverable even with a
+// custom Web App menu button or an out-of-date Telegram client menu.
+async function showTelegramCommands(token: string, message: TelegramMessage): Promise<void> {
+  const names = telegramPrivateCommandNames().filter(name => !["start", "commands"].includes(name));
+  const keyboard = [];
+  for (let i = 0; i < names.length; i += 2) {
+    keyboard.push(names.slice(i, i + 2).map(name => ({ text: "/" + name })));
+  }
+  const payload = {
+    chat_id: message.chat.id,
+    text: formatTelegramResult({ command: "help" }),
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    ...(message.chat.type === "private" ? {
+      reply_markup: { keyboard, resize_keyboard: true, one_time_keyboard: true },
+    } : {}),
+  };
+  try {
+    await telegramApi(token, "sendMessage", payload);
+  } catch (err) {
+    if (!(err instanceof TelegramApiError) || err.statusCode !== 429) throw err;
+    const delay = telegramRetryDelay(err, 0);
+    if (delay === null) throw err;
+    // Retry only the rejected public help text, once. Don't hold up polling
+    // or retain link codes, wallet addresses or the original incoming update.
+    setTimeout(() => {
+      void safeSendTelegramMessage(token, payload, "Could not send delayed Telegram command list");
+    }, delay).unref();
+  }
+}
+
 async function pollTelegramUpdates(token: string): Promise<void> {
   let offset = 0;
 
@@ -1150,11 +1229,14 @@ async function pollTelegramUpdates(token: string): Promise<void> {
         return;
       }
       logger.warn({ error: message }, "Telegram update polling failed");
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      const backoff = err instanceof TelegramApiError && err.statusCode === 429
+        ? telegramRetryDelay(err, 0) ?? 300_000 : 3000;
+      await new Promise((resolve) => setTimeout(resolve, backoff));
       continue;
     }
 
     const receivedAt = new Date();
+    telegramBotStatus.lastError = null;
     for (const update of updates) {
       offset = update.update_id + 1;
       try {
@@ -1162,9 +1244,13 @@ async function pollTelegramUpdates(token: string): Promise<void> {
           await handleTelegramCallbackQuery(token, update.callback_query, receivedAt);
           continue;
         }
-        if (await handleTelegramDashboardCommand(token, update)) continue;
         const message = update.message ?? update.channel_post;
         if (!message?.text || message.from?.is_bot) continue;
+        if (await handleTelegramDashboardCommand(token, update)) continue;
+        if (/^\/(start|help|commands)(?:@\w+)?(?:\s|$)/i.test(message.text.trim())) {
+          await showTelegramCommands(token, message);
+          continue;
+        }
         if (update.channel_post) {
           // A channel is not a human principal. Only public scan/pnl/help work
           // here; do not synthesize a Telegram user for wallet or status DMs.

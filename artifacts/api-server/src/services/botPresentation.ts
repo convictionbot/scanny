@@ -122,6 +122,10 @@ export function buildHelpSections(discord = false): HelpSection[] {
         "`/status` — Check caller status; a hit requires a verified 1.5x market-cap peak within 24 hours",
         "`/callstatus` — See your last 10 calls, win rate and monetization eligibility",
         "`/wallet [address]` — Privately set or check your payout wallet",
+        ...(discord ? [] : [
+          "`/positions` — View your linked wallet in a private chat",
+          "`/link CODE` — Connect a group with a code from Dashboard → Communities",
+        ]),
       ],
     },
     {
@@ -130,7 +134,10 @@ export function buildHelpSections(discord = false): HelpSection[] {
     },
     {
       name: "Help",
-      lines: ["`/help` or `/commands` — Show this complete command list"],
+      lines: [
+        ...(discord ? [] : ["`/start` — Open the command list in a private chat"]),
+        "`/help` or `/commands` — Show this complete command list",
+      ],
     },
   ];
 }
