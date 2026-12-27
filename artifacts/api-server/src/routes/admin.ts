@@ -251,7 +251,7 @@ router.post(
 
 const oauthCookie = "__Host-scanny_oauth";
 
-router.get("/admin/auth/discord", adminAuthRateLimit, (req, res): void => {
+router.get("/admin/auth/discord", adminAuthRateLimit, async (req, res): Promise<void> => {
   const origin = getRequestOrigin(req);
   if (!origin || !isPublicDashboardOrigin(origin)) { res.status(403).end(); return; }
   if (!isDiscordOAuthConfigured()) {
@@ -260,7 +260,7 @@ router.get("/admin/auth/discord", adminAuthRateLimit, (req, res): void => {
   }
   if ((process.env["SESSION_SECRET"]?.length ?? 0) < 32) { res.status(503).end(); return; }
   const browserNonce = randomBytes(32).toString("base64url");
-  const state = createOAuthState(origin, browserNonce);
+  const state = await createOAuthState(origin, browserNonce);
   res.cookie(oauthCookie, browserNonce, {
     httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 600_000,
   });
@@ -281,7 +281,7 @@ router.get("/admin/auth/discord/callback", adminAuthRateLimit, async (req, res):
     return;
   }
   const browserNonce = getCookie(req, oauthCookie);
-  if (!state || !browserNonce || !verifyOAuthState(state, origin, browserNonce)) {
+  if (!state || !browserNonce || !await verifyOAuthState(state, origin, browserNonce)) {
     fail("bad_state");
     return;
   }

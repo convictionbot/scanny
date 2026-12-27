@@ -1,4 +1,4 @@
-import { createHmac, createSecretKey, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { hkdfSync, randomBytes, subtle } from "node:crypto";
 import { PUBLIC_DASHBOARD_ORIGIN } from "./adminWalletAuth";
 
 const DISCORD_API = "https://discord.com/api/v10";
@@ -31,32 +31,33 @@ const redirectUri = `${PUBLIC_DASHBOARD_ORIGIN}/api/admin/auth/discord/callback`
 
 // Derive a per-flow signing key. The browser holds only the random salt,
 // while the server secret stays private and the state travels via Discord.
-function signState(secret: string, browserNonce: string, body: string): string {
-  const signingKey = createSecretKey(hkdfSync("sha256", secret, browserNonce, "scanny:discord-oauth", 32));
-  return createHmac("sha256", signingKey).update(body).digest("base64url");
+function stateKey(secret: string, browserNonce: string, usage: "sign" | "verify") {
+  const raw = hkdfSync("sha256", secret, browserNonce, "scanny:discord-oauth", 32);
+  return subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 }
 
-export function createOAuthState(origin: string, browserNonce: string, now = Date.now()): string {
+export async function createOAuthState(origin: string, browserNonce: string, now = Date.now()): Promise<string> {
   const secret = process.env["SESSION_SECRET"];
   if (!secret || secret.length < 32) throw new Error("SESSION_SECRET is not configured");
   const body = Buffer.from(
     JSON.stringify({ n: randomBytes(16).toString("base64url"), o: origin, e: now + STATE_TTL_MS }),
   ).toString("base64url");
-  const sig = signState(secret, browserNonce, body);
-  return `${body}.${sig}`;
+  const key = await stateKey(secret, browserNonce, "sign");
+  const signature = await subtle.sign("HMAC", key, Buffer.from(body));
+  return `${body}.${Buffer.from(signature).toString("base64url")}`;
 }
 
-export function verifyOAuthState(state: string, origin: string, browserNonce: string, now = Date.now()): boolean {
+export async function verifyOAuthState(state: string, origin: string, browserNonce: string, now = Date.now()): Promise<boolean> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(browserNonce)) return false;
   const secret = process.env["SESSION_SECRET"];
   if (!secret || secret.length < 32) return false;
   const [body, sig, extra] = state.split(".");
-  if (!body || !sig || extra !== undefined) return false;
-  const expected = Buffer.from(signState(secret, browserNonce, body));
-  const provided = Buffer.from(sig);
-  if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
-    return false;
-  }
+  if (!body || !sig || sig.length !== 43 || extra !== undefined) return false;
+  const signature = Buffer.from(sig, "base64url");
+  // Reject alternate encodings accepted by the permissive base64url decoder.
+  if (signature.toString("base64url") !== sig) return false;
+  const key = await stateKey(secret, browserNonce, "verify");
+  if (!await subtle.verify("HMAC", key, signature, Buffer.from(body))) return false;
   try {
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
       o?: unknown;

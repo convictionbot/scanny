@@ -69,6 +69,8 @@ describe("public dashboard Discord sign-in", () => {
     expect(authorize.searchParams.get("redirect_uri")).toBe(origin + path + "/callback");
     const Cookie = start.headers.get("set-cookie")!.split(";")[0]!;
     const callback = base + path + "/callback?code=test&state=" + authorize.searchParams.get("state");
+    const tampered = await requestWithHost(callback + "x", { headers: { ...headers, Cookie } });
+    expect(tampered.headers.get("location")).toBe("/login?discord_error=bad_state");
     const mismatch = await requestWithHost(callback, { headers: { ...headers, Host: "legacy.test", Cookie } });
     expect(mismatch.status).toBe(400);
     expect(mismatch.headers.has("location")).toBe(false);
@@ -129,14 +131,21 @@ describe("public dashboard Discord sign-in", () => {
     vi.stubEnv("ADMIN_ALLOWED_ORIGINS", origin + ",https://legacy.test");
   });
 
-  it("binds signed state to the browser nonce, exact origin, payload and expiry", () => {
+  it("accepts in-flight state signed by the previous release", async () => {
+    // The previous createHmac implementation with the test secret and a fixed nonce.
+    const state = "eyJuIjoicHJldmlvdXMtc3RhdGUtZml4dHVyZSIsIm8iOiJodHRwczovL3NjYW5ueS5jYXNoIiwiZSI6NjAwMTAwfQ._2COK4JxFM7ntBR_YYxF08EpVXcV_RUnG1cbf-WKiU8";
+    expect(await verifyOAuthState(state, origin, "a".repeat(43), 100)).toBe(true);
+    expect(await verifyOAuthState(state.replace(/8$/, "9"), origin, "a".repeat(43), 100)).toBe(false);
+  });
+
+  it("binds signed state to the browser nonce, exact origin, payload and expiry", async () => {
     const nonce = randomBytes(32).toString("base64url");
-    const state = createOAuthState(origin, nonce, 100);
-    expect(verifyOAuthState(state, origin, nonce, 100)).toBe(true);
-    expect(verifyOAuthState(state, origin, randomBytes(32).toString("base64url"), 100)).toBe(false);
-    expect(verifyOAuthState(state, "https://legacy.test", nonce, 100)).toBe(false);
-    const changedBody = createOAuthState(origin, nonce, 101).split(".")[0];
-    expect(verifyOAuthState(`${changedBody}.${state.split(".")[1]}`, origin, nonce, 100)).toBe(false);
-    expect(verifyOAuthState(state, origin, nonce, 600_100)).toBe(false);
+    const state = await createOAuthState(origin, nonce, 100);
+    expect(await verifyOAuthState(state, origin, nonce, 100)).toBe(true);
+    expect(await verifyOAuthState(state, origin, randomBytes(32).toString("base64url"), 100)).toBe(false);
+    expect(await verifyOAuthState(state, "https://legacy.test", nonce, 100)).toBe(false);
+    const changedBody = (await createOAuthState(origin, nonce, 101)).split(".")[0];
+    expect(await verifyOAuthState(`${changedBody}.${state.split(".")[1]}`, origin, nonce, 100)).toBe(false);
+    expect(await verifyOAuthState(state, origin, nonce, 600_100)).toBe(false);
   });
 });
