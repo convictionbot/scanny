@@ -5,7 +5,7 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": "node lib/db/scripts/roles-release.mjs apply",
+    "preDeployCommand": ["node lib/db/scripts/roles-release.mjs apply"],
     "healthcheckPath": "/api/healthz",
     "healthcheckTimeout": 90
   }
