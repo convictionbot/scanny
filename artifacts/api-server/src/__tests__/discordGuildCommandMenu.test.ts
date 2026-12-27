@@ -59,19 +59,20 @@ describe("Discord guild-local command registry", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("reads first, creates only the nine missing standards, preserves existing callstatus, ticket and unrelated commands", async () => {
+  it("reads first, creates only the ten missing standards, preserves existing callstatus, ticket and unrelated commands", async () => {
     const localCall = callstatus();
     const rest = provider([localCall, ticket, unrelated, contextMenu]);
     const result = await syncDiscordGuildCommandMenu(rest, application, guildId, definitions, noPause);
     expect(rest.get.mock.calls).toEqual([[route], [route]]);
-    expect(rest.post).toHaveBeenCalledTimes(9);
+    expect(rest.post).toHaveBeenCalledTimes(10);
     expect(rest.patch).not.toHaveBeenCalled();
     expect(rest.put).not.toHaveBeenCalled();
     expect(rest.delete).not.toHaveBeenCalled();
     expect(result.verified).toEqual(names);
     expect(result.ids.get("callstatus")).toBe(localCall.id);
     expect(result.created.map(row => row.name)).not.toContain("callstatus");
-    expect(result.created).toHaveLength(9);
+    expect(result.created.map(row => row.name)).toContain("conditions");
+    expect(result.created).toHaveLength(10);
     expect(result.updated).toEqual([]);
     expect(rest.table).toEqual(expect.arrayContaining([localCall, ticket, unrelated, contextMenu]));
     expect(discordHelpMessage(result.ids)).toContain(`</callstatus:${localCall.id}>`);

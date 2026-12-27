@@ -119,6 +119,7 @@ export function buildHelpSections(discord = false): HelpSection[] {
       lines: [
         "📝 Add thesis on a call — Submit or update your coin thesis",
         "`/pnl [mint]` — Live coin PnL; mint lookups use the first caller's entry and attribution",
+        "`/conditions [solana]` — Cached chain market snapshot, with dated public metrics",
         "`/status` — Check caller status; a hit requires a verified 1.5x market-cap peak within 24 hours",
         "`/callstatus` — See your last 10 calls, win rate and monetization eligibility",
         "`/wallet [address]` — Privately set or check your payout wallet",

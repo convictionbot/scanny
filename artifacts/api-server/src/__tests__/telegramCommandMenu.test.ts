@@ -3,7 +3,7 @@ import { syncTelegramCommandMenu, telegramPrivateCommandNames } from "../service
 
 type Command = { command: string; description: string };
 const scopes = ["default", "all_private_chats", "all_group_chats"];
-const all = ["start", "help", "commands", "scan", "pnl", "status", "callstatus", "wallet", "positions", "link", "treasury"];
+const all = ["start", "help", "commands", "scan", "pnl", "conditions", "status", "callstatus", "wallet", "positions", "link", "treasury"];
 
 function provider() {
   const menus = new Map<string, Command[]>();
