@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { recordOperationSignal } from "./operationsHealth";
 
 /** Optional display-only evidence, separate from the trading-lite risk inputs. */
@@ -299,8 +299,12 @@ let holderCache: Cache<Pick<WebacyDisplayMetrics, "earlyBuyers" | "earlyHoldingP
 let historyCache: Cache<Pick<WebacyDisplayMetrics, "webacyRisk">> = new WeakMap();
 let cooldowns = new WeakMap<typeof fetch, Map<string, { until: number; error: string }>>();
 
+// This is an ephemeral cache partition, not a password verifier. A random
+// process-local HMAC key prevents an exposed cache identifier from becoming
+// an unkeyed, offline-verifiable fingerprint of a possibly weak credential.
+const cachePartitionSecret = randomBytes(32);
 function fingerprint(apiKey: string): string {
-  return createHash("sha256").update(apiKey).digest("hex");
+  return createHmac("sha256", cachePartitionSecret).update(apiKey).digest("hex");
 }
 
 function providerCooldown(fetchImpl: typeof fetch, credential: string) {

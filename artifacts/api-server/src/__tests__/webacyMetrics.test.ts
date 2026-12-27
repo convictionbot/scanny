@@ -552,4 +552,33 @@ describe("Webacy bot-scan details", () => {
     expect(omitted.evidence?.tokenHistory).not.toBeNull();
   });
 
+
+  it("keeps opaque credential partitions consistent for duplicate details, cooldowns and reset without exposing credentials", async () => {
+    const credentials = { first: "mock-cache-key-alpha", second: "mock-cache-key-beta" };
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const credential = new Headers(init?.headers).get("x-api-key");
+      const path = new URL(String(input)).pathname;
+      if (credential === credentials.second) return new Response(null, { status: 402 });
+      return Response.json(path.startsWith("/tokens/") ? history : path.startsWith("/holder-analysis/") ? holders : lite);
+    });
+    const [first, duplicate] = await Promise.all([
+      fetchWebacyScanMetrics(mint, credentials.first, fetchImpl, true),
+      fetchWebacyScanMetrics(mint, credentials.first, fetchImpl, true),
+    ]);
+    expect(first).toEqual(duplicate);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    const exhausted = await fetchWebacyScanMetrics(mint, credentials.second, fetchImpl, true);
+    expect(exhausted.metrics).toBeNull();
+    await fetchWebacyScanMetrics("another-mint", credentials.second, fetchImpl, true);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(await fetchWebacyScanMetrics(mint, credentials.first, fetchImpl, true)).toEqual(first);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    for (const value of Object.values(credentials)) {
+      expect(JSON.stringify([first, duplicate, exhausted])).not.toContain(value);
+    }
+    resetWebacyCacheForTests();
+    await fetchWebacyScanMetrics(mint, credentials.first, fetchImpl, true);
+    expect(fetchImpl).toHaveBeenCalledTimes(7);
+  });
+
 });
