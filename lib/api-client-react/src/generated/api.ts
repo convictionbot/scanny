@@ -39,12 +39,28 @@ import type {
   AdminRecommendationsResponse,
   AdminSessionResponse,
   AdminVerifyRequest,
+  AdminWalletAuthResult,
   CertifyCallerRequest,
+  CommunityFeaturesRequest,
+  CommunityPlatform,
+  CommunityTradingAnalytics,
+  CreateTelegramCommunityLinkCode200,
+  DashboardCommunities,
   ErrorResponse,
   GetAdminManualActionsParams,
+  GetCommunityTradingAnalyticsParams,
   HealthStatus,
   ManualPayoutCardInput,
-  ManualPayoutCardResponse
+  ManualPayoutCardResponse,
+  TelegramPositionLinkCodeResponse,
+  UnlinkTelegramCommunity200,
+  UpdateDashboardCommunityFeatures200,
+  UserPositionRefreshResponse,
+  UserPositionsResponse,
+  UserWalletLinkChallengeRequest,
+  UserWalletLinkChallengeResponse,
+  UserWalletLinkVerifyRequest,
+  UserWalletLinkVerifyResponse
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -214,7 +230,7 @@ export const getCreateAdminWalletChallengeUrl = () => {
 }
 
 /**
- * @summary Create a one-time admin wallet sign-in challenge
+ * @summary Create a one-time Solana wallet sign-in challenge
  */
 export const createAdminWalletChallenge = async (adminChallengeRequest: AdminChallengeRequest, options?: Parameters<typeof customFetch>[1]): Promise<AdminChallengeResponse> => {
 
@@ -265,7 +281,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateAdminWalletChallengeMutationError = ErrorType<ErrorResponse>
     export type CreateAdminWalletChallengeMutationVariables = {data: BodyType<AdminChallengeRequest>}
 
-    /** @summary Create a one-time admin wallet sign-in challenge */
+    /** @summary Create a one-time Solana wallet sign-in challenge */
 export const useCreateAdminWalletChallenge = <TError = ErrorType<ErrorResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdminWalletChallenge>>, TError,CreateAdminWalletChallengeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
@@ -286,11 +302,11 @@ export const getVerifyAdminWalletSignatureUrl = () => {
 }
 
 /**
- * @summary Verify a signed challenge and create an admin session
+ * @summary Verify a signed wallet challenge and create a viewer session
  */
-export const verifyAdminWalletSignature = async (adminVerifyRequest: AdminVerifyRequest, options?: Parameters<typeof customFetch>[1]): Promise<AdminSessionResponse> => {
+export const verifyAdminWalletSignature = async (adminVerifyRequest: AdminVerifyRequest, options?: Parameters<typeof customFetch>[1]): Promise<AdminWalletAuthResult> => {
 
-  return customFetch<AdminSessionResponse>(getVerifyAdminWalletSignatureUrl(),
+  return customFetch<AdminWalletAuthResult>(getVerifyAdminWalletSignatureUrl(),
   {
     ...options,
     method: 'POST',
@@ -337,7 +353,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type VerifyAdminWalletSignatureMutationError = ErrorType<ErrorResponse>
     export type VerifyAdminWalletSignatureMutationVariables = {data: BodyType<AdminVerifyRequest>}
 
-    /** @summary Verify a signed challenge and create an admin session */
+    /** @summary Verify a signed wallet challenge and create a viewer session */
 export const useVerifyAdminWalletSignature = <TError = ErrorType<ErrorResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyAdminWalletSignature>>, TError,VerifyAdminWalletSignatureMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
@@ -358,7 +374,7 @@ export const getGetAdminWalletSessionUrl = () => {
 }
 
 /**
- * @summary Check the current admin wallet session
+ * @summary Check the current dashboard session
  */
 export const getAdminWalletSession = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSessionResponse> => {
 
@@ -405,7 +421,7 @@ export type GetAdminWalletSessionQueryResult = NonNullable<Awaited<ReturnType<ty
 export type GetAdminWalletSessionQueryError = ErrorType<unknown>
 
 
-/** @summary Check the current admin wallet session */
+/** @summary Check the current dashboard session */
 export function useGetAdminWalletSession<TData = Awaited<ReturnType<typeof getAdminWalletSession>>, TError = ErrorType<unknown>>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminWalletSession>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -416,7 +432,7 @@ export function useGetAdminWalletSession<TData = Awaited<ReturnType<typeof getAd
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminWalletSession>>, TError> }
-/** @summary Check the current admin wallet session */
+/** @summary Check the current dashboard session */
 export function useGetAdminWalletSession<TData = Awaited<ReturnType<typeof getAdminWalletSession>>, TError = ErrorType<unknown>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminWalletSession>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -427,12 +443,12 @@ export function useGetAdminWalletSession<TData = Awaited<ReturnType<typeof getAd
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminWalletSession>>, TError> }
-/** @summary Check the current admin wallet session */
+/** @summary Check the current dashboard session */
 export function useGetAdminWalletSession<TData = Awaited<ReturnType<typeof getAdminWalletSession>>, TError = ErrorType<unknown>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminWalletSession>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminWalletSession>>, TError> }
-/** @summary Check the current admin wallet session */
+/** @summary Check the current dashboard session */
 export function useGetAdminWalletSession<TData = Awaited<ReturnType<typeof getAdminWalletSession>>, TError = ErrorType<unknown>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminWalletSession>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
@@ -460,11 +476,11 @@ export const getLogoutAdminWalletSessionUrl = () => {
 }
 
 /**
- * @summary End the current admin wallet session
+ * @summary End the current dashboard session
  */
-export const logoutAdminWalletSession = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSessionResponse> => {
+export const logoutAdminWalletSession = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminWalletAuthResult> => {
 
-  return customFetch<AdminSessionResponse>(getLogoutAdminWalletSessionUrl(),
+  return customFetch<AdminWalletAuthResult>(getLogoutAdminWalletSessionUrl(),
   {
     ...options,
     method: 'POST'
@@ -511,7 +527,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type LogoutAdminWalletSessionMutationError = ErrorType<unknown>
 
 
-    /** @summary End the current admin wallet session */
+    /** @summary End the current dashboard session */
 export const useLogoutAdminWalletSession = <TError = ErrorType<unknown>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logoutAdminWalletSession>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
@@ -522,6 +538,928 @@ export const useLogoutAdminWalletSession = <TError = ErrorType<unknown>,
       > => {
       return useMutation(getLogoutAdminWalletSessionMutationOptions(options), queryClient);
     }
+
+export const getGetDashboardCommunitiesUrl = () => {
+
+
+
+
+  return `/api/dashboard/communities`
+}
+
+/**
+ * @summary List manageable Discord servers and claimed Telegram communities
+ */
+export const getDashboardCommunities = async ( options?: Parameters<typeof customFetch>[1]): Promise<DashboardCommunities> => {
+
+  return customFetch<DashboardCommunities>(getGetDashboardCommunitiesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDashboardCommunitiesQueryKey = () => {
+    const queryKey = [
+    `/api/dashboard/communities`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getDashboardCommunities>>, ErrorType<void>>;
+    }
+
+
+export const getGetDashboardCommunitiesQueryOptions = <TData = Awaited<ReturnType<typeof getDashboardCommunities>>, TError = ErrorType<void>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDashboardCommunities>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDashboardCommunitiesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDashboardCommunities>>> = ({ signal }) => getDashboardCommunities({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDashboardCommunities>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDashboardCommunities>>, TError> }
+}
+
+export type GetDashboardCommunitiesQueryResult = NonNullable<Awaited<ReturnType<typeof getDashboardCommunities>>>
+export type GetDashboardCommunitiesQueryError = ErrorType<void>
+
+
+/** @summary List manageable Discord servers and claimed Telegram communities */
+export function useGetDashboardCommunities<TData = Awaited<ReturnType<typeof getDashboardCommunities>>, TError = ErrorType<void>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDashboardCommunities>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDashboardCommunities>>,
+          TError,
+          Awaited<ReturnType<typeof getDashboardCommunities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDashboardCommunities>>, TError> }
+/** @summary List manageable Discord servers and claimed Telegram communities */
+export function useGetDashboardCommunities<TData = Awaited<ReturnType<typeof getDashboardCommunities>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDashboardCommunities>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDashboardCommunities>>,
+          TError,
+          Awaited<ReturnType<typeof getDashboardCommunities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDashboardCommunities>>, TError> }
+/** @summary List manageable Discord servers and claimed Telegram communities */
+export function useGetDashboardCommunities<TData = Awaited<ReturnType<typeof getDashboardCommunities>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDashboardCommunities>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDashboardCommunities>>, TError> }
+/** @summary List manageable Discord servers and claimed Telegram communities */
+export function useGetDashboardCommunities<TData = Awaited<ReturnType<typeof getDashboardCommunities>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDashboardCommunities>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDashboardCommunities>>, TError> } {
+
+  const queryOptions = getGetDashboardCommunitiesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getDashboardCommunities>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateDashboardCommunityFeaturesUrl = (platform: CommunityPlatform,
+    communityId: string,) => {
+
+
+
+
+  return `/api/dashboard/communities/${platform}/${communityId}/features`
+}
+
+/**
+ * @summary Change feature flags for a community the session can manage
+ */
+export const updateDashboardCommunityFeatures = async (platform: CommunityPlatform,
+    communityId: string,
+    communityFeaturesRequest: CommunityFeaturesRequest, options?: Parameters<typeof customFetch>[1]): Promise<UpdateDashboardCommunityFeatures200> => {
+
+  return customFetch<UpdateDashboardCommunityFeatures200>(getUpdateDashboardCommunityFeaturesUrl(platform,communityId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(communityFeaturesRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateDashboardCommunityFeaturesMutationKey = () => ['updateDashboardCommunityFeatures'] as const;
+
+export const getUpdateDashboardCommunityFeaturesMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDashboardCommunityFeatures>>, TError,UpdateDashboardCommunityFeaturesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDashboardCommunityFeatures>>, TError,UpdateDashboardCommunityFeaturesMutationVariables, TContext> => {
+
+const mutationKey = getUpdateDashboardCommunityFeaturesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDashboardCommunityFeatures>>, UpdateDashboardCommunityFeaturesMutationVariables> = (props) => {
+          const {platform,communityId,data} = props ?? {};
+
+          return  updateDashboardCommunityFeatures(platform,communityId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDashboardCommunityFeaturesMutationResult = NonNullable<Awaited<ReturnType<typeof updateDashboardCommunityFeatures>>>
+    export type UpdateDashboardCommunityFeaturesMutationBody = BodyType<CommunityFeaturesRequest>
+    export type UpdateDashboardCommunityFeaturesMutationError = ErrorType<void>
+    export type UpdateDashboardCommunityFeaturesMutationVariables = {platform: CommunityPlatform;communityId: string;data: BodyType<CommunityFeaturesRequest>}
+
+    /** @summary Change feature flags for a community the session can manage */
+export const useUpdateDashboardCommunityFeatures = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDashboardCommunityFeatures>>, TError,UpdateDashboardCommunityFeaturesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDashboardCommunityFeatures>>,
+        TError,
+        UpdateDashboardCommunityFeaturesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateDashboardCommunityFeaturesMutationOptions(options), queryClient);
+    }
+
+export const getCreateTelegramCommunityLinkCodeUrl = () => {
+
+
+
+
+  return `/api/dashboard/telegram/link-code`
+}
+
+/**
+ * @summary Issue a one-time Telegram community claim command
+ */
+export const createTelegramCommunityLinkCode = async ( options?: Parameters<typeof customFetch>[1]): Promise<CreateTelegramCommunityLinkCode200> => {
+
+  return customFetch<CreateTelegramCommunityLinkCode200>(getCreateTelegramCommunityLinkCodeUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreateTelegramCommunityLinkCodeMutationKey = () => ['createTelegramCommunityLinkCode'] as const;
+
+export const getCreateTelegramCommunityLinkCodeMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTelegramCommunityLinkCode>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createTelegramCommunityLinkCode>>, TError,void, TContext> => {
+
+const mutationKey = getCreateTelegramCommunityLinkCodeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createTelegramCommunityLinkCode>>, void> = () => {
+
+
+          return  createTelegramCommunityLinkCode(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateTelegramCommunityLinkCodeMutationResult = NonNullable<Awaited<ReturnType<typeof createTelegramCommunityLinkCode>>>
+
+    export type CreateTelegramCommunityLinkCodeMutationError = ErrorType<void>
+
+
+    /** @summary Issue a one-time Telegram community claim command */
+export const useCreateTelegramCommunityLinkCode = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTelegramCommunityLinkCode>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createTelegramCommunityLinkCode>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getCreateTelegramCommunityLinkCodeMutationOptions(options), queryClient);
+    }
+
+export const getUnlinkTelegramCommunityUrl = (chatId: string,) => {
+
+
+
+
+  return `/api/dashboard/telegram/${chatId}`
+}
+
+/**
+ * @summary Unlink a manageable Telegram community
+ */
+export const unlinkTelegramCommunity = async (chatId: string, options?: Parameters<typeof customFetch>[1]): Promise<UnlinkTelegramCommunity200> => {
+
+  return customFetch<UnlinkTelegramCommunity200>(getUnlinkTelegramCommunityUrl(chatId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getUnlinkTelegramCommunityMutationKey = () => ['unlinkTelegramCommunity'] as const;
+
+export const getUnlinkTelegramCommunityMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlinkTelegramCommunity>>, TError,UnlinkTelegramCommunityMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof unlinkTelegramCommunity>>, TError,UnlinkTelegramCommunityMutationVariables, TContext> => {
+
+const mutationKey = getUnlinkTelegramCommunityMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unlinkTelegramCommunity>>, UnlinkTelegramCommunityMutationVariables> = (props) => {
+          const {chatId} = props ?? {};
+
+          return  unlinkTelegramCommunity(chatId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UnlinkTelegramCommunityMutationResult = NonNullable<Awaited<ReturnType<typeof unlinkTelegramCommunity>>>
+
+    export type UnlinkTelegramCommunityMutationError = ErrorType<void>
+    export type UnlinkTelegramCommunityMutationVariables = {chatId: string}
+
+    /** @summary Unlink a manageable Telegram community */
+export const useUnlinkTelegramCommunity = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlinkTelegramCommunity>>, TError,UnlinkTelegramCommunityMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof unlinkTelegramCommunity>>,
+        TError,
+        UnlinkTelegramCommunityMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUnlinkTelegramCommunityMutationOptions(options), queryClient);
+    }
+
+export const getGetCommunityTradingAnalyticsUrl = (params: GetCommunityTradingAnalyticsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/dashboard/trading?${stringifiedParams}` : `/api/dashboard/trading`
+}
+
+/**
+ * @summary Get call outcomes, not wallet trades, for one manageable community
+ */
+export const getCommunityTradingAnalytics = async (params: GetCommunityTradingAnalyticsParams, options?: Parameters<typeof customFetch>[1]): Promise<CommunityTradingAnalytics> => {
+
+  return customFetch<CommunityTradingAnalytics>(getGetCommunityTradingAnalyticsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetCommunityTradingAnalyticsQueryKey = (params?: GetCommunityTradingAnalyticsParams,) => {
+    const queryKey = [
+    `/api/dashboard/trading`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, ErrorType<void>>;
+    }
+
+
+export const getGetCommunityTradingAnalyticsQueryOptions = <TData = Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError = ErrorType<void>>(params: GetCommunityTradingAnalyticsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCommunityTradingAnalyticsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>> = ({ signal }) => getCommunityTradingAnalytics(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError> }
+}
+
+export type GetCommunityTradingAnalyticsQueryResult = NonNullable<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>>
+export type GetCommunityTradingAnalyticsQueryError = ErrorType<void>
+
+
+/** @summary Get call outcomes, not wallet trades, for one manageable community */
+export function useGetCommunityTradingAnalytics<TData = Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError = ErrorType<void>>(
+ params: GetCommunityTradingAnalyticsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCommunityTradingAnalytics>>,
+          TError,
+          Awaited<ReturnType<typeof getCommunityTradingAnalytics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError> }
+/** @summary Get call outcomes, not wallet trades, for one manageable community */
+export function useGetCommunityTradingAnalytics<TData = Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError = ErrorType<void>>(
+ params: GetCommunityTradingAnalyticsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCommunityTradingAnalytics>>,
+          TError,
+          Awaited<ReturnType<typeof getCommunityTradingAnalytics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError> }
+/** @summary Get call outcomes, not wallet trades, for one manageable community */
+export function useGetCommunityTradingAnalytics<TData = Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError = ErrorType<void>>(
+ params: GetCommunityTradingAnalyticsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError> }
+/** @summary Get call outcomes, not wallet trades, for one manageable community */
+export function useGetCommunityTradingAnalytics<TData = Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError = ErrorType<void>>(
+ params: GetCommunityTradingAnalyticsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError> } {
+
+  const queryOptions = getGetCommunityTradingAnalyticsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetUserPositionsUrl = () => {
+
+
+
+
+  return `/api/user/positions`
+}
+
+/**
+ * @summary Read private positions after both social identity and wallet ownership have been verified
+ */
+export const getUserPositions = async ( options?: Parameters<typeof customFetch>[1]): Promise<UserPositionsResponse> => {
+
+  return customFetch<UserPositionsResponse>(getGetUserPositionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetUserPositionsQueryKey = () => {
+    const queryKey = [
+    `/api/user/positions`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getUserPositions>>, ErrorType<ErrorResponse>>;
+    }
+
+
+export const getGetUserPositionsQueryOptions = <TData = Awaited<ReturnType<typeof getUserPositions>>, TError = ErrorType<ErrorResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserPositions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetUserPositionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserPositions>>> = ({ signal }) => getUserPositions({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUserPositions>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserPositions>>, TError> }
+}
+
+export type GetUserPositionsQueryResult = NonNullable<Awaited<ReturnType<typeof getUserPositions>>>
+export type GetUserPositionsQueryError = ErrorType<ErrorResponse>
+
+
+/** @summary Read private positions after both social identity and wallet ownership have been verified */
+export function useGetUserPositions<TData = Awaited<ReturnType<typeof getUserPositions>>, TError = ErrorType<ErrorResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserPositions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUserPositions>>,
+          TError,
+          Awaited<ReturnType<typeof getUserPositions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserPositions>>, TError> }
+/** @summary Read private positions after both social identity and wallet ownership have been verified */
+export function useGetUserPositions<TData = Awaited<ReturnType<typeof getUserPositions>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserPositions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUserPositions>>,
+          TError,
+          Awaited<ReturnType<typeof getUserPositions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserPositions>>, TError> }
+/** @summary Read private positions after both social identity and wallet ownership have been verified */
+export function useGetUserPositions<TData = Awaited<ReturnType<typeof getUserPositions>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserPositions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserPositions>>, TError> }
+/** @summary Read private positions after both social identity and wallet ownership have been verified */
+export function useGetUserPositions<TData = Awaited<ReturnType<typeof getUserPositions>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserPositions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserPositions>>, TError> } {
+
+  const queryOptions = getGetUserPositionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserPositions>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRefreshUserPositionsUrl = () => {
+
+
+
+
+  return `/api/user/positions/refresh`
+}
+
+/**
+ * @summary Refresh this user's read-only Solana position history
+ */
+export const refreshUserPositions = async ( options?: Parameters<typeof customFetch>[1]): Promise<UserPositionRefreshResponse> => {
+
+  return customFetch<UserPositionRefreshResponse>(getRefreshUserPositionsUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRefreshUserPositionsMutationKey = () => ['refreshUserPositions'] as const;
+
+export const getRefreshUserPositionsMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshUserPositions>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof refreshUserPositions>>, TError,void, TContext> => {
+
+const mutationKey = getRefreshUserPositionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refreshUserPositions>>, void> = () => {
+
+
+          return  refreshUserPositions(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefreshUserPositionsMutationResult = NonNullable<Awaited<ReturnType<typeof refreshUserPositions>>>
+
+    export type RefreshUserPositionsMutationError = ErrorType<ErrorResponse>
+
+
+    /** @summary Refresh this user's read-only Solana position history */
+export const useRefreshUserPositions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshUserPositions>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof refreshUserPositions>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getRefreshUserPositionsMutationOptions(options), queryClient);
+    }
+
+export const getCreateUserWalletLinkChallengeUrl = () => {
+
+
+
+
+  return `/api/user/positions/wallet-link/challenge`
+}
+
+/**
+ * @summary Create a wallet signature challenge for the signed-in Discord identity
+ */
+export const createUserWalletLinkChallenge = async (userWalletLinkChallengeRequest: UserWalletLinkChallengeRequest, options?: Parameters<typeof customFetch>[1]): Promise<UserWalletLinkChallengeResponse> => {
+
+  return customFetch<UserWalletLinkChallengeResponse>(getCreateUserWalletLinkChallengeUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(userWalletLinkChallengeRequest)
+  }
+);}
+
+
+
+
+
+export const getCreateUserWalletLinkChallengeMutationKey = () => ['createUserWalletLinkChallenge'] as const;
+
+export const getCreateUserWalletLinkChallengeMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createUserWalletLinkChallenge>>, TError,CreateUserWalletLinkChallengeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createUserWalletLinkChallenge>>, TError,CreateUserWalletLinkChallengeMutationVariables, TContext> => {
+
+const mutationKey = getCreateUserWalletLinkChallengeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createUserWalletLinkChallenge>>, CreateUserWalletLinkChallengeMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createUserWalletLinkChallenge(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateUserWalletLinkChallengeMutationResult = NonNullable<Awaited<ReturnType<typeof createUserWalletLinkChallenge>>>
+    export type CreateUserWalletLinkChallengeMutationBody = BodyType<UserWalletLinkChallengeRequest>
+    export type CreateUserWalletLinkChallengeMutationError = ErrorType<ErrorResponse>
+    export type CreateUserWalletLinkChallengeMutationVariables = {data: BodyType<UserWalletLinkChallengeRequest>}
+
+    /** @summary Create a wallet signature challenge for the signed-in Discord identity */
+export const useCreateUserWalletLinkChallenge = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createUserWalletLinkChallenge>>, TError,CreateUserWalletLinkChallengeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createUserWalletLinkChallenge>>,
+        TError,
+        CreateUserWalletLinkChallengeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateUserWalletLinkChallengeMutationOptions(options), queryClient);
+    }
+
+export const getVerifyUserWalletLinkUrl = () => {
+
+
+
+
+  return `/api/user/positions/wallet-link/verify`
+}
+
+/**
+ * @summary Verify wallet ownership and link it to the signed-in Discord identity
+ */
+export const verifyUserWalletLink = async (userWalletLinkVerifyRequest: UserWalletLinkVerifyRequest, options?: Parameters<typeof customFetch>[1]): Promise<UserWalletLinkVerifyResponse> => {
+
+  return customFetch<UserWalletLinkVerifyResponse>(getVerifyUserWalletLinkUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(userWalletLinkVerifyRequest)
+  }
+);}
+
+
+
+
+
+export const getVerifyUserWalletLinkMutationKey = () => ['verifyUserWalletLink'] as const;
+
+export const getVerifyUserWalletLinkMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyUserWalletLink>>, TError,VerifyUserWalletLinkMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof verifyUserWalletLink>>, TError,VerifyUserWalletLinkMutationVariables, TContext> => {
+
+const mutationKey = getVerifyUserWalletLinkMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyUserWalletLink>>, VerifyUserWalletLinkMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  verifyUserWalletLink(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyUserWalletLinkMutationResult = NonNullable<Awaited<ReturnType<typeof verifyUserWalletLink>>>
+    export type VerifyUserWalletLinkMutationBody = BodyType<UserWalletLinkVerifyRequest>
+    export type VerifyUserWalletLinkMutationError = ErrorType<ErrorResponse>
+    export type VerifyUserWalletLinkMutationVariables = {data: BodyType<UserWalletLinkVerifyRequest>}
+
+    /** @summary Verify wallet ownership and link it to the signed-in Discord identity */
+export const useVerifyUserWalletLink = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyUserWalletLink>>, TError,VerifyUserWalletLinkMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof verifyUserWalletLink>>,
+        TError,
+        VerifyUserWalletLinkMutationVariables,
+        TContext
+      > => {
+      return useMutation(getVerifyUserWalletLinkMutationOptions(options), queryClient);
+    }
+
+export const getCreateTelegramPositionLinkCodeUrl = () => {
+
+
+
+
+  return `/api/user/positions/telegram-link-code`
+}
+
+/**
+ * @summary Create a single-use private Telegram link for a signed or Discord-linked wallet
+ */
+export const createTelegramPositionLinkCode = async ( options?: Parameters<typeof customFetch>[1]): Promise<TelegramPositionLinkCodeResponse> => {
+
+  return customFetch<TelegramPositionLinkCodeResponse>(getCreateTelegramPositionLinkCodeUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreateTelegramPositionLinkCodeMutationKey = () => ['createTelegramPositionLinkCode'] as const;
+
+export const getCreateTelegramPositionLinkCodeMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTelegramPositionLinkCode>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createTelegramPositionLinkCode>>, TError,void, TContext> => {
+
+const mutationKey = getCreateTelegramPositionLinkCodeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createTelegramPositionLinkCode>>, void> = () => {
+
+
+          return  createTelegramPositionLinkCode(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateTelegramPositionLinkCodeMutationResult = NonNullable<Awaited<ReturnType<typeof createTelegramPositionLinkCode>>>
+
+    export type CreateTelegramPositionLinkCodeMutationError = ErrorType<ErrorResponse>
+
+
+    /** @summary Create a single-use private Telegram link for a signed or Discord-linked wallet */
+export const useCreateTelegramPositionLinkCode = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTelegramPositionLinkCode>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createTelegramPositionLinkCode>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getCreateTelegramPositionLinkCodeMutationOptions(options), queryClient);
+    }
+
+export const getGetAdminUserPositionsUrl = (walletAddress: string,) => {
+
+
+
+
+  return `/api/admin/user-positions/${walletAddress}`
+}
+
+/**
+ * @summary Read a linked user's positions for Discord-team support
+ */
+export const getAdminUserPositions = async (walletAddress: string, options?: Parameters<typeof customFetch>[1]): Promise<UserPositionsResponse> => {
+
+  return customFetch<UserPositionsResponse>(getGetAdminUserPositionsUrl(walletAddress),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminUserPositionsQueryKey = (walletAddress: string,) => {
+    const queryKey = [
+    `/api/admin/user-positions/${walletAddress}`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAdminUserPositions>>, ErrorType<ErrorResponse>>;
+    }
+
+
+export const getGetAdminUserPositionsQueryOptions = <TData = Awaited<ReturnType<typeof getAdminUserPositions>>, TError = ErrorType<ErrorResponse>>(walletAddress: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUserPositions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminUserPositionsQueryKey(walletAddress);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminUserPositions>>> = ({ signal }) => getAdminUserPositions(walletAddress, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: walletAddress !== null && walletAddress !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminUserPositions>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminUserPositions>>, TError> }
+}
+
+export type GetAdminUserPositionsQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminUserPositions>>>
+export type GetAdminUserPositionsQueryError = ErrorType<ErrorResponse>
+
+
+/** @summary Read a linked user's positions for Discord-team support */
+export function useGetAdminUserPositions<TData = Awaited<ReturnType<typeof getAdminUserPositions>>, TError = ErrorType<ErrorResponse>>(
+ walletAddress: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUserPositions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminUserPositions>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminUserPositions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminUserPositions>>, TError> }
+/** @summary Read a linked user's positions for Discord-team support */
+export function useGetAdminUserPositions<TData = Awaited<ReturnType<typeof getAdminUserPositions>>, TError = ErrorType<ErrorResponse>>(
+ walletAddress: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUserPositions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminUserPositions>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminUserPositions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminUserPositions>>, TError> }
+/** @summary Read a linked user's positions for Discord-team support */
+export function useGetAdminUserPositions<TData = Awaited<ReturnType<typeof getAdminUserPositions>>, TError = ErrorType<ErrorResponse>>(
+ walletAddress: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUserPositions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminUserPositions>>, TError> }
+/** @summary Read a linked user's positions for Discord-team support */
+export function useGetAdminUserPositions<TData = Awaited<ReturnType<typeof getAdminUserPositions>>, TError = ErrorType<ErrorResponse>>(
+ walletAddress: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUserPositions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminUserPositions>>, TError> } {
+
+  const queryOptions = getGetAdminUserPositionsQueryOptions(walletAddress,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAdminUserPositions>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetAdminCallersUrl = () => {
 

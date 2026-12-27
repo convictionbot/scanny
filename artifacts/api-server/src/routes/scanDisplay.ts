@@ -1,6 +1,7 @@
 import { Router, type IRouter, type RequestHandler } from "express";
 import { isScanFieldList } from "../../../../shared/scanDisplay.mjs";
 import {
+  canManageInstalledGuild,
   getAdminSessionFromLocals,
   requireAdminWallet,
   requireSameOrigin,
@@ -33,9 +34,8 @@ const handleDisplay = (resource: "settings" | "recent"): RequestHandler => async
       ? `discord:${session.discordUserId}`
       : `wallet:${session.walletAddress}`;
   } else {
-    const canManage = session.role === "team" ||
-      (session.role === "owner" && session.discordUserId && session.guildIds.includes(scope));
-    if (!canManage || !getInstalledGuilds().some((guild) => guild.id === scope)) {
+    const guild = getInstalledGuilds().find(item => item.id === scope);
+    if (!guild || !canManageInstalledGuild(session, guild)) {
       res.status(403).json({ error: "You cannot manage this server" });
       return;
     }
@@ -45,7 +45,7 @@ const handleDisplay = (resource: "settings" | "recent"): RequestHandler => async
     if (resource === "recent") {
       const source = scope !== "me" ? { guildId: scope }
         : session.discordUserId ? { discordUserId: session.discordUserId }
-        : session.role === "team" && session.walletAddress ? "team-guilds" : null;
+        : null;
       res.json({ scans: source ? await getRecentScanCards(source) : [] });
     } else if (req.method === "PUT") {
       if (!req.is("application/json") || !req.body || Object.keys(req.body).length !== 1 ||

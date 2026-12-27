@@ -205,7 +205,7 @@ export async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   return payload.result;
 }
 
-async function getSolPriceUsd(): Promise<number | null> {
+export async function getSolPriceUsd(): Promise<number | null> {
   if (cachedSolPrice && Date.now() - cachedSolPrice.fetchedAt < 60_000) {
     return cachedSolPrice.priceUsd;
   }
@@ -709,7 +709,7 @@ async function matchTradeContext(
   };
 }
 
-async function fetchNewSignaturesForWallet(
+export async function fetchNewSignaturesForWallet(
   walletAddress: string,
   lastSignature: string | null,
   backfillCompleted: boolean,

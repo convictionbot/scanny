@@ -38,10 +38,10 @@ describe("site-wide admin authorization", () => {
     vi.stubEnv("ADMIN_WALLET_ALLOWLIST", approvedWallet);
     const token = createAdminSessionToken(approvedWallet)!;
     const headers = { Cookie: `${ADMIN_SESSION_COOKIE}=${token}` };
-    expect((await fetch(base + "/calls", { headers })).status).toBe(200);
-    expect((await fetch(base + "/calls", { headers: { Cookie: `${ADMIN_SESSION_COOKIE}=${token}broken` } })).status).toBe(401);
+    expect((await fetch(base + "/dashboard/communities", { headers })).status).toBe(200);
+    expect((await fetch(base + "/dashboard/communities", { headers: { Cookie: `${ADMIN_SESSION_COOKIE}=${token}broken` } })).status).toBe(401);
     vi.stubEnv("ADMIN_WALLET_ALLOWLIST", "");
-    expect((await fetch(base + "/calls", { headers })).status).toBe(200);
+    expect((await fetch(base + "/dashboard/communities", { headers })).status).toBe(200);
   });
   it("rejects expired sessions", async () => {
     vi.stubEnv("SESSION_SECRET", "test-dashboard-guard-secret-at-least-32-characters");
@@ -58,6 +58,7 @@ describe("site-wide admin authorization", () => {
     for (const other of [path + "/extra", "/admin/trading/dataset", "/admin/operations"])
       expect((await fetch(base + other, { headers })).status).toBe(401);
     expect((await fetch(base + path, { method: "POST", headers })).status).toBe(401);
+    expect((await fetch(base + path, { method: "HEAD", headers })).status).toBe(401);
     expect((await fetch(base + path, { headers: {
       Authorization: "Bearer " + process.env["TRADING_DATASET_EXPORT_TOKEN"],
     } })).status).toBe(401);
@@ -80,6 +81,8 @@ describe("site-wide admin authorization", () => {
   });
   it.each([
     ["/healthz", "GET"],
+    ["/admin/auth/discord", "GET"],
+    ["/admin/auth/discord/callback", "GET"],
     ["/vault/meter", "GET"],
     ["/vault/meter", "HEAD"],
     ["/admin/auth/session", "GET"],

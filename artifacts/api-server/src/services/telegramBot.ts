@@ -3,6 +3,16 @@ import { recordOperationSignal } from "./operationsHealth";
 import { db } from "@workspace/db";
 import { callersTable, callsTable, tokenScansTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
+import { claimTelegramCommunityLink } from "./communityDashboard";
+import {
+  isTelegramPositionsCommand,
+  parseTelegramPositionStartCode,
+} from "./telegramPositionCommands";
+import {
+  claimTelegramPositionLink,
+  getUserPositionSnapshot,
+  getWalletForTelegramUser,
+} from "./userPositionMonitor";
 import {
   canDismissScan,
   deleteDismissedScanHistoryEntry,
@@ -60,7 +70,8 @@ interface TelegramMessage {
   text?: string;
   message_id?: number;
   from?: TelegramUser;
-  chat: { id: number; type: string };
+  sender_chat?: { id: number; title?: string; username?: string };
+  chat: { id: number; type: string; title?: string; username?: string };
 }
 
 interface TelegramCallbackQuery {
@@ -73,7 +84,12 @@ interface TelegramCallbackQuery {
 interface TelegramUpdate {
   update_id: number;
   message?: TelegramMessage;
+  channel_post?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
+}
+
+export function parseTelegramLinkCommand(text: string): string | null {
+  return /^\/link(?:@[a-z0-9_]+)?\s+([a-f0-9]{16})\s*$/i.exec(text.trim())?.[1]?.toUpperCase() ?? null;
 }
 
 interface TelegramApiResponse<T> {
@@ -499,20 +515,22 @@ export async function sendTelegramMonetizationAnnouncement(
 
 function getTelegramCommandContext(message: TelegramMessage) {
   const user = message.from;
-  const username = user?.username ?? `telegram_${user?.id ?? "unknown"}`;
-  const displayName = [user?.first_name, user?.last_name]
-    .filter(Boolean)
-    .join(" ");
+  const senderId = user?.id ?? message.sender_chat?.id ?? message.chat.id;
+  const username = user?.username ?? message.sender_chat?.username ?? message.chat.username ?? `telegram_${senderId}`;
+  const displayName = user
+    ? [user.first_name, user.last_name].filter(Boolean).join(" ")
+    : message.sender_chat?.title ?? message.chat.title ?? username;
   const chatId = String(message.chat.id);
   const isGroup =
     message.chat.type === "group" || message.chat.type === "supergroup";
+  const isCommunity = isGroup || message.chat.type === "channel";
 
   return {
-    discordUserId: `telegram:${user?.id ?? "unknown"}`,
+    discordUserId: `telegram:${senderId}`,
     username,
     displayName: displayName || username,
     channelId: `telegram:${chatId}`,
-    guildId: isGroup ? `telegram:${chatId}` : `telegram-private:${user?.id ?? chatId}`,
+    guildId: isCommunity ? `telegram:${chatId}` : `telegram-private:${senderId}`,
   };
 }
 
@@ -525,6 +543,8 @@ async function registerTelegramCommandMenu(token: string): Promise<void> {
       { command: "status", description: "Your caller status and hit rate" },
       { command: "callstatus", description: "Your last 10 calls and monetization eligibility" },
       { command: "wallet", description: "Set your payout wallet (private chat)" },
+      { command: "positions", description: "Show your linked wallet positions (private chat)" },
+      { command: "link", description: "Connect this group or channel to the Scanny dashboard" },
       { command: "treasury", description: "Open the treasury on Solscan" },
       { command: "help", description: "Every Scanny command" },
     ],
@@ -948,7 +968,7 @@ async function handleTelegramScanDismiss(
   const discordUserId = `telegram:${callback.from.id}`;
   const channelId = `telegram:${message.chat.id}`;
   const guildId =
-    message.chat.type === "group" || message.chat.type === "supergroup"
+    ["group", "supergroup", "channel"].includes(message.chat.type)
       ? `telegram:${message.chat.id}`
       : `telegram-private:${callback.from.id}`;
 
@@ -1062,7 +1082,7 @@ export async function deliverPrivateCallStatus(
   send: (payload: Record<string, unknown>) => Promise<unknown>,
 ): Promise<void> {
   const userId = message.from?.id;
-  if (userId && !message.from?.is_bot) {
+  if (userId && Number.isSafeInteger(userId) && userId > 0 && !message.sender_chat && !message.from?.is_bot) {
     try {
       await send({ chat_id: userId, text, parse_mode: "HTML", disable_web_page_preview: true });
       return;
@@ -1076,6 +1096,80 @@ export async function deliverPrivateCallStatus(
   });
 }
 
+/** Dispatch sensitive commands before public replies, thesis text, or wallet parsing. */
+export async function handleTelegramDashboardCommand(token: string, update: Pick<TelegramUpdate, "message" | "channel_post">): Promise<boolean> {
+  const message = update.message ?? update.channel_post;
+  if (!message?.text) return false;
+  const code = parseTelegramPositionStartCode(message.text);
+  const showPositions = isTelegramPositionsCommand(message.text);
+  const communityCode = parseTelegramLinkCommand(message.text);
+  if (!code && !showPositions && !communityCode) return false;
+  const { chat, from } = message;
+  const reply = (text: string) => safeSendTelegramMessage(token, { chat_id: chat.id, text }, "Could not send Telegram dashboard response");
+  try {
+    if (code || showPositions) {
+      if (!update.message || chat.type !== "private") {
+        if (showPositions) await reply("For privacy, use /positions in a private chat with Scanny.");
+        return true;
+      }
+      // Private Telegram DMs are between this bot and this exact user. Never
+      // treat a channel sender_chat or an anonymous group admin as a person.
+      if (!from || from.is_bot || message.sender_chat || from.id !== chat.id || from.id <= 0) return true;
+      if (code) {
+        const linked = await claimTelegramPositionLink({
+          code, telegramUserId: String(from.id), telegramUsername: from.username ?? null,
+        });
+        await reply(linked
+          ? "Telegram is linked to your Solana positions. Use /positions here to monitor them privately."
+          : "That position link is invalid or expired. Generate a fresh link from your Scanny dashboard.");
+      } else {
+        const walletAddress = await getWalletForTelegramUser(String(from.id));
+        if (!walletAddress) {
+          await reply("Link Telegram from the Positions panel in your Scanny dashboard first.");
+        } else {
+          const snapshot = await getUserPositionSnapshot(walletAddress);
+          const open = snapshot.positions.filter((item) => item.status === "open");
+          const lines = open.slice(0, 8).map((item) => {
+            const amount = item.remainingTokens.toLocaleString(undefined, { maximumFractionDigits: 4 });
+            const value = item.currentValueUsd === null ? "" : ` · $${item.currentValueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+            return `• ${item.mint.slice(0, 6)}…${item.mint.slice(-4)} · ${amount} tokens${value}`;
+          });
+          await reply([`Wallet ${walletAddress}`, `${open.length} open position${open.length === 1 ? "" : "s"}`,
+            ...(lines.length ? lines : ["No open positions found."]),
+            snapshot.lastSyncedAt ? `Last synced ${snapshot.lastSyncedAt}` : "Refresh from the dashboard to scan recent transactions.",
+          ].join("\n"));
+        }
+      }
+      return true;
+    }
+    if (!communityCode || from?.is_bot) return true;
+    if (chat.type === "channel") {
+      // Only a Bot API channel_post represents a post to the managed channel.
+      if (!update.channel_post || (message.sender_chat && message.sender_chat.id !== chat.id)) return true;
+    } else if (chat.type === "group" || chat.type === "supergroup") {
+      if (!update.message || !from || message.sender_chat) return true;
+      const member = await telegramApi<{ status: string }>(token, "getChatMember", { chat_id: chat.id, user_id: from.id });
+      if (member.status !== "administrator" && member.status !== "creator") {
+        await reply("Only a group admin can connect this chat to a Scanny dashboard.");
+        return true;
+      }
+    } else {
+      await reply("Use /link <code> in the group or channel you want to connect.");
+      return true;
+    }
+    const claimed = await claimTelegramCommunityLink({ code: communityCode, chatId: String(chat.id),
+      title: chat.title ?? (chat.username ? `@${chat.username}` : `Telegram ${chat.id}`), chatType: chat.type });
+    await reply(claimed.ok ? `Connected ${claimed.title} to the Scanny dashboard. Manage its features under Communities.`
+      : claimed.reason === "already_linked" ? "This Telegram community is already linked to another Scanny account."
+      : "That link code is invalid or expired. Generate a new one in the dashboard.");
+  } catch {
+    // Query errors may include bound link codes or user identifiers.
+    logger.warn("Telegram dashboard command failed");
+    await reply("Scanny could not complete that request. Please try again shortly.");
+  }
+  return true;
+}
+
 async function pollTelegramUpdates(token: string): Promise<void> {
   let offset = 0;
 
@@ -1085,7 +1179,7 @@ async function pollTelegramUpdates(token: string): Promise<void> {
       updates = await telegramApi<TelegramUpdate[]>(token, "getUpdates", {
         offset,
         timeout: 30,
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: ["message", "channel_post", "callback_query"],
       });
     } catch (err) {
       const message = getSafeTelegramError(err, token);
@@ -1108,10 +1202,19 @@ async function pollTelegramUpdates(token: string): Promise<void> {
           await handleTelegramCallbackQuery(token, update.callback_query);
           continue;
         }
-        const message = update.message;
-        if (!message?.text || !message.from || message.from.is_bot) continue;
+        if (await handleTelegramDashboardCommand(token, update)) continue;
+        const message = update.message ?? update.channel_post;
+        if (!message?.text || message.from?.is_bot) continue;
+        if (update.channel_post) {
+          // A channel is not a human principal. Only public scan/pnl/help work
+          // here; do not synthesize a Telegram user for wallet or status DMs.
+          const input = normalizeTelegramCommand(message.text.trim());
+          if (message.chat.type !== "channel" || !(input.startsWith("/")
+            ? /^\/(scan|pnl|help)(?:\s|$)/i.test(input)
+            : extractSolanaAddresses(input).length > 0)) continue;
+        } else if (!message.from) continue;
 
-        const pendingKey = pendingThesisKey(message.chat.id, message.from.id);
+        const pendingKey = pendingThesisKey(message.chat.id, message.from?.id ?? message.chat.id);
         const pendingThesis = pendingTelegramTheses.get(pendingKey);
         if (pendingThesis) {
           if (pendingThesis.expiresAt < Date.now()) {

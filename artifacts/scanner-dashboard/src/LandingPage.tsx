@@ -462,7 +462,7 @@ export default function LandingPage() {
 
           <div className="guide-controls">
             <a className="guide-pill" href="/rules.html" data-testid="link-rules-header">Rules</a>
-            <a className="guide-pill" href="/login">Dashboard</a>
+            <a className="guide-pill" href="/login" data-testid="link-dashboard">Dashboard · Soon</a>
             <a
               className="guide-icon-btn"
               href={X_URL}

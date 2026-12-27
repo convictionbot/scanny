@@ -1,0 +1,129 @@
+import { randomInt, randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { eq, inArray } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ADMIN_SESSION_COOKIE, createAdminSessionToken, type AdminSessionInput } from "../services/adminWalletAuth";
+
+const testUrl = process.env["SCANNY_TEST_DATABASE_URL"];
+const ownGuild = randomUUID(), otherGuild = randomUUID();
+const ownerId = randomUUID(), viewerId = randomUUID();
+const owner: AdminSessionInput = { discordUserId: ownerId, role: "owner", guildIds: [ownGuild], memberGuildIds: [ownGuild, otherGuild] };
+const viewer: AdminSessionInput = { discordUserId: viewerId, role: "viewer" };
+const team: AdminSessionInput = { discordUserId: "verified-staff", role: "team" };
+const localFetch = globalThis.fetch;
+vi.mock("../services/discordBot", () => ({ getInstalledGuilds: () => [
+  { id: ownGuild, ownerId, name: "Owned", iconUrl: null, memberCount: 3 },
+  { id: otherGuild, ownerId: "other", name: "Other", iconUrl: null, memberCount: 8 },
+] }));
+vi.mock("../services/telegramBot", () => ({ getTelegramBotStatus: () => ({
+  connected: false, botTag: "fixture", lastError: "private operator details",
+}) }));
+vi.mock("../services/discordOAuth", () => ({ isCurrentTeamMember: (id: string) => id === team.discordUserId }));
+
+// Never use a developer's ambient DATABASE_URL for an integration write.
+describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
+  let pg: typeof import("@workspace/db"), svc: typeof import("../services/communityDashboard");
+  let base: string, server: ReturnType<ReturnType<typeof express>["listen"]>;
+  const chatId = "-" + randomInt(1_000_000_000, 9_000_000_000);
+  const contestId = chatId + "1";
+  const callerId = randomUUID();
+  const principal = `discord:${ownerId}`;
+  const request = (path: string, session?: AdminSessionInput, method = "GET", body?: object, Origin?: string) =>
+    localFetch(base + "/api/dashboard" + path, { method, headers: {
+      ...(session && { Cookie: `${ADMIN_SESSION_COOKIE}=${createAdminSessionToken(session)}` }),
+      ...(method !== "GET" && { Origin: Origin ?? base }), "Content-Type": "application/json",
+    }, body: body && JSON.stringify(body) });
+  const claim = (code: string, id = chatId) => svc.claimTelegramCommunityLink({
+    code, chatId: id, chatType: "supergroup", title: "Claimed chat",
+  });
+  beforeAll(async () => {
+    const url = new URL(testUrl!);
+    if (!["postgres:", "postgresql:"].includes(url.protocol) || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+        !/^\/scanny(?:_[a-z0-9]+)*_ci$/.test(url.pathname) || url.search || url.hash) throw new Error("Expected a disposable local scanny*_ci database");
+    vi.stubEnv("DATABASE_URL", testUrl!); vi.stubEnv("SESSION_SECRET", "local community integration test secret");
+    vi.stubEnv("ADMIN_VAULT_ONLY", "false"); vi.stubEnv("ADMIN_DISCORD_TEAM_ORIGIN", ""); vi.stubEnv("ADMIN_ALLOWED_ORIGINS", "");
+    vi.stubGlobal("fetch", () => { throw new Error("Unexpected outbound request"); });
+    pg = await import("@workspace/db"); svc = await import("../services/communityDashboard");
+    const app = express(); app.use(express.json());
+    app.use("/api", (await import("../lib/dashboardAccessGuard")).dashboardAccessGuard, (await import("../routes/communityDashboard")).default);
+    server = app.listen(0, "127.0.0.1"); await new Promise<void>(resolve => server.once("listening", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => {
+    if (server) await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+    if (pg) {
+      await pg.db.delete(pg.callersTable).where(eq(pg.callersTable.discordUserId, callerId));
+      await pg.db.delete(pg.communityFeatureSettingsTable).where(inArray(pg.communityFeatureSettingsTable.communityId, [ownGuild, `telegram:${chatId}`]));
+      await pg.db.delete(pg.telegramCommunityLinksTable).where(inArray(pg.telegramCommunityLinksTable.chatId, [chatId, contestId]));
+      await pg.db.delete(pg.telegramCommunityLinkChallengesTable).where(inArray(pg.telegramCommunityLinkChallengesTable.ownerPrincipal,
+        [principal, `discord:${viewerId}`]));
+      await pg.pool.end();
+    }
+    vi.unstubAllGlobals(); vi.unstubAllEnvs();
+  });
+
+  it("isolates list, mutations and all analytics queries to managed guilds", async () => {
+    const [caller] = await pg.db.insert(pg.callersTable).values({ discordUserId: callerId, username: "fixture", displayName: "Fixture" }).returning();
+    await pg.db.insert(pg.callsTable).values([ownGuild, otherGuild].map(guildId => ({ guildId, callerId: caller!.id, mint: guildId,
+      name: "test", symbol: "T", entryPriceUsd: 1, entryMarketCapUsd: 1, currentPriceUsd: 1, currentMarketCapUsd: 1,
+      athPriceUsd: 2, athMarketCapUsd: 2, athMultiplier: 2 })));
+    expect((await request("/communities")).status).toBe(401);
+    const list = await request("/communities", owner);
+    expect(list.headers.get("cache-control")).toBe("private, no-store");
+    expect(await list.json()).toMatchObject({ communities: [{ communityId: ownGuild }], telegramBot: { connected: false, botTag: "fixture" } });
+    expect(await (await request("/communities", viewer)).json()).toMatchObject({ communities: [] });
+    const staff = await (await request("/communities", team)).json() as { communities: { id: string }[] };
+    expect(staff.communities.map(c => c.id)).toEqual(expect.arrayContaining([ownGuild, otherGuild]));
+    const features = (id: string) => `/communities/discord/${id}/features`;
+    const update = { features: { scan: false } };
+    expect((await request(features(otherGuild), owner, "PUT", update)).status).toBe(403);
+    expect((await request(features(ownGuild), viewer, "PUT", update)).status).toBe(403);
+    expect((await request(features(ownGuild), owner, "PUT", update, "https://sibling.test")).status).toBe(403);
+    expect((await request(features(ownGuild), owner, "PUT", { features: { unknown: true } })).status).toBe(400);
+    expect((await request(features(ownGuild), owner, "PUT", update)).status).toBe(200);
+    const analytics = (id: string) => `/trading?platform=discord&communityId=${id}&range=7d`;
+    expect((await request(analytics(otherGuild), owner)).status).toBe(403);
+    const data = await (await request(analytics(ownGuild), owner)).json();
+    expect(data).toMatchObject({ communityId: ownGuild, summary: { calls: 1, positiveCalls: 1 }, daily: [{ calls: 1 }], recent: [{ mint: ownGuild }] });
+    expect(JSON.stringify(data)).not.toContain(otherGuild);
+  });
+
+  it("claims a chat once, scopes reads and atomic updates to its dashboard principal, revokes on unlink", async () => {
+    const issued = await request("/telegram/link-code", owner, "POST", { ownerPrincipal: `discord:${viewerId}` });
+    const { code } = await issued.json() as { code: string };
+    expect(issued.status).toBe(200);
+    const attempts = await Promise.all([claim(code), claim(code)]);
+    expect(attempts.map(r => r.ok).sort()).toEqual([false, true]);
+    const expired = await svc.issueTelegramLinkCode(principal, Date.now() - 11 * 60_000);
+    expect(await claim(expired.code)).toEqual({ ok: false, reason: "invalid_or_expired" });
+    expect(await (await request("/communities", viewer)).json()).toMatchObject({ communities: [] });
+    const path = `/communities/telegram/${chatId}/features`;
+    const trading = `/trading?platform=telegram&communityId=${chatId}`;
+    expect((await request(trading, viewer)).status).toBe(403);
+    expect((await request(trading, owner)).status).toBe(200);
+    const denied = await request(path, viewer, "PUT", { features: { pnl: false }, ownerPrincipal: principal });
+    expect(denied.status).toBe(403);
+    const updates = await Promise.all(["scan", "pnl"].map(key => request(path, owner, "PUT", { features: { [key]: false } })));
+    expect(updates.map(r => r.status)).toEqual([200, 200]);
+    expect(await svc.getCommunityFeatures("telegram", `telegram:${chatId}`)).toMatchObject({ scan: false, pnl: false, autoScan: true });
+    expect((await request(`/telegram/${chatId}`, viewer, "DELETE")).status).toBe(403);
+    expect((await request(`/telegram/${chatId}`, owner, "DELETE")).status).toBe(200);
+    expect((await request(trading, owner)).status).toBe(403);
+    expect(await svc.getCommunityFeatures("telegram", `telegram:${chatId}`)).toMatchObject({ scan: true, pnl: true });
+  });
+
+  it("does not transfer ownership when two principals claim a new chat concurrently", async () => {
+    const principals = [principal, `discord:${viewerId}`];
+    // Exercise the speculative insert path on both unique indexes repeatedly.
+    for (let i = 0; i < 12; i++) {
+      const codes = await Promise.all(principals.map(p => svc.issueTelegramLinkCode(p)));
+      const results = await Promise.all(codes.map(({code}) => claim(code, contestId)));
+      expect(results.filter(r => r.ok)).toHaveLength(1);
+      expect(results.find(r => !r.ok)).toEqual({ ok: false, reason: "already_linked" });
+      const [row] = await pg.db.select().from(pg.telegramCommunityLinksTable).where(eq(pg.telegramCommunityLinksTable.chatId, contestId));
+      expect(row?.ownerPrincipal).toBe(principals[results.findIndex(r => r.ok)]);
+      await pg.db.delete(pg.telegramCommunityLinksTable).where(eq(pg.telegramCommunityLinksTable.chatId, contestId));
+    }
+  });
+});

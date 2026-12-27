@@ -278,6 +278,22 @@
   }
 }
 
+@layer utilities {
+  .scanny-select {
+    border: 1px solid var(--scanny-border);
+    border-radius: 10px;
+    background: var(--scanny-surface-muted);
+    color: var(--scanny-text);
+    padding: 0 12px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .scanny-select option {
+    background: var(--scanny-surface);
+    color: var(--scanny-text);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

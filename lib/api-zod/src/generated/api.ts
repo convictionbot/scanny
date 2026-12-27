@@ -18,7 +18,7 @@ export const HealthCheckResponse = zod.object({
 
 
 /**
- * @summary Create a one-time admin wallet sign-in challenge
+ * @summary Create a one-time Solana wallet sign-in challenge
  */
 export const CreateAdminWalletChallengeBody = zod.object({
   "walletAddress": zod.string()
@@ -32,7 +32,7 @@ export const CreateAdminWalletChallengeResponse = zod.object({
 
 
 /**
- * @summary Verify a signed challenge and create an admin session
+ * @summary Verify a signed wallet challenge and create a viewer session
  */
 export const verifyAdminWalletSignatureBodySignatureItemMin = 0;
 export const verifyAdminWalletSignatureBodySignatureItemMax = 255;
@@ -48,15 +48,12 @@ export const VerifyAdminWalletSignatureBody = zod.object({
 export const VerifyAdminWalletSignatureResponse = zod.object({
   "authenticated": zod.boolean(),
   "walletAddress": zod.string().nullable(),
-  "role": zod.union([zod.literal('team'),zod.literal('owner'),zod.literal('viewer'),zod.literal(null)]).nullable(),
-  "discordUserId": zod.string().nullable(),
-  "discordUsername": zod.string().nullable(),
-  "guildIds": zod.array(zod.string())
+  "role": zod.union([zod.literal('viewer'),zod.literal(null)]).nullable()
 })
 
 
 /**
- * @summary Check the current admin wallet session
+ * @summary Check the current dashboard session
  */
 export const GetAdminWalletSessionResponse = zod.object({
   "authenticated": zod.boolean(),
@@ -64,20 +61,323 @@ export const GetAdminWalletSessionResponse = zod.object({
   "role": zod.union([zod.literal('team'),zod.literal('owner'),zod.literal('viewer'),zod.literal(null)]).nullable(),
   "discordUserId": zod.string().nullable(),
   "discordUsername": zod.string().nullable(),
-  "guildIds": zod.array(zod.string())
+  "guildIds": zod.array(zod.string()),
+  "memberGuildIds": zod.array(zod.string())
 })
 
 
 /**
- * @summary End the current admin wallet session
+ * @summary End the current dashboard session
  */
 export const LogoutAdminWalletSessionResponse = zod.object({
   "authenticated": zod.boolean(),
   "walletAddress": zod.string().nullable(),
-  "role": zod.union([zod.literal('team'),zod.literal('owner'),zod.literal('viewer'),zod.literal(null)]).nullable(),
-  "discordUserId": zod.string().nullable(),
-  "discordUsername": zod.string().nullable(),
-  "guildIds": zod.array(zod.string())
+  "role": zod.union([zod.literal('viewer'),zod.literal(null)]).nullable()
+})
+
+
+/**
+ * @summary List manageable Discord servers and claimed Telegram communities
+ */
+export const GetDashboardCommunitiesResponse = zod.object({
+  "communities": zod.array(zod.object({
+  "id": zod.string(),
+  "communityId": zod.string(),
+  "platform": zod.enum(['discord', 'telegram']),
+  "name": zod.string(),
+  "iconUrl": zod.string().nullable(),
+  "memberCount": zod.int().nullable(),
+  "linked": zod.boolean(),
+  "chatType": zod.string().optional(),
+  "features": zod.object({
+  "scan": zod.boolean(),
+  "autoScan": zod.boolean(),
+  "pnl": zod.boolean(),
+  "callerStatus": zod.boolean()
+})
+})),
+  "canLinkTelegram": zod.boolean(),
+  "telegramBot": zod.object({
+  "connected": zod.boolean(),
+  "botTag": zod.string().nullable()
+})
+})
+
+
+/**
+ * @summary Change feature flags for a community the session can manage
+ */
+export const UpdateDashboardCommunityFeaturesParams = zod.object({
+  "platform": zod.enum(['discord', 'telegram']),
+  "communityId": zod.coerce.string()
+})
+
+export const UpdateDashboardCommunityFeaturesBody = zod.object({
+  "features": zod.object({
+  "scan": zod.boolean().optional(),
+  "autoScan": zod.boolean().optional(),
+  "pnl": zod.boolean().optional(),
+  "callerStatus": zod.boolean().optional()
+})
+})
+
+export const UpdateDashboardCommunityFeaturesResponse = zod.object({
+  "communityId": zod.string(),
+  "platform": zod.enum(['discord', 'telegram']),
+  "features": zod.object({
+  "scan": zod.boolean(),
+  "autoScan": zod.boolean(),
+  "pnl": zod.boolean(),
+  "callerStatus": zod.boolean()
+})
+})
+
+
+/**
+ * @summary Issue a one-time Telegram community claim command
+ */
+export const CreateTelegramCommunityLinkCodeResponse = zod.object({
+  "code": zod.string(),
+  "command": zod.string(),
+  "expiresAt": zod.coerce.date(),
+  "botTag": zod.string().nullable()
+})
+
+
+/**
+ * @summary Unlink a manageable Telegram community
+ */
+export const UnlinkTelegramCommunityParams = zod.object({
+  "chatId": zod.coerce.string()
+})
+
+export const UnlinkTelegramCommunityResponse = zod.object({
+  "ok": zod.boolean(),
+  "chatId": zod.string()
+})
+
+
+/**
+ * @summary Get call outcomes, not wallet trades, for one manageable community
+ */
+export const GetCommunityTradingAnalyticsQueryParams = zod.object({
+  "platform": zod.enum(['discord', 'telegram']),
+  "communityId": zod.coerce.string(),
+  "range": zod.enum(['7d', '30d', 'all']).optional()
+})
+
+export const GetCommunityTradingAnalyticsResponse = zod.object({
+  "communityId": zod.string(),
+  "range": zod.enum(['7d', '30d', 'all']),
+  "summary": zod.object({
+  "calls": zod.int(),
+  "positiveCalls": zod.int(),
+  "hitRatePct": zod.number(),
+  "averageAth": zod.number(),
+  "bestAth": zod.number(),
+  "averageReturnPct": zod.number()
+}),
+  "daily": zod.array(zod.object({
+  "day": zod.string(),
+  "calls": zod.int(),
+  "positiveCalls": zod.int()
+})),
+  "recent": zod.array(zod.object({
+  "id": zod.int(),
+  "mint": zod.string(),
+  "symbol": zod.string(),
+  "name": zod.string(),
+  "calledAt": zod.coerce.date(),
+  "entryMarketCapUsd": zod.number(),
+  "currentMarketCapUsd": zod.number(),
+  "athMultiplier": zod.number(),
+  "currentMultiplier": zod.number(),
+  "netReturnPct": zod.number(),
+  "callerName": zod.string().nullable(),
+  "callerUsername": zod.string().nullable()
+}))
+})
+
+
+/**
+ * @summary Read private positions after both social identity and wallet ownership have been verified
+ */
+export const GetUserPositionsResponse = zod.object({
+  "walletAddress": zod.string(),
+  "lastSyncedAt": zod.coerce.date().nullable(),
+  "positions": zod.array(zod.object({
+  "walletAddress": zod.string(),
+  "mint": zod.string(),
+  "status": zod.enum(['open', 'closed']),
+  "matchedCallId": zod.int().nullable(),
+  "matchedScanId": zod.int().nullable(),
+  "firstBuyAt": zod.coerce.date(),
+  "lastTradeAt": zod.coerce.date(),
+  "closedAt": zod.coerce.date().nullable(),
+  "holdDurationSec": zod.number().nullable(),
+  "entryLatencySec": zod.number().nullable(),
+  "slippageVsCallPct": zod.number().nullable(),
+  "numBuys": zod.int(),
+  "numSells": zod.int(),
+  "tokensBought": zod.number(),
+  "tokensSold": zod.number(),
+  "remainingTokens": zod.number(),
+  "totalBuyQuoteUsd": zod.number(),
+  "totalSellQuoteUsd": zod.number(),
+  "totalBuySol": zod.number(),
+  "totalSellSol": zod.number(),
+  "totalFeeLamports": zod.number(),
+  "avgEntryPriceUsd": zod.number().nullable(),
+  "avgExitPriceUsd": zod.number().nullable(),
+  "realizedPnlUsd": zod.number().nullable(),
+  "realizedPnlSol": zod.number().nullable(),
+  "realizedRoiPct": zod.number().nullable(),
+  "realizedMultiple": zod.number().nullable(),
+  "currentPriceUsd": zod.number().nullable(),
+  "currentValueUsd": zod.number().nullable(),
+  "unrealizedPnlUsd": zod.number().nullable(),
+  "liquidityUsd": zod.number().nullable(),
+  "dexPrograms": zod.array(zod.string())
+}))
+})
+
+
+/**
+ * @summary Refresh this user's read-only Solana position history
+ */
+export const RefreshUserPositionsResponse = zod.object({
+  "walletAddress": zod.string(),
+  "lastSyncedAt": zod.coerce.date().nullable(),
+  "positions": zod.array(zod.object({
+  "walletAddress": zod.string(),
+  "mint": zod.string(),
+  "status": zod.enum(['open', 'closed']),
+  "matchedCallId": zod.int().nullable(),
+  "matchedScanId": zod.int().nullable(),
+  "firstBuyAt": zod.coerce.date(),
+  "lastTradeAt": zod.coerce.date(),
+  "closedAt": zod.coerce.date().nullable(),
+  "holdDurationSec": zod.number().nullable(),
+  "entryLatencySec": zod.number().nullable(),
+  "slippageVsCallPct": zod.number().nullable(),
+  "numBuys": zod.int(),
+  "numSells": zod.int(),
+  "tokensBought": zod.number(),
+  "tokensSold": zod.number(),
+  "remainingTokens": zod.number(),
+  "totalBuyQuoteUsd": zod.number(),
+  "totalSellQuoteUsd": zod.number(),
+  "totalBuySol": zod.number(),
+  "totalSellSol": zod.number(),
+  "totalFeeLamports": zod.number(),
+  "avgEntryPriceUsd": zod.number().nullable(),
+  "avgExitPriceUsd": zod.number().nullable(),
+  "realizedPnlUsd": zod.number().nullable(),
+  "realizedPnlSol": zod.number().nullable(),
+  "realizedRoiPct": zod.number().nullable(),
+  "realizedMultiple": zod.number().nullable(),
+  "currentPriceUsd": zod.number().nullable(),
+  "currentValueUsd": zod.number().nullable(),
+  "unrealizedPnlUsd": zod.number().nullable(),
+  "liquidityUsd": zod.number().nullable(),
+  "dexPrograms": zod.array(zod.string())
+}))
+}).and(zod.object({
+  "recordedTrades": zod.int()
+}))
+
+
+/**
+ * @summary Create a wallet signature challenge for the signed-in Discord identity
+ */
+export const CreateUserWalletLinkChallengeBody = zod.object({
+  "walletAddress": zod.string()
+})
+
+export const CreateUserWalletLinkChallengeResponse = zod.object({
+  "nonce": zod.string(),
+  "message": zod.string(),
+  "expiresAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Verify wallet ownership and link it to the signed-in Discord identity
+ */
+export const verifyUserWalletLinkBodySignatureItemMin = 0;
+export const verifyUserWalletLinkBodySignatureItemMax = 255;
+
+export const verifyUserWalletLinkBodySignatureMin = 64;
+export const verifyUserWalletLinkBodySignatureMax = 64;
+
+
+
+export const VerifyUserWalletLinkBody = zod.object({
+  "walletAddress": zod.string(),
+  "nonce": zod.string(),
+  "signature": zod.array(zod.int().min(verifyUserWalletLinkBodySignatureItemMin).max(verifyUserWalletLinkBodySignatureItemMax)).min(verifyUserWalletLinkBodySignatureMin).max(verifyUserWalletLinkBodySignatureMax)
+})
+
+export const VerifyUserWalletLinkResponse = zod.object({
+  "linked": zod.boolean(),
+  "walletAddress": zod.string()
+})
+
+
+/**
+ * @summary Create a single-use private Telegram link for a signed or Discord-linked wallet
+ */
+export const CreateTelegramPositionLinkCodeResponse = zod.object({
+  "code": zod.string(),
+  "deepLink": zod.string().nullable(),
+  "expiresAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Read a linked user's positions for Discord-team support
+ */
+export const GetAdminUserPositionsParams = zod.object({
+  "walletAddress": zod.coerce.string()
+})
+
+export const GetAdminUserPositionsResponse = zod.object({
+  "walletAddress": zod.string(),
+  "lastSyncedAt": zod.coerce.date().nullable(),
+  "positions": zod.array(zod.object({
+  "walletAddress": zod.string(),
+  "mint": zod.string(),
+  "status": zod.enum(['open', 'closed']),
+  "matchedCallId": zod.int().nullable(),
+  "matchedScanId": zod.int().nullable(),
+  "firstBuyAt": zod.coerce.date(),
+  "lastTradeAt": zod.coerce.date(),
+  "closedAt": zod.coerce.date().nullable(),
+  "holdDurationSec": zod.number().nullable(),
+  "entryLatencySec": zod.number().nullable(),
+  "slippageVsCallPct": zod.number().nullable(),
+  "numBuys": zod.int(),
+  "numSells": zod.int(),
+  "tokensBought": zod.number(),
+  "tokensSold": zod.number(),
+  "remainingTokens": zod.number(),
+  "totalBuyQuoteUsd": zod.number(),
+  "totalSellQuoteUsd": zod.number(),
+  "totalBuySol": zod.number(),
+  "totalSellSol": zod.number(),
+  "totalFeeLamports": zod.number(),
+  "avgEntryPriceUsd": zod.number().nullable(),
+  "avgExitPriceUsd": zod.number().nullable(),
+  "realizedPnlUsd": zod.number().nullable(),
+  "realizedPnlSol": zod.number().nullable(),
+  "realizedRoiPct": zod.number().nullable(),
+  "realizedMultiple": zod.number().nullable(),
+  "currentPriceUsd": zod.number().nullable(),
+  "currentValueUsd": zod.number().nullable(),
+  "unrealizedPnlUsd": zod.number().nullable(),
+  "liquidityUsd": zod.number().nullable(),
+  "dexPrograms": zod.array(zod.string())
+}))
 })
 
 

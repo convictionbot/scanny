@@ -12,7 +12,7 @@ const app = express();
 app.use("/api", dashboardAccessGuard, adminRouter);
 let server: ReturnType<typeof app.listen>;
 let base: string;
-const headers = { Host: "dashboard.test", "X-Forwarded-Proto": "https" };
+const headers = { Host: "scanny.cash", "X-Forwarded-Host": "proxy-alias.test", "X-Forwarded-Proto": "https" };
 const auth = "/api/admin/auth/discord";
 const stats = "/api/admin/caller-performance";
 let user = "invited";
@@ -21,7 +21,7 @@ let allowed = true;
 beforeAll(async () => {
   vi.stubEnv("SESSION_SECRET", "fixture".repeat(6));
   vi.stubEnv("ADMIN_VAULT_ONLY", "true");
-  vi.stubEnv("ADMIN_DISCORD_TEAM_ORIGIN", "https://dashboard.test");
+  vi.stubEnv("ADMIN_ALLOWED_ORIGINS", "https://scanny.cash");
   vi.stubEnv("DISCORD_CLIENT_ID", "app");
   vi.stubEnv("DISCORD_CLIENT_SECRET", "fixture");
   vi.stubEnv("DISCORD_BOT_TOKEN", "fixture");
@@ -29,6 +29,7 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "fixture" });
     if (url.endsWith("/users/@me")) return Response.json({ id: user, username: "example" });
+    if (url.endsWith("/users/@me/guilds")) return Response.json([]);
     if (url.endsWith("/applications/@me")) return Response.json({ id: "app", team: { members: [
       { membership_state: 1, user: { id: "invited" } },
       ...(allowed ? [{ membership_state: 2, user: { id: "accepted" } }] : []),
@@ -58,8 +59,8 @@ it("requires a team session before reading caller data", async () => {
 it("binds OAuth to the initiating browser, accepts only current dev team members and rechecks access", async () => {
   const start = await requestWithHost(base + auth, { headers });
   const redirect = new URL(start.headers.get("location")!);
-  expect(redirect.searchParams.get("scope")).toBe("identify");
-  expect(redirect.searchParams.get("redirect_uri")).toBe("https://dashboard.test" + auth + "/callback");
+  expect(redirect.searchParams.get("scope")).toBe("identify guilds");
+  expect(redirect.searchParams.get("redirect_uri")).toBe("https://scanny.cash" + auth + "/callback");
   const url = base + auth + "/callback?code=example&state=" + redirect.searchParams.get("state");
   const cookieHeader = start.headers.get("set-cookie")!;
   const Cookie = cookieHeader.split(";")[0]!;
@@ -75,8 +76,14 @@ it("binds OAuth to the initiating browser, accepts only current dev team members
   expect(mismatch.headers.get("location")).toContain("bad_state");
   expect(mismatch.headers.get("set-cookie")).toContain("__Host-scanny_oauth=;");
   expect(fetch).not.toHaveBeenCalled();
+  const wrongHost = await requestWithHost(url, { headers: { ...headers, Host: "other.test", Cookie } });
+  expect(wrongHost.status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
   const callback = () => requestWithHost(url, { headers: { ...headers, Cookie } });
-  expect((await callback()).headers.get("location")).toContain("team_required");
+  const invited = await callback();
+  expect(invited.headers.get("location")).toContain("discord_signed_in=viewer");
+  const viewer = invited.headers.get("set-cookie")!.match(/scanny_admin_session=[^;,]+/)![0]!;
+  expect((await requestWithHost(base + stats, {headers: {...headers, Cookie: viewer}})).status).toBe(403);
   user = "accepted";
   const success = await callback();
   expect(success.headers.get("location")).toContain("discord_signed_in=team");

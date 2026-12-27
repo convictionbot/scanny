@@ -70,7 +70,7 @@ export default function LoginPage({
             Scanny dashboard
           </h1>
           <p className="login-subtitle">
-            Sign in with the Discord account on Scanny’s developer team.
+            Sign in with Discord or a Solana wallet. Link your wallet and social account in Positions to see your swaps. Server owners can manage their communities; only the Scanny Discord team has admin access.
           </p>
 
           {(error || sessionError) && (
@@ -91,7 +91,7 @@ export default function LoginPage({
               data-testid="button-site-wallet-login"
             >
               <Wallet size={20} aria-hidden="true" />
-              {busy ? "Verifying wallet…" : "Use vault wallet instead"}
+              {busy ? "Verifying wallet…" : "Continue with Solana wallet"}
             </button>
           </div>
         </main>

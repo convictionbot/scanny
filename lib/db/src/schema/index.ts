@@ -658,6 +658,179 @@ export const callPeakObservationsTable = pgTable(
   }),
 );
 
+/** Social identities deliberately map to a single wallet each; multiple
+ * verified identities may point to the same wallet when the user links them. */
+export const userWalletLinksTable = pgTable(
+  "user_wallet_links",
+  {
+    id: serial("id").primaryKey(),
+    provider: text("provider").notNull(), // wallet | discord | telegram
+    providerUserId: text("provider_user_id").notNull(),
+    providerUsername: text("provider_username"),
+    walletAddress: text("wallet_address").notNull(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    providerCheck: check(
+      "user_wallet_links_provider_check",
+      sql`${table.provider} in ('wallet', 'discord', 'telegram')`,
+    ),
+    providerUserUnique: uniqueIndex("user_wallet_links_provider_user_unique").on(
+      table.provider,
+      table.providerUserId,
+    ),
+    walletIndex: index("user_wallet_links_wallet_idx").on(table.walletAddress),
+  }),
+);
+
+export const userWalletLinkChallengesTable = pgTable(
+  "user_wallet_link_challenges",
+  {
+    nonce: text("nonce").primaryKey(),
+    walletAddress: text("wallet_address").notNull(),
+    discordUserId: text("discord_user_id").notNull(),
+    discordUsername: text("discord_username"),
+    message: text("message").notNull(),
+    origin: text("origin").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    activePrincipal: uniqueIndex("user_wallet_link_challenges_active_principal").on(table.discordUserId).where(sql`${table.consumedAt} is null`),
+    principalExpiryIndex: index("user_wallet_link_challenges_principal_expiry_idx").on(
+      table.discordUserId,
+      table.expiresAt,
+    ),
+  }),
+);
+
+export const telegramPositionLinkChallengesTable = pgTable(
+  "telegram_position_link_challenges",
+  {
+    codeHash: text("code_hash").primaryKey(),
+    walletAddress: text("wallet_address").notNull(),
+    createdByPrincipal: text("created_by_principal").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    telegramUserId: text("telegram_user_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    activePrincipal: uniqueIndex("telegram_position_link_challenges_active_principal").on(table.createdByPrincipal).where(sql`${table.consumedAt} is null`),
+    expiryIndex: index("telegram_position_link_challenges_expiry_idx").on(
+      table.expiresAt,
+    ),
+  }),
+);
+
+/** User position history is kept separate from Scanny's operator watchlist. */
+export const userWalletTradesTable = pgTable(
+  "user_wallet_trades",
+  {
+    id: serial("id").primaryKey(),
+    walletAddress: text("wallet_address").notNull(),
+    transactionSignature: text("transaction_signature").notNull(),
+    slot: bigint("slot", { mode: "number" }),
+    blockTime: timestamp("block_time").notNull(),
+    side: text("side").notNull(),
+    mint: text("mint").notNull(),
+    tokenAmount: doublePrecision("token_amount").notNull(),
+    quoteAsset: text("quote_asset").notNull(),
+    quoteAmount: doublePrecision("quote_amount").notNull(),
+    quoteUsd: doublePrecision("quote_usd"),
+    effectivePriceUsd: doublePrecision("effective_price_usd"),
+    feeLamports: bigint("fee_lamports", { mode: "number" })
+      .notNull()
+      .default(0),
+    dexPrograms: jsonb("dex_programs").$type<string[]>().notNull().default([]),
+    rawDeltas: jsonb("raw_deltas").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => ({
+    sideValid: check(
+      "user_wallet_trades_side_check",
+      sql`${table.side} in ('buy', 'sell')`,
+    ),
+    walletTxMintSideUnique: uniqueIndex(
+      "user_wallet_trades_wallet_tx_mint_side_unique",
+    ).on(table.walletAddress, table.transactionSignature, table.mint, table.side),
+    walletBlockTimeIndex: index("user_wallet_trades_wallet_block_time_idx").on(
+      table.walletAddress,
+      table.blockTime,
+    ),
+  }),
+);
+
+export const userWalletWatcherStateTable = pgTable(
+  "user_wallet_watcher_state",
+  {
+    walletAddress: text("wallet_address").primaryKey(),
+    lastSignature: text("last_signature"),
+    backfillCompleted: boolean("backfill_completed").notNull().default(false),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+);
+
+export const communityFeatureSettingsTable = pgTable(
+  "community_feature_settings",
+  {
+    id: serial("id").primaryKey(),
+    platform: text("platform").notNull(), // discord | telegram
+    communityId: text("community_id").notNull(),
+    features: jsonb("features")
+      .$type<{ scan: boolean; autoScan: boolean; pnl: boolean; callerStatus: boolean }>()
+      .notNull()
+      .default({ pnl: true, scan: true, autoScan: true, callerStatus: true }),
+    updatedBy: text("updated_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    communityUnique: uniqueIndex("community_feature_settings_platform_id_unique").on(
+      table.platform,
+      table.communityId,
+    ),
+  }),
+);
+
+export const telegramCommunityLinksTable = pgTable(
+  "telegram_community_links",
+  {
+    chatId: text("chat_id").primaryKey(),
+    communityId: text("community_id").notNull().unique(),
+    title: text("title").notNull(),
+    chatType: text("chat_type").notNull(),
+    ownerPrincipal: text("owner_principal").notNull(),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
+export const telegramCommunityLinkChallengesTable = pgTable(
+  "telegram_community_link_challenges",
+  {
+    codeHash: text("code_hash").primaryKey(),
+    ownerPrincipal: text("owner_principal").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
+export type CommunityFeatureSettings = typeof communityFeatureSettingsTable.$inferSelect;
+export type TelegramCommunityLink = typeof telegramCommunityLinksTable.$inferSelect;
+export type TelegramCommunityLinkChallenge =
+  typeof telegramCommunityLinkChallengesTable.$inferSelect;
+
 export type Caller = typeof callersTable.$inferSelect;
 export type CallerGroupProfile = typeof callerGroupProfilesTable.$inferSelect;
 export type TokenScan = typeof tokenScansTable.$inferSelect;

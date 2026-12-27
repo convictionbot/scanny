@@ -8,6 +8,7 @@ import {
   handleTelegramCallbackQuery,
   isGroupPayoutWalletCommand,
   normalizeTelegramCommand,
+  parseTelegramLinkCommand,
   routePrivateTelegramWalletReply,
 } from "../services/telegramBot";
 import {
@@ -423,6 +424,19 @@ describe("Telegram command normalization", () => {
         .toBe(`${command} ${contract}`);
     },
   );
+});
+
+describe("Telegram community claim command", () => {
+  it("accepts a dashboard code with an optional bot mention and normalizes case", () => {
+    expect(parseTelegramLinkCommand("/link aabbccddeeff0011")).toBe("AABBCCDDEEFF0011");
+    expect(parseTelegramLinkCommand("/link@scanny_bot AABBCCDDEEFF0011")).toBe("AABBCCDDEEFF0011");
+  });
+
+  it("rejects malformed or extra-argument claim commands", () => {
+    expect(parseTelegramLinkCommand("/link short")).toBeNull();
+    expect(parseTelegramLinkCommand("/link AABBCCDDEEFF0011 extra")).toBeNull();
+    expect(parseTelegramLinkCommand("/scan AABBCCDDEEFF0011")).toBeNull();
+  });
 });
 
 describe("private call status delivery", () => {

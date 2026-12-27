@@ -42,7 +42,7 @@ import {
 
 const router: IRouter = Router();
 
-/** Headless dataset pulls use a separate env-only bearer token; browser admins retain wallet sessions. */
+/** Headless dataset pulls use a separate env-only bearer token; browser admins require Discord team sessions. */
 const requireDatasetAccess: RequestHandler = (req, res, next) => {
   if (hasTradingDatasetBearer(req)) { next(); return; }
   requireAdminRole("team")(req, res, next);

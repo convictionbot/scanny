@@ -5,6 +5,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import { cardDomainGuard } from "./lib/cardDomainGuard";
 import { mountStaticDashboard } from "./staticDashboard";
+import { getRequestOrigin, isAllowedDashboardOrigin, PUBLIC_DASHBOARD_ORIGIN } from "./services/adminWalletAuth";
 
 const app: Express = express();
 app.disable("x-powered-by");
@@ -43,12 +44,7 @@ app.use(
 );
 app.use(cors({ origin(origin, callback) {
   if (!origin) { callback(null, false); return; }
-  const allowed = (process.env["ADMIN_ALLOWED_ORIGINS"] ?? "").split(",").map((value) => value.trim());
-  if (allowed.includes(origin) || (process.env["NODE_ENV"] !== "production" &&
-      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
-    callback(null, origin); return;
-  }
-  callback(null, false);
+  callback(null, isAllowedDashboardOrigin(origin) ? origin : false);
 } }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -57,6 +53,12 @@ app.use("/api", router);
 
 // Dashboard static is mounted after /api. cardDomainGuard above still
 // 404s dashboard HTML and assets on scannycards.fun.
+app.use((req, res, next) => {
+  if (process.env["NODE_ENV"] === "production" && getRequestOrigin(req) !== PUBLIC_DASHBOARD_ORIGIN) {
+    res.status(404).set("Cache-Control", "no-store").end(); return;
+  }
+  next();
+});
 mountStaticDashboard(app);
 
 export default app;

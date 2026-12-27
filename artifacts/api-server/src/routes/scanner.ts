@@ -41,7 +41,7 @@ import { recordOperationSignal } from "../services/operationsHealth";
 
 const router: IRouter = Router();
 
-router.get("/overview", async (_req, res, next) => {
+router.get("/overview", requireAdminRole("team"), async (_req, res, next) => {
   try {
     const [leaderboard, recentCalls] = await Promise.all([
       getFullLeaderboard({ timeframe: "all" }),
@@ -73,7 +73,7 @@ router.get("/overview", async (_req, res, next) => {
   }
 });
 
-router.get("/scanner/scans", async (_req, res, next) => {
+router.get("/scanner/scans", requireAdminRole("team"), async (_req, res, next) => {
   try {
     const scans = await db
       .select()
@@ -86,7 +86,7 @@ router.get("/scanner/scans", async (_req, res, next) => {
   }
 });
 
-router.get("/callers/leaderboard", async (req, res, next) => {
+router.get("/callers/leaderboard", requireAdminRole("team"), async (req, res, next) => {
   try {
     const timeframe =
       req.query["timeframe"] === "7d" ||
@@ -291,7 +291,7 @@ router.post(
   },
 );
 
-router.get("/calls", async (_req, res, next) => {
+router.get("/calls", requireAdminRole("team"), async (_req, res, next) => {
   try {
     const [calls, callers, profiles] = await Promise.all([
       db.select().from(callsTable).orderBy(desc(callsTable.calledAt)).limit(50),
