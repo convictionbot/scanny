@@ -796,6 +796,15 @@ export type GetCommunityTradingAnalyticsParams = {
   range?: CommunityAnalyticsRange;
 };
 
+export type GetUserWalletIdentity200 = {
+  /** @nullable */
+  discordUserId: string | null;
+  /** @nullable */
+  telegramUserId: string | null;
+  /** @nullable */
+  walletAddress: string | null;
+};
+
 export type GetAdminManualActionsParams = {
   /** @minimum 1 */
   callerId?: number;

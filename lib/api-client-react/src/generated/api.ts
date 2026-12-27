@@ -52,6 +52,7 @@ import type {
   ErrorResponse,
   GetAdminManualActionsParams,
   GetCommunityTradingAnalyticsParams,
+  GetUserWalletIdentity200,
   HealthStatus,
   ManualPayoutCardInput,
   ManualPayoutCardResponse,
@@ -1283,6 +1284,108 @@ export function useGetCommunityTradingAnalytics<TData = Awaited<ReturnType<typeo
   const queryOptions = getGetCommunityTradingAnalyticsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCommunityTradingAnalytics>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetUserWalletIdentityUrl = () => {
+
+
+
+
+  return `/api/user/positions/identity`
+}
+
+/**
+ * @summary Read only the signed-in account and its wallet without fetching trades or quotes
+ */
+export const getUserWalletIdentity = async ( options?: Parameters<typeof customFetch>[1]): Promise<GetUserWalletIdentity200> => {
+
+  return customFetch<GetUserWalletIdentity200>(getGetUserWalletIdentityUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetUserWalletIdentityQueryKey = () => {
+    const queryKey = [
+    `/api/user/positions/identity`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getUserWalletIdentity>>, ErrorType<void>>;
+    }
+
+
+export const getGetUserWalletIdentityQueryOptions = <TData = Awaited<ReturnType<typeof getUserWalletIdentity>>, TError = ErrorType<void>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserWalletIdentity>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetUserWalletIdentityQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserWalletIdentity>>> = ({ signal }) => getUserWalletIdentity({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUserWalletIdentity>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserWalletIdentity>>, TError> }
+}
+
+export type GetUserWalletIdentityQueryResult = NonNullable<Awaited<ReturnType<typeof getUserWalletIdentity>>>
+export type GetUserWalletIdentityQueryError = ErrorType<void>
+
+
+/** @summary Read only the signed-in account and its wallet without fetching trades or quotes */
+export function useGetUserWalletIdentity<TData = Awaited<ReturnType<typeof getUserWalletIdentity>>, TError = ErrorType<void>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserWalletIdentity>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUserWalletIdentity>>,
+          TError,
+          Awaited<ReturnType<typeof getUserWalletIdentity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserWalletIdentity>>, TError> }
+/** @summary Read only the signed-in account and its wallet without fetching trades or quotes */
+export function useGetUserWalletIdentity<TData = Awaited<ReturnType<typeof getUserWalletIdentity>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserWalletIdentity>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUserWalletIdentity>>,
+          TError,
+          Awaited<ReturnType<typeof getUserWalletIdentity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserWalletIdentity>>, TError> }
+/** @summary Read only the signed-in account and its wallet without fetching trades or quotes */
+export function useGetUserWalletIdentity<TData = Awaited<ReturnType<typeof getUserWalletIdentity>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserWalletIdentity>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserWalletIdentity>>, TError> }
+/** @summary Read only the signed-in account and its wallet without fetching trades or quotes */
+export function useGetUserWalletIdentity<TData = Awaited<ReturnType<typeof getUserWalletIdentity>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserWalletIdentity>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserWalletIdentity>>, TError> } {
+
+  const queryOptions = getGetUserWalletIdentityQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserWalletIdentity>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }

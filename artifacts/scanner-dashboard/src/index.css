@@ -242,13 +242,15 @@
   min-width: 0;
   font-size: .85rem;
 }
-.workspace-account span {
-  max-width: 32ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.workspace-identity {
+  min-width: 0;
+  max-width: 36ch;
+  overflow-wrap: anywhere;
   color: var(--scanny-text-muted);
+  line-height: 1.45;
 }
+.workspace-identity bdi { font-weight: 600; color: var(--scanny-text); }
+.workspace-identity > div + div { margin-top: 3px; }
 .workspace-account .guide-pill { flex-shrink: 0; }
 .workspace-nav {
   display: flex;
@@ -369,7 +371,7 @@
 }
 @media (max-width: 860px) {
   .workspace-account { flex-basis: 100%; }
-  .workspace-account span { max-width: none; }
+  .workspace-identity { max-width: none; }
   .workspace-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .workspace-nav .guide-pill { padding: 6px 4px; font-size: .8rem; gap: 5px; }
 }

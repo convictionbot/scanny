@@ -54,3 +54,17 @@ export const signedOutSession: AdminSessionResponse = {
   guildIds: [],
   memberGuildIds: [],
 };
+
+// Linked identity responses may race a session change in another tab.
+// Only an explicit null from this account means the wallet is unlinked.
+export function ownWallet(
+  session: Identity,
+  linked?: Pick<Identity, "discordUserId" | "telegramUserId" | "walletAddress">,
+) {
+  if (!session.authenticated) return undefined;
+  if (isWalletViewer(session)) return session.walletAddress;
+  if (!linked || (!workspaceAccess(session).discord && !isTelegramViewer(session)) ||
+      linked.discordUserId !== session.discordUserId || linked.telegramUserId !== session.telegramUserId)
+    return undefined;
+  return linked.walletAddress;
+}

@@ -265,6 +265,16 @@ export const GetCommunityTradingAnalyticsResponse = zod.object({
 
 
 /**
+ * @summary Read only the signed-in account and its wallet without fetching trades or quotes
+ */
+export const GetUserWalletIdentityResponse = zod.object({
+  "discordUserId": zod.string().nullable(),
+  "telegramUserId": zod.string().nullable(),
+  "walletAddress": zod.string().nullable()
+})
+
+
+/**
  * @summary Read private positions after both social identity and wallet ownership have been verified
  */
 export const GetUserPositionsResponse = zod.object({

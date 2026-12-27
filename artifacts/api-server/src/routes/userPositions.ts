@@ -50,6 +50,26 @@ function isSignatureBytes(value: unknown): value is number[] {
   );
 }
 
+// Header identity only. A signed address identifies the wallet even before
+// social linking. Position history continues to require both proofs below.
+router.get("/user/positions/identity", requireAdminWallet, async (_req, res, next): Promise<void> => {
+  try {
+    res.setHeader("Cache-Control", "private, no-store");
+    const session = getAdminSessionFromLocals(res);
+    if (!session) {
+      res.status(401).json({ error: "Sign in to view your wallet." });
+      return;
+    }
+    res.json({
+      discordUserId: session.discordUserId ?? null,
+      telegramUserId: session.telegramUserId ?? null,
+      walletAddress: session.walletAddress ?? await getWalletForSession(session),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/user/positions", requireAdminWallet, async (_req, res, next): Promise<void> => {
   try {
     const session = getAdminSessionFromLocals(res);

@@ -1,3 +1,4 @@
+import WorkspaceIdentity from "./WorkspaceIdentity";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -246,9 +247,7 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
             <ThemeToggle theme={theme} onToggleTheme={onToggleTheme} />
           </div>
           <div className="workspace-account">
-            <span data-testid="text-site-session-role">
-              {session.data?.discordUserId ? `Discord · ${session.data.discordUsername ?? "Discord user"} · ${ROLE_LABEL[role] ?? role}` : session.data?.telegramUserId ? `Telegram · ${session.data.telegramUsername ? "@" + session.data.telegramUsername : "Telegram user"} · ${ROLE_LABEL[role] ?? role}` : `Wallet verified · ${ROLE_LABEL[role] ?? role}`}
-            </span>
+            {session.data && <WorkspaceIdentity key={identity} session={session.data} role={ROLE_LABEL[role] ?? role} />}
             <button type="button" onClick={() => void signOut()} className="guide-pill">
               <LogOut aria-hidden="true" /> Sign out
             </button>

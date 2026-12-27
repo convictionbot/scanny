@@ -318,6 +318,30 @@ paths:
         "400": { description: Missing or invalid community }
         "401": { description: Session required }
         "403": { description: Not permitted }
+  /user/positions/identity:
+    get:
+      operationId: getUserWalletIdentity
+      tags: [positions]
+      summary: Read only the signed-in account and its wallet without fetching trades or quotes
+      security:
+        - adminCookie: []
+      responses:
+        "200":
+          description: Current session identity with a signed or socially linked address
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [discordUserId, telegramUserId, walletAddress]
+                properties:
+                  discordUserId:
+                    type: [string, "null"]
+                  telegramUserId:
+                    type: [string, "null"]
+                  walletAddress:
+                    type: [string, "null"]
+        "401":
+          description: Signed-in session required
   /user/positions:
     get:
       operationId: getUserPositions

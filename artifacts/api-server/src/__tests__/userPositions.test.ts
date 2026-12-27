@@ -77,6 +77,25 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.unstubAllEnvs();
   });
 
+  it("shows only the signed account wallet without requiring a position snapshot", async () => {
+    const address = wallet().address;
+    const owner = { discordUserId: randomUUID(), role: "viewer" as const };
+    const other = { discordUserId: randomUUID(), role: "viewer" as const };
+    const path = "/api/user/positions/identity";
+    expect((await request(path)).status).toBe(401);
+    expect(await (await request(path, { walletAddress: address })).json()).toEqual({
+      walletAddress: address, discordUserId: null, telegramUserId: null,
+    });
+    expect((await request("/api/user/positions", { walletAddress: address })).status).toBe(409);
+    await pg.db.insert(pg.userWalletLinksTable).values({ provider: "discord", providerUserId: owner.discordUserId, walletAddress: address });
+    const response = await request(path, owner);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ walletAddress: address, discordUserId: owner.discordUserId, telegramUserId: null });
+    expect(await (await request(path + "?walletAddress=" + address, other)).json()).toEqual({
+      walletAddress: null, discordUserId: other.discordUserId, telegramUserId: null,
+    });
+  });
+
   it("binds a signature to one Discord principal, wallet, origin and unexpired single-use nonce", async () => {
     const key = wallet();
     const owner = { discordUserId: randomUUID(), role: "owner" as const };
