@@ -50,8 +50,7 @@ jobs:
   deploy:
     name: Deploy to Railway (production)
     needs: ci
-    # Railway follows main directly. Keep the CLI deploy for manual recovery only.
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
     concurrency:
@@ -64,13 +63,34 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Deploy api service
+      - name: Check current main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+          if [[ "$latest" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping superseded commit $GITHUB_SHA"
+          fi
+
+      - name: Sync api service to the tested commit
+        if: steps.head.outputs.current == 'true'
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
-          if [ -z "$RAILWAY_TOKEN" ]; then
-            echo "::warning::RAILWAY_TOKEN environment secret is not configured — skipping Railway deploy. Add it to the 'production' environment via: gh secret set RAILWAY_TOKEN --env production --repo scanny-cash/scanny"
+          set -euo pipefail
+          : "${RAILWAY_TOKEN:?Missing production Railway token}"
+          npm install -g @railway/cli@5.91.2
+          target=(--service api --environment production)
+          # A native Railway deployment may already own this push.
+          latest=$(railway deployment list "${target[@]}" --limit 1 --json)
+          if jq -e --arg sha "$GITHUB_SHA" '
+            .[0] | (.meta.commitHash == $sha or .meta.message == ("main@" + $sha))
+            and (.status | IN("WAITING","QUEUED","INITIALIZING","BUILDING","DEPLOYING","SUCCESS"))
+          ' <<< "$latest" >/dev/null; then
+            echo "Railway already picked up $GITHUB_SHA"
             exit 0
           fi
-          npm install -g @railway/cli@5.91.2
-          railway up -c --service api --environment production
+          railway up --ci "${target[@]}" --message "main@$GITHUB_SHA"
