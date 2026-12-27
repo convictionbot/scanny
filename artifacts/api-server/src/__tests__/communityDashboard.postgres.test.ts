@@ -10,6 +10,7 @@ const ownGuild = randomUUID(), otherGuild = randomUUID();
 const ownerId = randomUUID(), viewerId = randomUUID();
 const owner: AdminSessionInput = { discordUserId: ownerId, role: "owner", guildIds: [ownGuild], memberGuildIds: [ownGuild, otherGuild] };
 const viewer: AdminSessionInput = { discordUserId: viewerId, role: "viewer" };
+const walletViewer = { walletAddress: "11111111111111111111111111111111" };
 const team: AdminSessionInput = { discordUserId: "verified-staff", role: "team" };
 const localFetch = globalThis.fetch;
 vi.mock("../services/discordBot", () => ({ getInstalledGuilds: () => [
@@ -57,7 +58,7 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
       await pg.db.delete(pg.communityFeatureSettingsTable).where(inArray(pg.communityFeatureSettingsTable.communityId, [ownGuild, `telegram:${chatId}`]));
       await pg.db.delete(pg.telegramCommunityLinksTable).where(inArray(pg.telegramCommunityLinksTable.chatId, [chatId, contestId]));
       await pg.db.delete(pg.telegramCommunityLinkChallengesTable).where(inArray(pg.telegramCommunityLinkChallengesTable.ownerPrincipal,
-        [principal, `discord:${viewerId}`]));
+        [principal, `discord:${viewerId}`, `wallet:${walletViewer.walletAddress}`]));
       await pg.pool.end();
     }
     vi.unstubAllGlobals(); vi.unstubAllEnvs();
@@ -80,7 +81,12 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
     expect((await request(features(otherGuild), owner, "PUT", update)).status).toBe(403);
     expect((await request(features(ownGuild), viewer, "PUT", update)).status).toBe(403);
     expect((await request(features(ownGuild), owner, "PUT", update, "https://sibling.test")).status).toBe(403);
-    expect((await request(features(ownGuild), owner, "PUT", { features: { unknown: true } })).status).toBe(400);
+    for (const key of ["unknown", "constructor", "toString", "__proto__"]) {
+      const mixed = { features: { scan: false, [key]: true } };
+      expect((await request(features(ownGuild), owner, "PUT", mixed)).status).toBe(400);
+    }
+    expect((await request(features(ownGuild), owner, "PUT", { features: { scan: "false" } })).status).toBe(400);
+    expect((await svc.getCommunityFeatures("discord", ownGuild)).scan).toBe(true);
     expect((await request(features(ownGuild), owner, "PUT", update)).status).toBe(200);
     const analytics = (id: string) => `/trading?platform=discord&communityId=${id}&range=7d`;
     expect((await request(analytics(otherGuild), owner)).status).toBe(403);
@@ -111,6 +117,22 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
     expect((await request(`/telegram/${chatId}`, owner, "DELETE")).status).toBe(200);
     expect((await request(trading, owner)).status).toBe(403);
     expect(await svc.getCommunityFeatures("telegram", `telegram:${chatId}`)).toMatchObject({ scan: true, pnl: true });
+  });
+
+  it("lets wallet and Discord viewers manage only their own Telegram community without owning a guild", async () => {
+    const trading = `/trading?platform=telegram&communityId=${chatId}`;
+    for (const session of [walletViewer, viewer]) {
+      const issued = await request("/telegram/link-code", session, "POST");
+      expect(issued.status).toBe(200);
+      const { code } = await issued.json() as { code: string };
+      expect((await claim(code)).ok).toBe(true);
+      expect(await (await request("/communities", session)).json()).toMatchObject({
+        canLinkTelegram: true, communities: [{ platform: "telegram", communityId: chatId }],
+      });
+      expect((await request(trading, session)).status).toBe(200);
+      expect((await request(trading, session === viewer ? walletViewer : viewer)).status).toBe(403);
+      expect((await request(`/telegram/${chatId}`, session, "DELETE")).status).toBe(200);
+    }
   });
 
   it("does not transfer ownership when two principals claim a new chat concurrently", async () => {

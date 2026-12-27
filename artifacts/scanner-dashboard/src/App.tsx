@@ -211,7 +211,7 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
 export default function App() {
   const session = useGetAdminWalletSession({ query: { retry: false } });
   const role = session.data?.role ?? null;
-  const { discord, isTeam, managesServers } = workspaceAccess(session.data);
+  const { discord, isTeam, managesServers, canAccessCommunities } = workspaceAccess(session.data);
   const home: TabId = managesServers ? "workspace" : "positions";
   const account = JSON.stringify([session.data?.walletAddress, session.data?.discordUserId, role]);
   const [activeTab, setActiveTab] = useState<TabId>(() => window.location.hash === "#scan-cards" ? "cards" : home);
@@ -298,7 +298,7 @@ export default function App() {
   const tabs: { id: TabId; label: string; icon: typeof Activity }[] = [
     ...(managesServers ? [{ id: "workspace" as const, label: "Dashboard", icon: Activity }] : []),
     { id: "positions", label: "Positions", icon: Wallet },
-    ...(managesServers ? [
+    ...(canAccessCommunities ? [
       { id: "communities" as const, label: "Communities", icon: Server },
       { id: "trading" as const, label: "Trading", icon: TrendingUp },
     ] : []),
@@ -509,8 +509,10 @@ export default function App() {
           {isTeam && <div className="mt-5"><DashboardSummary overview={overview} lastUpdatedAt={lastUpdatedAt} loading={refreshing && !overview} error={loadError} /></div>}
           <CommunityDashboard account={account} onNavigate={selectTab} />
         </>}
-        {managesServers && activeTab === "communities" && <CommunitySettings onManageServers={() => selectTab("guilds")} />}
-        {managesServers && activeTab === "trading" && <TradingAnalytics account={account} />}
+        {canAccessCommunities && activeTab === "communities" && (
+          <CommunitySettings onManageServers={discord ? () => selectTab("guilds") : undefined} />
+        )}
+        {canAccessCommunities && activeTab === "trading" && <TradingAnalytics account={account} />}
         {activeTab === "positions" && <MyPositions account={account} isTeam={isTeam} hasDiscordSession={discord} />}
         {isTeam && activeTab === "performance" && <CallerPerformancePanel key={account} />}
 

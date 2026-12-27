@@ -5,6 +5,15 @@ type Identity = Pick<
   "authenticated" | "role" | "discordUserId" | "walletAddress"
 >;
 
+function isWalletViewer(session?: Identity) {
+  return (
+    session?.authenticated === true &&
+    !session.discordUserId &&
+    session.role === "viewer" &&
+    !!session.walletAddress
+  );
+}
+
 // Presentation policy only; every API operation must authorize its own scope.
 export function workspaceAccess(session?: Identity) {
   const discord =
@@ -13,7 +22,9 @@ export function workspaceAccess(session?: Identity) {
     !session.walletAddress;
   const isTeam = discord && session.role === "team";
   const managesServers = discord && (isTeam || session.role === "owner");
-  return { discord, isTeam, managesServers };
+  // Telegram links belong to a signed-in account, independent of Discord ownership.
+  const canAccessCommunities = discord || isWalletViewer(session);
+  return { discord, isTeam, managesServers, canAccessCommunities };
 }
 
 export function canOpenWorkspace(
@@ -22,11 +33,7 @@ export function canOpenWorkspace(
 ) {
   return (
     workspaceAccess(session).discord ||
-    (session?.authenticated === true &&
-      !session.discordUserId &&
-      session.role === "viewer" &&
-      !!connectedWallet &&
-      connectedWallet === session.walletAddress)
+    (isWalletViewer(session) && connectedWallet === session?.walletAddress)
   );
 }
 

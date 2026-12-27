@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { CommunityFeatureKey, DashboardCommunity } from "./types";
 
-type Props = { onManageServers: () => void };
+type Props = { onManageServers?: () => void };
 type LinkCode = { command: string; expiresAt: string; botTag: string | null };
 type Filter = "all" | "discord" | "telegram";
 
@@ -217,10 +217,12 @@ export default function CommunitySettings({ onManageServers }: Props) {
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
-          <button className="scanny-btn min-h-11" onClick={onManageServers}>
-            <Server className="h-4 w-4" />
-            Install Scanny
-          </button>
+          {onManageServers && (
+            <button className="scanny-btn min-h-11" onClick={onManageServers}>
+              <Server className="h-4 w-4" />
+              Install Scanny
+            </button>
+          )}
         </div>
       </div>
 
@@ -307,17 +309,19 @@ export default function CommunitySettings({ onManageServers }: Props) {
             New feature settings start enabled to preserve existing behavior.
           </p>
         </div>
-        <div className="flex rounded-xl border border-scanny-border bg-scanny-surface-muted p-1">
-          {(["all", "discord", "telegram"] as const).map((value) => (
-            <button
-              key={value}
-              onClick={() => setFilter(value)}
-              className={`min-h-9 rounded-lg px-3 text-xs font-medium capitalize transition ${filter === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-white"}`}
-            >
-              {value === "all" ? "All" : value}
-            </button>
-          ))}
-        </div>
+        {onManageServers && (
+          <div className="flex rounded-xl border border-scanny-border bg-scanny-surface-muted p-1">
+            {(["all", "discord", "telegram"] as const).map((value) => (
+              <button
+                key={value}
+                onClick={() => setFilter(value)}
+                className={`min-h-9 rounded-lg px-3 text-xs font-medium capitalize transition ${filter === value ? "bg-scanny-accent/15 text-scanny-accent" : "text-scanny-muted hover:text-white"}`}
+              >
+                {value === "all" ? "All" : value}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -335,9 +339,11 @@ export default function CommunitySettings({ onManageServers }: Props) {
           <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-scanny-muted">
             {communities.length
               ? "Choose another platform filter."
-              : "Install Scanny in one of your Discord servers, or link a Telegram group or channel above."}
+              : onManageServers
+                ? "Install Scanny in one of your Discord servers, or link a Telegram group or channel above."
+                : "Link a Telegram group or channel above."}
           </p>
-          {!communities.length && (
+          {!communities.length && onManageServers && (
             <button
               className="scanny-btn scanny-btn-primary mt-4 min-h-11"
               onClick={onManageServers}

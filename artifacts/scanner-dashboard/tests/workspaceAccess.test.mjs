@@ -20,16 +20,19 @@ test("only a Discord team session reveals operator and support views", () => {
     discord: true,
     isTeam: true,
     managesServers: true,
+    canAccessCommunities: true,
   });
   assert.deepEqual(workspaceAccess(discord("owner")), {
     discord: true,
     isTeam: false,
     managesServers: true,
+    canAccessCommunities: true,
   });
   assert.deepEqual(workspaceAccess(discord("viewer")), {
     discord: true,
     isTeam: false,
     managesServers: false,
+    canAccessCommunities: true,
   });
   for (const role of ["team", "owner", "viewer"])
     assert.equal(canOpenWorkspace(discord(role), null), true);
@@ -43,6 +46,7 @@ test("wallet viewer requires the currently connected public key", () => {
     discord: false,
     isTeam: false,
     managesServers: false,
+    canAccessCommunities: true,
   });
 });
 
@@ -52,10 +56,13 @@ test("guests, mixed identities and historical wallet-admin claims fail closed", 
     { ...discord("team"), authenticated: false },
     { ...wallet, role: "team" },
     { ...wallet, role: "owner" },
+    { ...wallet, walletAddress: null },
+    { ...wallet, authenticated: false },
     { ...discord("team"), walletAddress: wallet.walletAddress },
   ]) {
     assert.equal(canOpenWorkspace(session, wallet.walletAddress), false);
     assert.equal(workspaceAccess(session).isTeam, false);
     assert.equal(workspaceAccess(session).managesServers, false);
+    assert.equal(workspaceAccess(session).canAccessCommunities, false);
   }
 });
