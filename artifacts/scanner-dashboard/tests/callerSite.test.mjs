@@ -54,12 +54,11 @@ test("summary distinguishes zero, unavailable and stale counts", () => {
 test("public guides agree on caller submission, scoring and wallet ownership", async () => {
   for (const page of ["rules", "docs"]) {
     const html = await readFile(new URL(`../public/${page}.html`, import.meta.url), "utf8");
-    const text = html.replace(/<[^>]+>/g, "");
-    assert.match(text, /Only the original sender can press Submit/);
-    assert.match(text, /120 seconds.+across groups/);
-    assert.match(text, /market.cap.+24.hour/i);
-    assert.match(text, /separate human approval/);
-    assert.doesNotMatch(text, /15 seconds|recorded price multiple instead/);
+    assert.match(html, /Only the original sender can press (?:<strong>)?Submit/);
+    assert.match(html, /120 seconds.+across groups/);
+    assert.match(html, /market.cap.+24.hour/i);
+    assert.match(html, /separate human approval/);
+    assert.doesNotMatch(html, /15 seconds|recorded price multiple instead/);
   }
 });
 
