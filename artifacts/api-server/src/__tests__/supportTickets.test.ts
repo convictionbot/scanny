@@ -3,6 +3,7 @@ import {
   ChannelType,
   OverwriteType,
   PermissionFlagsBits,
+  PermissionsBitField,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
 } from "discord.js";
@@ -53,6 +54,8 @@ interface FakeOptions {
   commandRegistrationFails?: boolean;
   withLog?: boolean;
   withCategory?: boolean;
+  archiveCreateFails?: boolean;
+  archivePublic?: boolean;
 }
 
 function createServer(options: FakeOptions = {}) {
@@ -63,8 +66,14 @@ function createServer(options: FakeOptions = {}) {
   let nextId = 700000000000000000n;
 
   const permissionsFor = (isPublic: boolean, botOk: boolean) => (target: any) =>
-    target === everyone ? has(isPublic) : has(botOk);
+    target === everyone ? has(isPublic) : target?.kind === "nonstaff" ? has(false) : has(botOk);
 
+  function overwrite(id: string, type: OverwriteType, allow = 0n, deny = 0n) {
+    return { id, type, allow: new PermissionsBitField(allow), deny: new PermissionsBitField(deny) };
+  }
+  function overwriteMap(items: any[]) {
+    return new Map(items.map(item => [item.id, overwrite(item.id, item.type, item.allow?.bitfield ?? item.allow ?? 0n, item.deny?.bitfield ?? item.deny ?? 0n)]));
+  }
   const category = {
     id: CATEGORY_ID,
     name: options.categoryName ?? "🎫 PRIVATE TICKETS",
@@ -76,11 +85,11 @@ function createServer(options: FakeOptions = {}) {
     ),
     permissionOverwrites: {
       cache: new Map<string, any>([
-        [GUILD_ID, { id: GUILD_ID, type: OverwriteType.Role, allow: has(false) }],
-        [STAFF_ROLE, { id: STAFF_ROLE, type: OverwriteType.Role, allow: has(true) }],
-        [ADMIN_ROLE, { id: ADMIN_ROLE, type: OverwriteType.Role, allow: has(true) }],
-        [BOT_ROLE, { id: BOT_ROLE, type: OverwriteType.Role, allow: has(true) }],
-        [BOT_USER, { id: BOT_USER, type: OverwriteType.Member, allow: has(true) }],
+        [GUILD_ID, overwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel)],
+        [STAFF_ROLE, overwrite(STAFF_ROLE, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages)],
+        [ADMIN_ROLE, overwrite(ADMIN_ROLE, OverwriteType.Role, PermissionFlagsBits.ViewChannel)],
+        [BOT_ROLE, overwrite(BOT_ROLE, OverwriteType.Role, PermissionFlagsBits.ViewChannel)],
+        [BOT_USER, overwrite(BOT_USER, OverwriteType.Member, PermissionFlagsBits.ViewChannel)],
       ]),
     },
   };
@@ -107,13 +116,18 @@ function createServer(options: FakeOptions = {}) {
       deleted: false,
       permissionsFor: permissionsFor(!inherits, inherits),
       permissionOverwrites: {
-        create: vi.fn(async () => {
+        cache: overwriteMap([...(channels.get(init.parent)?.permissionOverwrites.cache.values() ?? [])]),
+        create: vi.fn(async (id: string, flags: Record<string,boolean>, optionsArg: any) => {
           if (options.overwriteFails) throw new Error("Missing Permissions");
+          const allow = Object.keys(flags).filter(key => flags[key]).map(key => PermissionFlagsBits[key as keyof typeof PermissionFlagsBits]);
+          channel.permissionOverwrites.cache.set(id, overwrite(id, optionsArg.type, new PermissionsBitField(allow).bitfield));
         }),
         edit: vi.fn(async (..._args: any[]) => undefined),
       },
       send: vi.fn(async (..._args: any[]) => undefined),
-      edit: vi.fn(async (changes: { name?: string; topic?: string }) => {
+      edit: vi.fn(async (changes: { name?: string; topic?: string; parent?: string; permissionOverwrites?: any[] }) => {
+        if (changes.parent !== undefined) channel.parentId = changes.parent;
+        if (changes.permissionOverwrites) channel.permissionOverwrites.cache = overwriteMap(changes.permissionOverwrites);
         if (changes.name !== undefined) channel.name = changes.name;
         if (changes.topic !== undefined) channel.topic = changes.topic;
         return channel;
@@ -145,9 +159,18 @@ function createServer(options: FakeOptions = {}) {
     },
     channels: {
       cache: channels,
+      fetch: vi.fn(async (id?: string) => id ? channels.get(id) ?? null : new Map(channels)),
       create: vi.fn(async (init: any) => {
         if (options.createFails) throw new Error("Maximum number of channels in category reached");
         created.push(init);
+        if (init.type === ChannelType.GuildCategory) {
+          if (options.archiveCreateFails) throw Error("Missing Manage Channels");
+          const archived = { id: String(nextId += 1n), name: init.name, type: ChannelType.GuildCategory,
+            permissionsFor: permissionsFor(options.archivePublic ?? false, true),
+            permissionOverwrites: { cache: overwriteMap(init.permissionOverwrites ?? []) }, rawPosition: 10 };
+          channels.set(archived.id, archived);
+          return archived;
+        }
         return makeTicketChannel(init);
       }),
     },
@@ -162,10 +185,12 @@ function buttonInteraction(input: {
   username?: string;
   guild?: any;
   channel?: any;
+  staff?: boolean;
 }) {
   const interaction = {
     customId: input.customId,
     user: { id: input.userId ?? ALICE, username: input.username ?? "alice" },
+    member: { kind: input.staff === false ? "nonstaff" : "staff" },
     guild: input.guild ?? null,
     guildId: input.guild?.id ?? null,
     channel: input.channel ?? null,
@@ -251,6 +276,8 @@ describe("channel discovery", () => {
   it("finds the first category that mentions tickets", () => {
     expect(pickTicketCategory(categories)?.id).toBe("2");
     expect(pickTicketCategory([{ id: "1", name: "SUPPORT" }])).toBeNull();
+    expect(pickTicketCategory([{ id: "archive", name: "Scanny Closed Tickets", rawPosition: 0 }, ...categories])?.id).toBe("2");
+    expect(pickTicketCategory([{ id: "archive", name: "Scanny Closed Tickets 2" }], "archive")).toBeNull();
   });
 
   it("uses the configured category and nothing else", () => {
@@ -519,15 +546,18 @@ describe("closing a ticket", () => {
     expect(channel.edit).toHaveBeenCalledTimes(1);
     expect(channel.name).toBe("closed-alice");
     expect(parseTicketTopic(channel.topic)).toEqual({ requesterId: ALICE, status: "closed" });
-    const [target, permissions, overwriteOptions] = channel.permissionOverwrites.edit.mock.calls[0];
-    expect(target).toBe(ALICE);
-    expect(permissions).toEqual({
-      ViewChannel: true,
-      ReadMessageHistory: true,
-      SendMessages: false,
-      AddReactions: false,
-    });
-    expect(overwriteOptions.type).toBe(OverwriteType.Member);
+    expect(channel.parentId).not.toBe(CATEGORY_ID);
+    expect(server.channels.get(channel.parentId)?.name).toBe("Scanny Closed Tickets");
+    const patch = channel.edit.mock.calls[0]![0];
+    expect(patch.lockPermissions).toBe(false);
+    const requester = channel.permissionOverwrites.cache.get(ALICE);
+    expect(requester.allow.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory])).toBe(true);
+    expect(requester.deny.has([PermissionFlagsBits.SendMessages, PermissionFlagsBits.AddReactions,
+      PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.CreatePrivateThreads])).toBe(true);
+    expect(requester.type).toBe(OverwriteType.Member);
+    expect(channel.permissionOverwrites.cache.get(STAFF_ROLE).allow.has(PermissionFlagsBits.SendMessages)).toBe(true);
+    expect(channel.permissionOverwrites.cache.get(GUILD_ID).deny.has(PermissionFlagsBits.ViewChannel)).toBe(true);
+    expect(channel.permissionOverwrites.edit).not.toHaveBeenCalled();
     expect(channel.deleted).toBe(false);
 
     const disabledButton = interaction.editReply.mock.calls[0][0].components[0].toJSON()
@@ -538,7 +568,7 @@ describe("closing a ticket", () => {
     expect(notice.content).toContain("read-only");
     expect(notice.allowedMentions).toEqual({ parse: [] });
     expect((server.log.send.mock.calls[0] as any[])[0].content).toBe(
-      `Ticket closed: <#${channel.id}> · requester <@${ALICE}> (${ALICE}) · closed by <@${BOB}> (${BOB})`,
+      `Ticket closed: <#${channel.id}> · requester <@${ALICE}> (${ALICE}) · closed by <@${BOB}> (${BOB}) · archived`,
     );
   });
 
@@ -549,7 +579,7 @@ describe("closing a ticket", () => {
     const again = buttonInteraction({ customId: "ticket:create", guild: server.guild });
     await run(again);
 
-    expect(server.created).toHaveLength(2);
+    expect(server.created.filter(init => init.type === ChannelType.GuildText)).toHaveLength(2);
     expect(lastReply(again)).toContain("Your ticket is open");
   });
 
@@ -561,7 +591,7 @@ describe("closing a ticket", () => {
     await run(second);
 
     expect(channel.edit).toHaveBeenCalledTimes(1);
-    expect(second.reply.mock.calls[0][0].content).toContain("already closed");
+    expect(second.followUp.mock.calls[0][0].content).toContain("already closed");
   });
 
   it("refuses outside a ticket channel", async () => {
@@ -587,21 +617,158 @@ describe("closing a ticket", () => {
 
     expect(parseTicketTopic(channel.topic)?.status).toBe("open");
     expect(channel.permissionOverwrites.edit).not.toHaveBeenCalled();
-    expect(interaction.followUp.mock.calls[0][0].content).toContain("couldn't close");
+    expect(interaction.followUp.mock.calls[0][0].content).toContain("couldn't confirm");
     expect(server.log.send).not.toHaveBeenCalled();
   });
 
-  it("still closes when the requester cannot be made read-only", async () => {
-    const server = createServer();
+  it("leaves the open ticket unchanged when archive creation or ACL move cannot be confirmed", async () => {
+    const server = createServer({ archiveCreateFails: true });
     const channel = await openFor(server);
-    channel.permissionOverwrites.edit.mockRejectedValueOnce(new Error("Unknown Member"));
     const interaction = buttonInteraction({ customId: "ticket:close", guild: server.guild, channel });
     await run(interaction);
+    expect(parseTicketTopic(channel.topic)?.status).toBe("open");
+    expect(channel.parentId).toBe(CATEGORY_ID);
+    expect(channel.edit).not.toHaveBeenCalled();
+    expect(interaction.editReply).not.toHaveBeenCalled();
+    expect(interaction.followUp.mock.calls[0][0].content).toContain("transcript was not deleted");
+  });
 
+  it("reuses the private archive and never routes new tickets into it, even when positioned first", async () => {
+    const server = createServer();
+    const alice = await openFor(server);
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel: alice }));
+    const archive = server.channels.get(alice.parentId);
+    archive.rawPosition = 0;
+    const bob = await openFor(server, BOB, "bob");
+    expect(bob.parentId).toBe(CATEGORY_ID);
+    const unrelated = server.makeTicketChannel({ name: "open-untouched", parent: CATEGORY_ID, topic: "unrelated" });
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel: bob, userId: BOB }));
+    expect(bob.parentId).toBe(archive.id);
+    expect(server.created.filter(init => init.type === ChannelType.GuildCategory)).toHaveLength(1);
+    expect(unrelated.parentId).toBe(CATEGORY_ID);
+    expect(unrelated.edit).not.toHaveBeenCalled();
+    expect(alice.edit).toHaveBeenCalledTimes(1);
+  });
+
+  it("rolls over a full archive without moving or deleting other channels", async () => {
+    const server = createServer();
+    const first = await openFor(server);
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel: first }));
+    const archive = server.channels.get(first.parentId);
+    const retained = Array.from({ length: 49 }, (_, i) => server.makeTicketChannel({
+      name: `closed-${i}`, topic: buildTicketTopic({ requesterId: BOB, status: "closed" }), parent: archive.id,
+    }));
+    const second = await openFor(server, BOB, "bob");
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel: second, userId: BOB }));
+    expect(server.channels.get(second.parentId)?.name).toBe("Scanny Closed Tickets 2");
+    expect(first.parentId).toBe(archive.id);
+    expect(retained.every(item => item.parentId === archive.id && !item.deleted && item.edit.mock.calls.length === 0)).toBe(true);
+  });
+
+  it("skips a public or incompatible existing archive rather than changing its permissions", async () => {
+    const server = createServer();
+    const first = await openFor(server);
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel: first }));
+    const archive = server.channels.get(first.parentId);
+    archive.permissionsFor = () => has(true);
+    const second = await openFor(server, BOB, "bob");
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel: second, userId: BOB }));
+    expect(server.channels.get(second.parentId)?.name).toBe("Scanny Closed Tickets 2");
+    expect(first.parentId).toBe(archive.id);
+    expect(archive.permissionsFor().has()).toBe(true);
+  });
+
+  it("refuses a newly-created archive whose privacy cannot be verified", async () => {
+    const server = createServer({ archivePublic: true });
+    const channel = await openFor(server);
+    const interaction = buttonInteraction({ customId: "ticket:close", guild: server.guild, channel });
+    await run(interaction);
+    expect(channel.parentId).toBe(CATEGORY_ID);
+    expect(parseTicketTopic(channel.topic)?.status).toBe("open");
+    expect(channel.edit).not.toHaveBeenCalled();
+    expect(interaction.followUp.mock.calls[0][0].content).toContain("couldn't confirm");
+  });
+
+  it("checks requester or staff authority before any category creation or channel edit", async () => {
+    const server = createServer();
+    const channel = await openFor(server);
+    const intruder = buttonInteraction({ customId: "ticket:close", guild: server.guild, channel, userId: BOB, staff: false });
+    await run(intruder);
+    expect(intruder.followUp.mock.calls[0][0].content).toContain("Only the requester or support staff");
+    expect(channel.edit).not.toHaveBeenCalled();
+    expect(server.created.filter(init => init.type === ChannelType.GuildCategory)).toHaveLength(0);
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel, userId: ALICE, staff: false }));
     expect(parseTicketTopic(channel.topic)?.status).toBe("closed");
-    const notice = channel.send.mock.calls.at(-1)[0];
-    expect(notice.content).toContain("Ticket closed by");
-    expect(notice.content).not.toContain("read-only");
+  });
+
+  it("reconciles an ambiguous committed network response by readback, without duplicate edits or logs", async () => {
+    const server = createServer();
+    const channel = await openFor(server);
+    server.log.send.mockClear();
+    const edit = channel.edit.getMockImplementation();
+    channel.edit.mockImplementationOnce(async (changes: any) => { await edit(changes); throw Error("socket reset after commit"); });
+    const interaction = buttonInteraction({ customId: "ticket:close", guild: server.guild, channel });
+    await run(interaction);
+    expect(server.guild.channels.fetch).toHaveBeenCalledWith(channel.id, {force:true});
+    expect(channel.parentId).not.toBe(CATEGORY_ID);
+    expect(parseTicketTopic(channel.topic)?.status).toBe("closed");
+    expect(channel.edit).toHaveBeenCalledTimes(1);
+    expect(server.log.send).toHaveBeenCalledTimes(1);
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel }));
+    expect(channel.edit).toHaveBeenCalledTimes(1);
+    expect(server.log.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves an uncommitted permission failure retryable and reuses the empty archive on retry", async () => {
+    const server = createServer();
+    const channel = await openFor(server);
+    channel.edit.mockRejectedValueOnce(Error("Missing Permissions"));
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel }));
+    expect(parseTicketTopic(channel.topic)?.status).toBe("open");
+    expect(channel.permissionOverwrites.cache.get(ALICE).allow.has(PermissionFlagsBits.SendMessages)).toBe(true);
+    expect(channel.parentId).toBe(CATEGORY_ID);
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel }));
+    expect(parseTicketTopic(channel.topic)?.status).toBe("closed");
+    expect(channel.parentId).not.toBe(CATEGORY_ID);
+    expect(server.created.filter(init => init.type === ChannelType.GuildCategory)).toHaveLength(1);
+  });
+
+  it("can archive a previously closed ticket on an explicit retry without touching other closed tickets", async () => {
+    const server = createServer();
+    const channel = await openFor(server);
+    channel.name = "closed-alice";
+    channel.topic = buildTicketTopic({requesterId:ALICE,status:"closed"});
+    const untouched = server.makeTicketChannel({name:"closed-bob",topic:buildTicketTopic({requesterId:BOB,status:"closed"}),parent:CATEGORY_ID});
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel }));
+    expect(channel.parentId).not.toBe(CATEGORY_ID);
+    expect(untouched.parentId).toBe(CATEGORY_ID);
+    expect(untouched.edit).not.toHaveBeenCalled();
+  });
+
+  it("blocks duplicate open tickets and permits repair after an inconsistent move receipt", async () => {
+    const server = createServer();
+    const first = await openFor(server);
+    await run(buttonInteraction({ customId: "ticket:close", guild: server.guild, channel: first }));
+    // A partial/stale upstream mutation could leave a readable open topic in the
+    // managed archive. The user must retry close, not create a duplicate.
+    first.topic = buildTicketTopic({ requesterId: ALICE, status: "open" });
+    const open = buttonInteraction({customId:"ticket:create",guild:server.guild});
+    await run(open);
+    expect(lastReply(open)).toContain("already have an open ticket");
+    expect(server.created.filter(init => init.type === ChannelType.GuildText)).toHaveLength(1);
+    await run(buttonInteraction({customId:"ticket:close",guild:server.guild,channel:first}));
+    expect(parseTicketTopic(first.topic)?.status).toBe("closed");
+  });
+
+  it("serializes concurrent closes to avoid creating duplicate archives", async () => {
+    const server = createServer();
+    const channel = await openFor(server);
+    const first = buttonInteraction({ customId: "ticket:close", guild: server.guild, channel });
+    const second = buttonInteraction({ customId: "ticket:close", guild: server.guild, channel });
+    await Promise.all([run(first), run(second)]);
+    expect(channel.edit).toHaveBeenCalledTimes(1);
+    expect(server.created.filter(init => init.type === ChannelType.GuildCategory)).toHaveLength(1);
+    expect(second.followUp.mock.calls[0][0].content).toContain("already being closed");
   });
 
   it("never throws into the gateway listener", async () => {
