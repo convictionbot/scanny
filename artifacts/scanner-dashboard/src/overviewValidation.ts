@@ -28,7 +28,8 @@ export function validOverview(value: unknown): value is OverviewResponse {
 }
 
 function caller(value: unknown): value is Record<string, unknown> {
-  return record(value) && typeof value.username === "string" &&
+  return record(value) && (value.profileId === undefined || value.profileId === null ||
+    (count(value.profileId) && value.profileId > 0)) && typeof value.username === "string" &&
     typeof value.displayName === "string" && typeof value.certificationStatus === "string";
 }
 

@@ -1,4 +1,7 @@
+import LiveActivityStrip from "./LiveActivityStrip";
 import { peakText, topVerifiedCall, verifiedPeak } from "./callOutcomes";
+import CallerProfileLink from "./CallerProfileLink";
+import { profileIdFromHash } from "./callerProfileLinks";
 import { EvidenceReviewNotice } from "./CallerEvidence";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -138,7 +141,7 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
           </div>
           <p className="mt-1.5 text-xs text-scanny-muted">
             {callout.caller
-              ? `${callout.caller.displayName} · @${callout.caller.username}`
+              ? <CallerProfileLink profileId={callout.caller.profileId}>{callout.caller.displayName} · @{callout.caller.username}</CallerProfileLink>
               : "Caller unavailable"}
             <span className="mx-2 text-scanny-border-strong">·</span>
             <span className="text-scanny-faint" title={formatTime(callout.calledAt)}>
@@ -219,23 +222,35 @@ export default function App() {
   const home: TabId = managesServers ? "workspace" : "positions";
   const account = JSON.stringify([session.data?.walletAddress, session.data?.discordUserId, session.data?.telegramUserId, role]);
   const [activeTab, setActiveTab] = useState<TabId>(() => window.location.hash === "#scan-cards" ? "cards" : home);
+  const [profileId, setProfileId] = useState<number | null>(null);
   function selectTab(tab: TabId) {
-    if (tab === "performance" || tab === "cards" || activeTab === "cards") {
-      const url = new URL(window.location.href);
-      url.hash = tab === "cards" ? "scan-cards" : "";
-      window.history.replaceState(window.history.state, "", url);
-    }
+    setProfileId(null);
+    const url = new URL(window.location.href);
+    url.hash = tab === "cards" ? "scan-cards" : tab;
+    if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
     window.scrollTo({ top: 0 });
     setActiveTab(tab);
   }
   useEffect(() => {
     function handleHash() {
-      if (window.location.hash === "#scan-cards") setActiveTab("cards");
-      else setActiveTab(current => current === "cards" ? home : current);
+      const nextProfile = profileIdFromHash(window.location.hash, isTeam);
+      setProfileId(nextProfile);
+      if (nextProfile !== null) { setActiveTab("admin"); window.scrollTo({ top: 0 }); return; }
+      const hash = window.location.hash.slice(1);
+      const permitted: TabId[] = [
+        "positions", "cards",
+        ...(managesServers ? ["workspace" as const] : []),
+        ...(canAccessCommunities ? ["communities" as const, "trading" as const] : []),
+        ...(discord ? ["guilds" as const] : []),
+        ...(isTeam ? ["desk" as const, "feed" as const, "leaderboard" as const, "performance" as const, "admin" as const] : []),
+      ];
+      const requested = hash === "scan-cards" ? "cards" : hash as TabId;
+      setActiveTab(permitted.includes(requested) ? requested : home);
     }
+    handleHash();
     window.addEventListener("hashchange", handleHash);
     return () => window.removeEventListener("hashchange", handleHash);
-  }, [home]);
+  }, [home, isTeam, managesServers, canAccessCommunities, discord]);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [callouts, setCallouts] = useState<CalloutFeedEntry[]>([]);
@@ -290,8 +305,11 @@ export default function App() {
         setRefreshing(false);
       }
     }
-  }, [timeframe, sortBy, isTeam]);
+  }, [timeframe, sortBy, isTeam, account]);
 
+  useEffect(() => {
+    setOverview(null); setLeaderboard([]); setCallouts([]); setLastUpdatedAt(null); setLoadError(null);
+  }, [account]);
   useEffect(() => {
     if (!isTeam) return;
     void loadAll();
@@ -384,6 +402,8 @@ export default function App() {
             </button>}
           </div>
         )}
+        {isTeam && !compact && <LiveActivityStrip callouts={callouts} updatedAt={lastUpdatedAt} refreshing={refreshing}
+          error={!!loadError} onRefresh={() => void loadAll()} onFeed={() => selectTab("feed")} onAdmin={() => selectTab("admin")} />}
         {showSummary && (
           <div className="mb-6">
             <DashboardSummary
@@ -415,7 +435,7 @@ export default function App() {
                 </div>
                 <p className="mt-3 max-w-lg text-sm leading-6 text-scanny-muted">
                   <span className="text-scanny-text">
-                    {topCall.caller?.displayName ?? "Unknown caller"}
+                    {topCall.caller ? <CallerProfileLink profileId={topCall.caller.profileId}>{topCall.caller.displayName}</CallerProfileLink> : "Unknown caller"}
                   </span>{" "}
                   called it at {formatUsd(topCall.entryMarketCapUsd)} market cap{" "}
                   {timeAgo(topCall.calledAt)}. It now sits at{" "}
@@ -489,7 +509,7 @@ export default function App() {
         )}
         {canAccessCommunities && activeTab === "trading" && <TradingAnalytics account={account} />}
         {activeTab === "positions" && <MyPositions account={account} isTeam={isTeam} hasDiscordSession={discord} hasTelegramSession={!!session.data?.telegramUserId} />}
-        {isTeam && activeTab === "performance" && <CallerPerformancePanel key={account} />}
+        {isTeam && activeTab === "performance" && <CallerPerformancePanel key={account} profiles={leaderboard.map(entry => entry.caller)} />}
 
         {isTeam && overview && activeTab === "desk" && (
           <LiveDesk
@@ -614,7 +634,7 @@ export default function App() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-scanny-text">
-                          {entry.caller.displayName}
+                          <CallerProfileLink profileId={entry.caller.id}>{entry.caller.displayName}</CallerProfileLink>
                         </div>
                         <div className="font-mono text-[11px] text-scanny-muted">
                           @{entry.caller.username}
@@ -649,12 +669,7 @@ export default function App() {
                         {entry.totalCalls ? `${entry.bestAthMultiplier.toFixed(2)}×` : "—"}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => setActiveTab("admin")}
-                          className="scanny-btn min-h-9 px-3 text-[11px]"
-                        >
-                          Open admin
-                        </button>
+                        <a href={`/dashboard#caller-${entry.caller.id}`} className="scanny-btn min-h-9 px-3 text-[11px]">View profile</a>
                       </td>
                     </tr>
                   ))}
@@ -671,7 +686,7 @@ export default function App() {
 
         {isTeam && activeTab === "admin" && (
           <div className="mt-5">
-            <AdminPanel />
+            <AdminPanel key={`${account}:${profileId ?? "default"}`} initialProfileId={profileId} onProfileSelect={id => { window.location.hash = `caller-${id}`; }} />
           </div>
         )}
 

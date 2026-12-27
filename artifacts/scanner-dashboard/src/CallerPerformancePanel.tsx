@@ -1,3 +1,6 @@
+import CallerProfileLink from "./CallerProfileLink";
+import { groupProfileIds } from "./callerProfileLinks";
+import type { CallerRecord } from "./types";
 import { useState } from "react";
 import { EvidenceReviewNotice } from "./CallerEvidence";
 import {
@@ -32,12 +35,14 @@ function rate(wins: number, total: number) {
 }
 
 const fields = ["Caller", "Standing", "Counted calls", "Hit rate", "Open", "Closed", "Win rate", "Open est.", "Realized"];
-function CallerRow({ caller }: { caller: CallerPerformance }) {
+function CallerRow({ caller, profiles }: { caller: CallerPerformance; profiles: CallerRecord[] }) {
+  const profileIds = groupProfileIds(profiles, caller.callerId);
   const { trades, status, points } = caller;
   const [label, tone] = standing[status];
   const values = [
     <div className="min-w-0" key="name">
-      <p className="truncate font-semibold">{caller.displayName || caller.username}</p>
+      <p className="truncate font-semibold"><CallerProfileLink profileId={profileIds.length === 1 ? profileIds[0] : null}>{caller.displayName || caller.username}</CallerProfileLink></p>
+      {profileIds.length > 1 && <div className="mt-1 flex flex-wrap gap-2 text-xs">{profileIds.map(id => <CallerProfileLink key={id} profileId={id}>Profile #{id}</CallerProfileLink>)}</div>}
       <p className="truncate text-xs text-scanny-muted">@{caller.username} · {caller.groups} {caller.groups === 1 ? "group" : "groups"}</p>
     </div>,
     <div key="standing" className={tone}>{label}
@@ -61,7 +66,7 @@ function CallerRow({ caller }: { caller: CallerPerformance }) {
   );
 }
 
-export default function CallerPerformancePanel() {
+export default function CallerPerformancePanel({ profiles = [] }: { profiles?: CallerRecord[] }) {
   const [search, setSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(false);
   const [sort, setSort] = useState("best");
@@ -138,7 +143,7 @@ export default function CallerPerformancePanel() {
               {fields.map((field, i) => <th scope="col" key={field} className={`whitespace-nowrap px-3 py-3 text-xs font-medium text-scanny-muted first:pl-5 last:pr-5 ${i < 2 ? "text-left" : "text-right"}`}>{field}</th>)}
             </tr>
           </thead>
-          <tbody className="block lg:table-row-group">{visible.map(c => <CallerRow caller={c} key={c.callerId} />)}</tbody>
+          <tbody className="block lg:table-row-group">{visible.map(c => <CallerRow caller={c} profiles={profiles} key={c.callerId} />)}</tbody>
         </table></div> : <p className="p-6 text-center text-sm text-scanny-muted">No callers match your filters.</p>}
         <div className="space-y-1 border-t border-scanny-border p-4 text-xs leading-5 text-scanny-muted sm:px-6">
           {totals.pending > 0 && <p className="text-scanny-amber">{totals.pending} pending or uncertain trades excluded.</p>}

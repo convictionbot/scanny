@@ -1,3 +1,4 @@
+import CallerProfileLink from "./CallerProfileLink";
 import { peakText, verifiedPeak } from "./callOutcomes";
 import { countedPct } from "./CallerEvidence";
 import { useState } from "react";
@@ -163,7 +164,7 @@ export default function LiveDesk({
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-scanny-muted">
                         {callout.caller
-                          ? `${callout.caller.displayName} · @${callout.caller.username}`
+                          ? <CallerProfileLink profileId={callout.caller.profileId}>{callout.caller.displayName} · @{callout.caller.username}</CallerProfileLink>
                           : "Caller unavailable"}
                       </p>
                     </div>
@@ -281,7 +282,7 @@ export default function LiveDesk({
                     <div className="min-w-0">
                       <p className="truncate text-[13px] font-semibold text-scanny-text">
                         <span className="mr-1.5 font-mono text-scanny-cyan">#{index + 1}</span>
-                        {entry.caller.displayName || entry.caller.username}
+                        <CallerProfileLink profileId={entry.caller.id}>{entry.caller.displayName || entry.caller.username}</CallerProfileLink>
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-scanny-faint">
                         @{entry.caller.username}
@@ -357,7 +358,7 @@ export default function LiveDesk({
                         <span className="ml-1.5 font-normal text-scanny-faint">{item.name}</span>
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-scanny-muted">
-                        {item.caller.displayName || item.caller.username} · {countedPct(item.caller.hitRatePct, item.caller.allTimeCalls)} hits (1.5×+)
+                        <CallerProfileLink profileId={item.caller.profileId}>{item.caller.displayName || item.caller.username}</CallerProfileLink> · {countedPct(item.caller.hitRatePct, item.caller.allTimeCalls)} hits (1.5×+)
                       </p>
                     </div>
                     <time className="shrink-0 text-[11px] text-scanny-faint" title={new Date(item.calledAt).toLocaleString()}>
