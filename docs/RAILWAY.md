@@ -74,6 +74,7 @@ for line in sys.stdin:
 | `DISCORD_BOT_TOKEN` | Log `DISCORD_BOT_TOKEN not set; Discord bot is offline.` The API still serves. |
 | `TELEGRAM_BOT_TOKEN` | Log `TELEGRAM_BOT_TOKEN not set; Telegram bot is disabled.` |
 | `SOLANA_RPC_URL` | Public mainnet-beta RPC (`https://api.mainnet-beta.solana.com`). |
+| `COINGECKO_API_KEY` | Uses public GeckoTerminal for Solana pool quotes and token links. To enable CoinGecko Pro, set this on `api` to `${{shared.COINGECKO_API_KEY}}` and apply the staged variables. Keep the key server-side. |
 | `WEBACY_API_KEY` | Scan alerts skip Webacy holder/sniper/bundler metrics. |
 | `SOLANA_TRACKER_API_KEY` | Optional; only used for PnL market-cap history charts. |
 
