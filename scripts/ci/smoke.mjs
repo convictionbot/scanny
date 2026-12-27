@@ -43,6 +43,7 @@ assert.ok(to.origin === 'https://discord.com' && to.pathname === '/oauth2/author
 assert.ok(to.searchParams.get('redirect_uri') === 'https://scanny.cash/api/admin/auth/discord/callback', 'Wrong Discord callback host');
 assert.ok(to.searchParams.get('scope')?.split(' ').includes('guilds'), 'Public login must support community owners');
 for (const host of ['scannycards.fun', 'www.scannycards.fun']) {
+  console.log('Checking card-host isolation for ' + host);
   const card = await get('/', local ? origin : `https://${host}`, local ? { 'x-forwarded-host': host } : {});
   assert.equal(card.status, 404, `${host} must not serve the dashboard`);
 }

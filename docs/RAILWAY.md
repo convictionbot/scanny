@@ -2,6 +2,14 @@
 
 `scanny.cash` is the dashboard. Its apex and `www` are attached to Railway `api:8080`, alongside the legacy `scannybot.fun` aliases. `scannycards.fun` and its `www` are **card-only** hosts: the dashboard, static assets and health endpoint must not be exposed there. Do not change DNS to release code. The public share-link origin is defined in `shared/cardDomainPolicy.mjs`, separately from the card-host restriction.
 
+## Production approval and retries
+
+The protected [GitHub Actions workflow](https://github.com/scanny-cash/scanny/actions/workflows/ci-deploy.yml) is the only production uploader. Leave native GitHub deployment disabled on Railway. A raw checkout lacks the packaged revision, tested schema and generated Railway configuration. Enabling a second branch trigger can start an unreviewed build before GitHub finishes the protected job.
+
+Approve the run for the reviewed head of `main` after its checks pass. The job holds the `railway-production` lock through verification. It checks the head again before upload, records the Railway deployment ID and waits for that ID to succeed. It checks the migration log for that deployment and runs the same live smoke checks on a retry, even if the SHA is already live. A later push requires its own review.
+
+If the job fails, compare the deployment ID in the job summary with Railway and check the live revision before retrying. For an ambiguous upload or an unknown pending build, inspect its status before taking further action. If only a card-host check failed after cutover, resolve that incident separately and recheck the current release. Never rerun a superseded workflow to restore an old revision.
+
 ## What is released
 
 One glibc linux/amd64 Docker image serves the built Vite dashboard and Express API, and runs the production workers. Its entrypoint is `node artifacts/api-server/dist/index.mjs`. The Node version is pinned by tag and digest in the Dockerfile; CI reads it there. pnpm is pinned in the root `packageManager`; installs require the lockfile. Never start another production worker with live Discord/Telegram credentials for testing.
