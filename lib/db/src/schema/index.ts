@@ -742,6 +742,24 @@ export const telegramPositionLinkChallengesTable = pgTable(
   }),
 );
 
+export const telegramLoginChallengesTable = pgTable(
+  "telegram_login_challenges",
+  {
+    startHash: text("start_hash").primaryKey(),
+    browserHash: text("browser_hash").notNull(),
+    origin: text("origin").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    telegramUserId: text("telegram_user_id"),
+    telegramUsername: text("telegram_username"),
+    proofHash: text("proof_hash"),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  },
+  (table) => ({
+    browserUnique: uniqueIndex("telegram_login_challenges_browser_unique").on(table.browserHash),
+    expiryIndex: index("telegram_login_challenges_expiry_idx").on(table.expiresAt),
+  }),
+);
+
 /** User position history is kept separate from Scanny's operator watchlist. */
 export const userWalletTradesTable = pgTable(
   "user_wallet_trades",

@@ -66,3 +66,14 @@ test("guests, mixed identities and historical wallet-admin claims fail closed", 
     assert.equal(workspaceAccess(session).canAccessCommunities, false);
   }
 });
+
+test("Telegram sign-in opens the viewer workspace without wallet or Discord privilege", () => {
+  const telegram = { authenticated: true, role: "viewer", telegramUserId: "42", discordUserId: null, walletAddress: null };
+  assert.equal(canOpenWorkspace(telegram, null), true);
+  assert.deepEqual(workspaceAccess(telegram), { discord: false, isTeam: false, managesServers: false, canAccessCommunities: false });
+  for (const invalid of [{ ...telegram, role: "team" }, { ...telegram, role: "owner" },
+    { ...telegram, walletAddress: "wallet" }, { ...telegram, discordUserId: "42" }]) {
+    assert.equal(canOpenWorkspace(invalid, null), false);
+    assert.equal(workspaceAccess(invalid).isTeam, false);
+  }
+});

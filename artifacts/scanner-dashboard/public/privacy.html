@@ -46,7 +46,7 @@
       <section class="rule" id="data">
         <h2>What we use and why</h2>
         <dl>
-          <dt>Sign-in and linking</dt><dd>Discord supplies your account ID, profile information and, for community access, server membership and ownership information. Wallet verification uses your public address, a short-lived challenge and a signed message. When you redeem a Telegram link, we associate your Telegram user ID and available username with the verified address.</dd>
+          <dt>Sign-in and linking</dt><dd>Discord supplies your account ID, profile information and, for community access, server membership and ownership information. Wallet verification uses your public address, a short-lived challenge and a signed message. Telegram sign-in uses your Telegram user ID and available username, a temporary browser cookie and short-lived one-time code. When you redeem a Telegram wallet link, we associate your Telegram user ID and available username with the verified address.</dd>
           <dt>Calls and community activity</dt><dd>We use commands and content sent to the bot, token addresses, caller identifiers, group or channel identifiers, timestamps and observed market data to produce cards, track calls, calculate standing and resolve disputes. If you submit a thesis, it can be stored with the call.</dd>
           <dt>Positions and rewards</dt><dd>For a linked wallet, Scanny reads public Solana transactions and stores trade history and sync records to show positions. When rewards are involved, we also process payout addresses, eligibility decisions, amounts and relevant payment records. A payout address and a verified position link serve different purposes.</dd>
           <dt>Running the service</dt><dd>Our hosting and infrastructure providers process connection and request information, including IP addresses. Scanny uses operational logs, errors and support messages to keep the service available, investigate misuse and troubleshoot problems.</dd>
@@ -65,7 +65,7 @@
       </section>
       <section class="rule" id="retention">
         <h2>What persists after you sign out</h2>
-        <p>Scanny uses a session cookie to recognize a signed-in browser and a temporary cookie to complete Discord sign-in. The dashboard session expires after one hour; the Discord sign-in challenge expires after ten minutes. Signing out ends the browser session. It does not erase wallet links or saved records.</p>
+        <p>Scanny uses a session cookie to recognize a signed-in browser and a temporary cookie to complete Discord sign-in. The dashboard session expires after one hour; the Discord sign-in challenge expires after ten minutes and the Telegram sign-in challenge after five minutes. Signing out ends the browser session. It does not erase wallet links or saved records.</p>
         <p>Links, calls, positions and payout records persist so history, eligibility and payments can be checked. Retention depends on whether a record is still needed for those functions, a dispute, security or a legal obligation. A short-lived verification code is not a retention limit for the account or transaction history it links.</p>
       </section>
       <section class="rule" id="requests">

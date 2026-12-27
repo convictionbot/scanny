@@ -59,7 +59,7 @@ router.get("/user/positions", requireAdminWallet, async (_req, res, next): Promi
     const walletAddress = await getWalletForSession(session);
     if (!walletAddress) {
       res.status(409).json({
-        error: session.discordUserId ? "Connect a Solana wallet to this Discord account to view positions." : "Link Telegram to this signed wallet to view positions.",
+        error: session.discordUserId ? "Connect a Solana wallet to this Discord account to view positions." : session.telegramUserId ? "Sign in with your Solana wallet and link this Telegram account in Positions first." : "Link Telegram to this signed wallet to view positions.",
         linkRequired: true,
       });
       return;
@@ -86,7 +86,7 @@ router.post(
       const walletAddress = await getWalletForSession(session);
       if (!walletAddress) {
         res.status(409).json({
-          error: session.discordUserId ? "Connect a Solana wallet to this Discord account to view positions." : "Link Telegram to this signed wallet to view positions.",
+          error: session.discordUserId ? "Connect a Solana wallet to this Discord account to view positions." : session.telegramUserId ? "Sign in with your Solana wallet and link this Telegram account in Positions first." : "Link Telegram to this signed wallet to view positions.",
           linkRequired: true,
         });
         return;

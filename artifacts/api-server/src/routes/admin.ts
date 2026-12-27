@@ -72,6 +72,7 @@ import {
 } from "../services/operationsHealth";
 import { getPnlMarketCapCandles } from "../services/marketChart";
 import { adminAuthRateLimit } from "../lib/rateLimits";
+import { TELEGRAM_LOGIN_COOKIE } from "../services/telegramLogin";
 
 const router: IRouter = Router();
 
@@ -237,6 +238,8 @@ router.get("/admin/auth/session", (req, res): void => {
     role: session?.role ?? null,
     discordUserId: session?.discordUserId ?? null,
     discordUsername: session?.discordUsername ?? null,
+    telegramUserId: session?.telegramUserId ?? null,
+    telegramUsername: session?.telegramUsername ?? null,
     guildIds: session?.guildIds ?? [],
     memberGuildIds: session?.memberGuildIds ?? [],
   });
@@ -247,6 +250,7 @@ router.post(
   requireSameOrigin,
   (req, res): void => {
     clearAdminSessionCookie(res, req);
+    res.clearCookie(TELEGRAM_LOGIN_COOKIE, { httpOnly: true, secure: true, sameSite: "strict", path: "/" });
     res.json({ authenticated: false, walletAddress: null, role: null });
   },
 );

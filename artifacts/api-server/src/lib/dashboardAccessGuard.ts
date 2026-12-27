@@ -7,6 +7,8 @@ const publicAuthRoutes: Record<string, string[]> = {
   "/admin/auth/challenge": ["POST"],
   "/admin/auth/verify": ["POST"],
   "/admin/auth/logout": ["POST"],
+  "/admin/auth/telegram/challenge": ["POST"],
+  "/admin/auth/telegram/verify": ["POST"],
 };
 
 export const dashboardAccessGuard: RequestHandler = async (req, res, next) => {
@@ -28,7 +30,7 @@ export const dashboardAccessGuard: RequestHandler = async (req, res, next) => {
     const session = getAdminSessionFromRequest(req);
     if (session?.role === "team" && (!session.discordUserId || !await isCurrentTeamMember(session.discordUserId))) {
       res.setHeader("Cache-Control", "private, no-store");
-      if (sessionCheck) res.json({ authenticated: false, walletAddress: null, role: null, guildIds: [], memberGuildIds: [], discordUserId: null, discordUsername: null });
+      if (sessionCheck) res.json({ authenticated: false, walletAddress: null, role: null, guildIds: [], memberGuildIds: [], discordUserId: null, discordUsername: null, telegramUserId: null, telegramUsername: null });
       else res.status(403).json({ error: "Discord team access required" });
       return;
     }

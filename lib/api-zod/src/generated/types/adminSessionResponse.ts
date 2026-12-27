@@ -17,6 +17,10 @@ export interface AdminSessionResponse {
   discordUserId: string | null;
   /** @nullable */
   discordUsername: string | null;
+  /** @nullable */
+  telegramUserId: string | null;
+  /** @nullable */
+  telegramUsername: string | null;
   guildIds: string[];
   memberGuildIds: string[];
 }

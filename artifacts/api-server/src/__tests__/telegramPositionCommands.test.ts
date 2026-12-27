@@ -6,12 +6,16 @@ import {
 } from "../services/telegramPositionCommands";
 
 vi.mock("@workspace/db", () => ({ db: {} }));
+vi.mock("../services/telegramLogin", async actual => ({
+  ...await actual<typeof import("../services/telegramLogin")>(), approveTelegramLogin: vi.fn(),
+}));
 vi.mock("../services/userPositionMonitor", () => ({
   claimTelegramPositionLink: vi.fn(), getWalletForTelegramUser: vi.fn(), getUserPositionSnapshot: vi.fn(),
 }));
 vi.mock("../services/communityDashboard", async (actual) => ({
   ...await actual<typeof import("../services/communityDashboard")>(), claimTelegramCommunityLink: vi.fn(),
 }));
+import { approveTelegramLogin } from "../services/telegramLogin";
 import { handleTelegramDashboardCommand } from "../services/telegramBot";
 import { claimTelegramCommunityLink } from "../services/communityDashboard";
 import { claimTelegramPositionLink, getUserPositionSnapshot, getWalletForTelegramUser } from "../services/userPositionMonitor";
@@ -55,6 +59,23 @@ describe("Telegram position privacy and community claim permissions", () => {
     });
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("approves sign-in only from the actual human sender’s DM; never leaks a code to group or channel", async () => {
+    const start = "ab".repeat(24);
+    const text = `/start login_${start}`;
+    for (const message of [group, { ...direct, from: undefined }, { ...direct, from: { ...from, is_bot: true } },
+      { ...direct, sender_chat: { id: 42 } }, { ...direct, chat: { id: 999, type: "private" } }])
+      expect(await handleTelegramDashboardCommand("offline", { message: { ...message, text } })).toBe(true);
+    expect(await handleTelegramDashboardCommand("offline", { channel_post: { ...group, text } })).toBe(true);
+    expect(approveTelegramLogin).not.toHaveBeenCalled(); expect(calls).toEqual([]);
+    vi.mocked(approveTelegramLogin).mockResolvedValue("AB".repeat(12));
+    await handleTelegramDashboardCommand("offline", { message: { ...direct, text } });
+    expect(approveTelegramLogin).toHaveBeenCalledExactlyOnceWith({ start, telegramUserId: "42", telegramUsername: "owner" });
+    expect(claimTelegramPositionLink).not.toHaveBeenCalled();
+    expect(claimTelegramCommunityLink).not.toHaveBeenCalled();
+    expect(calls[0]?.body).toMatchObject({ chat_id: 42, text: expect.stringContaining("AB".repeat(12)) });
+    expect(calls[0]?.body.text).not.toContain(start);
+  });
 
   it("consumes a link only in the actual human sender’s DM and never echoes the code", async () => {
     const text = `/start pos_${code}`;

@@ -32,7 +32,7 @@ const handleDisplay = (resource: "settings" | "recent"): RequestHandler => async
   if (scope === "me") {
     key = session.discordUserId
       ? `discord:${session.discordUserId}`
-      : `wallet:${session.walletAddress}`;
+      : session.telegramUserId ? `telegram:${session.telegramUserId}` : `wallet:${session.walletAddress}`;
   } else {
     const guild = getInstalledGuilds().find(item => item.id === scope);
     if (!guild || !canManageInstalledGuild(session, guild)) {
@@ -45,7 +45,7 @@ const handleDisplay = (resource: "settings" | "recent"): RequestHandler => async
     if (resource === "recent") {
       const source = scope !== "me" ? { guildId: scope }
         : session.discordUserId ? { discordUserId: session.discordUserId }
-        : null;
+        : session.telegramUserId ? { discordUserId: `telegram:${session.telegramUserId}` } : null;
       res.json({ scans: source ? await getRecentScanCards(source) : [] });
     } else if (req.method === "PUT") {
       if (!req.is("application/json") || !req.body || Object.keys(req.body).length !== 1 ||

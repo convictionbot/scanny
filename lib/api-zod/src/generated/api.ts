@@ -53,6 +53,27 @@ export const VerifyAdminWalletSignatureResponse = zod.object({
 
 
 /**
+ * @summary Start a browser-bound Telegram viewer sign-in
+ */
+export const CreateTelegramLoginChallengeResponse = zod.object({
+  "deepLink": zod.string(),
+  "expiresAt": zod.string()
+})
+
+
+/**
+ * @summary Redeem a private Telegram code in its original browser
+ */
+export const VerifyTelegramLoginBody = zod.object({
+  "proof": zod.string()
+})
+
+export const VerifyTelegramLoginResponse = zod.object({
+  "authenticated": zod.boolean()
+})
+
+
+/**
  * @summary Check the current dashboard session
  */
 export const GetAdminWalletSessionResponse = zod.object({
@@ -61,6 +82,8 @@ export const GetAdminWalletSessionResponse = zod.object({
   "role": zod.union([zod.literal('team'),zod.literal('owner'),zod.literal('viewer'),zod.literal(null)]).nullable(),
   "discordUserId": zod.string().nullable(),
   "discordUsername": zod.string().nullable(),
+  "telegramUserId": zod.string().nullable(),
+  "telegramUsername": zod.string().nullable(),
   "guildIds": zod.array(zod.string()),
   "memberGuildIds": zod.array(zod.string())
 })

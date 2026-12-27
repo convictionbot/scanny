@@ -100,6 +100,57 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /admin/auth/telegram/challenge:
+    post:
+      operationId: createTelegramLoginChallenge
+      tags: [admin]
+      summary: Start a browser-bound Telegram viewer sign-in
+      responses:
+        "200":
+          description: One-time private bot start link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deepLink: { type: string }
+                  expiresAt: { type: string }
+                required: [deepLink, expiresAt]
+        "403":
+          description: Request origin not allowed
+        "409":
+          description: Already signed in
+        "503":
+          description: Telegram sign-in unavailable
+  /admin/auth/telegram/verify:
+    post:
+      operationId: verifyTelegramLogin
+      tags: [admin]
+      summary: Redeem a private Telegram code in its original browser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TelegramLoginProofInput"
+      responses:
+        "200":
+          description: Telegram viewer session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated: { type: boolean }
+                required: [authenticated]
+        "401":
+          description: Invalid, expired, wrong-browser or replayed proof
+        "403":
+          description: Request origin not allowed
+        "409":
+          description: Already signed in
+        "503":
+          description: Telegram sign-in unavailable
   /admin/auth/session:
     get:
       operationId: getAdminWalletSession
@@ -1074,6 +1125,11 @@ components:
         authenticated: { type: boolean }
         walletAddress: { type: [string, "null"] }
         role: { type: [string, "null"], enum: [viewer, null] }
+    TelegramLoginProofInput:
+      type: object
+      properties:
+        proof: { type: string }
+      required: [proof]
     AdminSessionResponse:
       type: object
       properties:
@@ -1088,6 +1144,10 @@ components:
           type: [string, "null"]
         discordUsername:
           type: [string, "null"]
+        telegramUserId:
+          type: [string, "null"]
+        telegramUsername:
+          type: [string, "null"]
         guildIds:
           type: array
           items:
@@ -1096,7 +1156,7 @@ components:
           type: array
           items:
             type: string
-      required: [authenticated, walletAddress, role, discordUserId, discordUsername, guildIds, memberGuildIds]
+      required: [authenticated, walletAddress, role, discordUserId, discordUsername, telegramUserId, telegramUsername, guildIds, memberGuildIds]
     CertifyCallerRequest:
       type: object
       properties:

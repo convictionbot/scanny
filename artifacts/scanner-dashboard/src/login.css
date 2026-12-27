@@ -11,54 +11,13 @@
 .sign-in-main {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(390px, 480px);
+  grid-template-columns: minmax(0, 480px);
+  justify-content: center;
   gap: clamp(20px, 4vw, 72px);
   align-items: center;
-  width: min(100%, 1000px);
+  width: min(100%, 480px);
   margin-inline: auto;
   padding-block: 12px 32px;
-}
-
-.sign-in-mascot {
-  position: relative;
-  aspect-ratio: 1;
-  width: 100%;
-  max-width: 456px;
-  justify-self: center;
-}
-
-.sign-in-mascot::before,
-.sign-in-mascot::after {
-  content: "";
-  position: absolute;
-  inset: 15% 11% 7%;
-  border: 3px solid;
-  border-radius: 50%;
-}
-
-.sign-in-mascot::after {
-  clip-path: inset(65% 0 0);
-}
-
-.sign-in-mascot::before {
-  background: hsl(var(--guide-lilac));
-  box-shadow: 0 6px currentColor;
-}
-
-.sign-in-mascot img,
-.sign-in-mascot svg {
-  position: absolute;
-  width: 100%;
-}
-
-.sign-in-mascot svg {
-  z-index: 1;
-}
-
-.sign-in-mascot img {
-  bottom: 5%;
-  /* Crop the character at the curved lower rim while leaving the hair above it. */
-  clip-path: inset(0 11% 2.2% round 0 0 50% 50% / 0 0 42.65% 42.65%);
 }
 
 .sign-in .login-card {
@@ -81,6 +40,21 @@
 
 .sign-in .login-telegram .note {
   font-size: .875rem;
+}
+
+.sign-in .login-telegram-commands {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 700;
+  color: hsl(var(--guide-fg));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sign-in .login-telegram-commands svg {
+  width: 18px;
+  height: 18px;
 }
 
 .sign-in .login-telegram span {
@@ -111,16 +85,6 @@
     width: min(100%, 460px);
     padding-top: 0;
     gap: 10px;
-  }
-
-  .sign-in-mascot {
-    width: clamp(104px, 18svh, 176px);
-  }
-
-  .sign-in-mascot::before,
-  .sign-in-mascot::after {
-    border-width: 2px;
-    box-shadow: 0 3px currentColor;
   }
 
   .sign-in .guide-header {
@@ -165,4 +129,22 @@
   .sign-in h1 {
     font-size: 1.5rem;
   }
+}
+
+.sign-in .login-telegram-proof {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.sign-in .login-telegram-proof label {
+  font-weight: 700;
+  font-size: .875rem;
+}
+.sign-in .login-telegram-proof input {
+  width: 100%;
+  padding: 10px;
+  color: hsl(var(--guide-fg));
+  background: hsl(var(--guide-bg));
+  border: 2px solid currentColor;
+  border-radius: 8px;
 }
