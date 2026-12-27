@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { peakText, topVerifiedCall, verifiedPeak } from "./callOutcomes";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpRight,
-  Award,
   Clock3,
   Flame,
   RefreshCw,
@@ -120,7 +120,7 @@ function StatTile({
 
 function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
   const isPositive = (callout.netReturnPct ?? 0) >= 0;
-  const heat = Math.min(100, Math.max(6, (callout.athMultiplier / 5) * 100));
+  const peak = verifiedPeak(callout);
   return (
     <article className="scanny-panel scanny-fade-in group relative overflow-hidden rounded-2xl p-4 transition hover:border-scanny-border-strong sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -146,17 +146,19 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
         </div>
         <div className="flex items-center gap-3">
           <div className="text-right">
-            <p className="scanny-label">ATH</p>
+            <p className="scanny-label">24h peak</p>
             <p className="scanny-num font-mono text-lg font-bold text-scanny-cyan">
-              {callout.athMultiplier.toFixed(2)}×
+              {peakText(callout)}
             </p>
           </div>
         </div>
       </div>
 
-      <div className="scanny-meter mt-3">
-        <span style={{ width: `${heat}%` }} />
-      </div>
+      {peak !== null && (
+        <div className="scanny-meter mt-3">
+          <span style={{ width: `${Math.min(100, peak * 20)}%` }} />
+        </div>
+      )}
 
       <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
@@ -173,7 +175,7 @@ function CalloutCard({ callout }: { callout: CalloutFeedEntry }) {
           </div>
         ))}
         <div className="rounded-xl border border-scanny-border/70 bg-scanny-surface-muted/70 p-3">
-          <p className="scanny-label">Return</p>
+          <p className="scanny-label">Scanner move</p>
           <p
             className={`scanny-num mt-1 font-mono text-sm ${
               isPositive ? "text-scanny-accent" : "text-scanny-rose"
@@ -242,15 +244,18 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
+  const request = useRef<AbortController | null>(null);
   const loadAll = useCallback(async () => {
-    if (!isTeam) return;
+    if (!isTeam || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     setRefreshing(true);
-    setLoadError(null);
     try {
       const [overviewResponse, leaderboardResponse, callsResponse] = await Promise.all([
-        fetch("/api/overview"),
-        fetch(`/api/callers/leaderboard?timeframe=${timeframe}&sortBy=${sortBy}`),
-        fetch("/api/calls"),
+        fetch("/api/overview", { signal }),
+        fetch(`/api/callers/leaderboard?timeframe=${timeframe}&sortBy=${sortBy}`, { signal }),
+        fetch("/api/calls", { signal }),
       ]);
 
       if (!overviewResponse.ok || !leaderboardResponse.ok || !callsResponse.ok) {
@@ -262,45 +267,52 @@ export default function App() {
         leaderboardResponse.json(),
         callsResponse.json(),
       ]);
+      if (signal.aborted) return;
+      if (!overviewData || typeof overviewData !== "object" || Array.isArray(overviewData) ||
+          !Array.isArray(leaderboardData?.entries) || !Array.isArray(callsData?.calls)) {
+        throw new Error("The caller data response was incomplete.");
+      }
+      setLoadError(null);
       setOverview(overviewData);
       setLeaderboard(leaderboardData.entries ?? []);
       setCallouts(callsData.calls ?? []);
       setLastUpdatedAt(new Date());
     } catch (error) {
+      if (signal.aborted) return;
       setLoadError(
         error instanceof Error ? error.message : "Could not load the live caller data.",
       );
     } finally {
-      setRefreshing(false);
+      if (request.current === controller) {
+        request.current = null;
+        setRefreshing(false);
+      }
     }
   }, [timeframe, sortBy, isTeam]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
-
-  useEffect(() => {
     if (!isTeam) return;
+    void loadAll();
     const timer = window.setInterval(() => void loadAll(), 30_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      request.current?.abort();
+      request.current = null;
+    };
   }, [isTeam, loadAll]);
 
   const visibleCallouts = callouts.filter(
     (callout) => !certifiedOnly || callout.caller?.certificationStatus === "certified",
   );
 
-  // Best call in the current feed — the hero number the whole page is about.
-  const topCall = useMemo(() => {
-    if (!visibleCallouts.length) return null;
-    return [...visibleCallouts].sort((a, b) => b.athMultiplier - a.athMultiplier)[0];
-  }, [visibleCallouts]);
+  const topCall = topVerifiedCall(visibleCallouts);
 
   const tabs: { id: TabId; label: string; icon: typeof Activity }[] = [
     ...(managesServers ? [{ id: "workspace" as const, label: "Dashboard", icon: Activity }] : []),
     { id: "positions", label: "Positions", icon: Wallet },
     ...(canAccessCommunities ? [
       { id: "communities" as const, label: "Communities", icon: Server },
-      { id: "trading" as const, label: "Trading", icon: TrendingUp },
+      { id: "trading" as const, label: "Analytics", icon: TrendingUp },
     ] : []),
     ...(isTeam ? [
       { id: "desk" as const, label: "Live desk", icon: Activity },
@@ -313,9 +325,11 @@ export default function App() {
     { id: "cards", label: "Scan cards", icon: SlidersHorizontal },
   ];
 
+  const showHero = isTeam && ["desk", "feed", "leaderboard", "admin", "guilds"].includes(activeTab);
+  const showSummary = showHero || (isTeam && activeTab === "workspace");
   const compact = activeTab === "cards" || (isTeam && activeTab === "performance");
-  const discordOnline = overview?.botStatus.discord.connected ?? false;
-  const telegramOnline = overview?.botStatus.telegram.connected ?? false;
+  const discordOnline = overview?.botStatus?.discord?.connected ?? false;
+  const telegramOnline = overview?.botStatus?.telegram?.connected ?? false;
 
   return (
     <div className="scanny-grain min-h-screen text-scanny-text">
@@ -337,8 +351,9 @@ export default function App() {
 
           {isTeam && <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-2 rounded-full border border-scanny-accent/25 bg-scanny-accent/10 px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-scanny-accent">
-              <span className="scanny-live-dot" />
-              Live
+              {loadError ? (overview ? "Stale" : "Unavailable") : overview ? (
+                <><span className="scanny-live-dot" />Live</>
+              ) : "Loading"}
             </span>
             <div className={`${compact ? "hidden sm:flex" : "flex"} items-center gap-3 rounded-full border border-scanny-border bg-scanny-surface/70 px-3 py-1.5 text-[11px] text-scanny-muted`}>
               <span className="inline-flex items-center gap-1.5">
@@ -358,7 +373,7 @@ export default function App() {
                 Telegram
               </span>
             </div>
-            {!compact && <button
+            {!compact && !(loadError && showSummary) && <button
               onClick={() => void loadAll()}
               disabled={refreshing}
               className="scanny-btn min-h-10"
@@ -371,13 +386,23 @@ export default function App() {
       </header>
 
       <main className="relative mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
-        {isTeam && ["desk", "feed", "leaderboard", "admin", "guilds"].includes(activeTab) && <>
-        {/* Hero: the single best call, then the four counts. */}
+        {showSummary && (
+          <div className="mb-4">
+            <DashboardSummary
+              overview={overview}
+              lastUpdatedAt={lastUpdatedAt}
+              loading={refreshing}
+              error={loadError}
+              onRetry={loadAll}
+            />
+          </div>
+        )}
+        {showHero && overview && (
         <section className="grid gap-3 lg:grid-cols-[1.35fr_1fr]">
           <div className="scanny-panel scanny-accent-ring relative overflow-hidden rounded-2xl p-5 sm:p-7">
             <div className="flex items-center gap-2">
               <Flame className="h-3.5 w-3.5 text-scanny-amber" />
-              <p className="scanny-label text-scanny-amber">Top call right now</p>
+              <p className="scanny-label text-scanny-amber">Top verified call</p>
             </div>
             {topCall ? (
               <>
@@ -388,7 +413,7 @@ export default function App() {
                   <span className="scanny-num font-mono text-2xl font-bold text-scanny-cyan sm:text-3xl">
                     {topCall.athMultiplier.toFixed(2)}×
                   </span>
-                  <span className="text-sm text-scanny-muted">peak from entry</span>
+                  <span className="text-sm text-scanny-muted">24-hour market-cap peak</span>
                 </div>
                 <p className="mt-3 max-w-lg text-sm leading-6 text-scanny-muted">
                   <span className="text-scanny-text">
@@ -417,10 +442,10 @@ export default function App() {
             ) : (
               <>
                 <h1 className="scanny-display mt-3 text-3xl font-bold text-white sm:text-4xl">
-                  No live calls yet
+                  {callouts.length ? "No verified outcomes in this selection" : "No live calls yet"}
                 </h1>
                 <p className="mt-2 max-w-md text-sm text-scanny-muted">
-                  Paste a Solana CA in Discord or Telegram and it lands here within seconds.
+                  {callouts.length ? "Tracking and unverified calls stay out of the ranking." : "Press Submit on your Discord or Telegram preview to record a call."}
                 </p>
               </>
             )}
@@ -433,19 +458,6 @@ export default function App() {
               hint="Latest tracked events"
               icon={Activity}
               tone="cyan"
-            />
-            <StatTile
-              label="Certified callers"
-              value={overview?.counts.certifiedCallers ?? 0}
-              hint={`Of ${overview?.counts.totalCallers ?? 0} tracked`}
-              icon={Award}
-            />
-            <StatTile
-              label="Awaiting review"
-              value={overview?.counts.eligibleCallers ?? 0}
-              hint="Caller applications"
-              icon={Users}
-              tone="amber"
             />
             <div className="scanny-panel flex flex-col justify-between rounded-2xl p-4 sm:p-5">
               <div className="flex items-start justify-between gap-3">
@@ -470,17 +482,7 @@ export default function App() {
             </div>
           </div>
         </section>
-
-        {loadError && (
-          <div
-            role="alert"
-            className="mt-4 rounded-xl border border-scanny-rose/30 bg-scanny-rose/10 px-4 py-3 text-sm text-scanny-rose"
-          >
-            {loadError}
-          </div>
         )}
-
-        </>}
         {!compact && activeTab !== "positions" && <VaultMeter variant="dashboard" />}
         {/* Tabs as a segmented rail. */}
         <nav aria-label="Scanny workspace" className={`${compact ? "" : "mt-6"} grid grid-cols-3 gap-1.5 rounded-2xl border border-scanny-border/70 bg-scanny-surface/50 p-1.5 sm:flex sm:flex-wrap`}>
@@ -506,7 +508,6 @@ export default function App() {
         </nav>
 
         {managesServers && activeTab === "workspace" && <>
-          {isTeam && <div className="mt-5"><DashboardSummary overview={overview} lastUpdatedAt={lastUpdatedAt} loading={refreshing && !overview} error={loadError} /></div>}
           <CommunityDashboard account={account} onNavigate={selectTab} />
         </>}
         {canAccessCommunities && activeTab === "communities" && (
@@ -516,7 +517,7 @@ export default function App() {
         {activeTab === "positions" && <MyPositions account={account} isTeam={isTeam} hasDiscordSession={discord} />}
         {isTeam && activeTab === "performance" && <CallerPerformancePanel key={account} />}
 
-        {isTeam && activeTab === "desk" && (
+        {isTeam && overview && activeTab === "desk" && (
           <LiveDesk
             callouts={callouts}
             certifiedOnly={certifiedOnly}
@@ -527,7 +528,7 @@ export default function App() {
           />
         )}
 
-        {isTeam && activeTab === "feed" && (
+        {isTeam && overview && activeTab === "feed" && (
           <section className="mt-5 space-y-3">
             <div className="scanny-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
               <div>
@@ -563,14 +564,14 @@ export default function App() {
                     : "No callouts yet"}
                 </h3>
                 <p className="mt-1 text-xs text-scanny-faint">
-                  New calls and scans will appear here when the bots receive them.
+                  Submitted calls will appear here as the bots receive them.
                 </p>
               </div>
             )}
           </section>
         )}
 
-        {isTeam && activeTab === "leaderboard" && (
+        {isTeam && overview && activeTab === "leaderboard" && (
           <section className="mt-5 space-y-3">
             <div className="scanny-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
               <div>
@@ -579,7 +580,7 @@ export default function App() {
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
                   Hit rate counts calls whose recorded market-cap peak reaches 1.5× the entry
-                  market cap.
+                  market cap within 24 hours. Scanner moves do not show realized profit.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -605,8 +606,8 @@ export default function App() {
                 >
                   <option value="hitRate">Sort: Hit rate</option>
                   <option value="calls">Sort: Total calls</option>
-                  <option value="aggregateReturn">Sort: Aggregate return</option>
-                  <option value="avgAth">Sort: Avg ATH</option>
+                  <option value="aggregateReturn">Sort: Aggregate move</option>
+                  <option value="avgAth">Sort: Average peak</option>
                 </select>
               </div>
             </div>
@@ -620,8 +621,8 @@ export default function App() {
                       "Status",
                       `Calls (${timeframe})`,
                       `Hit rate ≥1.5× (${timeframe})`,
-                      "Aggregate return",
-                      "Best ATH",
+                      "Aggregate move",
+                      "Best peak",
                       "",
                     ].map((heading) => (
                       <th key={heading} className="scanny-label px-4 py-3 font-medium">

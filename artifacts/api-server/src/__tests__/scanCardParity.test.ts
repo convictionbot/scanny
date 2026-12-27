@@ -1,10 +1,10 @@
+import { formatTelegramScanResult } from "../services/telegramBot";
 import { describe, expect, it } from "vitest";
 import { buildScanCardContainer, withThesesOnContainer } from "../services/scanCard";
 import {
   buildCanonicalScanCard,
   buildScanCardThesisBlocks,
   renderScanCardDiscordEmbed,
-  renderScanCardTelegramHtml,
   withThesesOnTelegramScanHtml,
 } from "../services/scanCardModel";
 import {
@@ -147,9 +147,8 @@ function extractDiscordContainerTextBlocks(containerJson: Record<string, unknown
 
 function extractDiscordButtonLabels(containerJson: Record<string, unknown>): string[] {
   const children = (containerJson.components ?? []) as Array<Record<string, unknown>>;
-  const row = children.find((child) => child.type === 1);
-  if (!row || !Array.isArray(row.components)) return [];
-  return (row.components as Array<Record<string, unknown>>).map((btn) => {
+  return children.filter(child => child.type === 1)
+    .flatMap(row => row.components as Array<Record<string, unknown>>).map((btn) => {
     const emoji = (btn.emoji as { name?: string } | undefined)?.name ?? "";
     const label = String(btn.label ?? "");
     return `${emoji} ${label}`.trim();
@@ -157,6 +156,21 @@ function extractDiscordButtonLabels(containerJson: Record<string, unknown>): str
 }
 
 describe("1:1 Discord and Telegram scan card parity", () => {
+  it("previews show the same sender instructions and Submit control", () => {
+    const scan = makeFullScan();
+    const previewId = 2147483647;
+    const discord = buildScanCardContainer({
+      payload: buildScannerEmbed(scan), scan, previewId,
+    }).toJSON() as unknown as Record<string, unknown>;
+    const telegram = formatTelegramScanResult(scan, { actions: { previewId } });
+    const buttons = telegram.replyMarkup.inline_keyboard.flat();
+    expect(extractDiscordButtonLabels(discord)).toEqual(buttons.map(button => button.text));
+    expect(buttons[0]?.callback_data).toBe(`submit:${previewId}`);
+    for (const button of buttons) expect(Buffer.byteLength(button.callback_data ?? "")).toBeLessThanOrEqual(64);
+    expect(telegram.text).toContain("Preview only");
+    expect(extractDiscordContainerTextBlocks(discord).join(" ")).toContain("Preview only");
+  });
+
   it("renders identical text, sections, FDV delta, links, footer, theses, and buttons", () => {
     const scan = makeFullScan();
     const callContext = {
@@ -199,7 +213,7 @@ describe("1:1 Discord and Telegram scan card parity", () => {
       extractDiscordContainerTextBlocks(discordContainer).join("\n\n"),
     );
 
-    const telegramHtml = renderScanCardTelegramHtml(canonical, { theses });
+    const telegramHtml = formatTelegramScanResult(scan, { scanCard: canonical, actions: { callId: 42 }, theses }).text;
     const telegramPlain = stripTelegramMarkup(telegramHtml);
 
     // Header separates warning and mint cleanly on both platforms (Discord uses \n\n in description).
@@ -299,9 +313,9 @@ describe("1:1 Discord and Telegram scan card parity", () => {
       extractDiscordContainerTextBlocks(discordUpdated).join("\n\n"),
     );
 
-    const telegramInitial = renderScanCardTelegramHtml(canonical, {
-      theses: initialTheses,
-    });
+    const telegramInitial = formatTelegramScanResult(scan, {
+      scanCard: canonical, actions: { callId: 7 }, theses: initialTheses,
+    }).text;
     const telegramUpdated = withThesesOnTelegramScanHtml(
       telegramInitial,
       updatedTheses,

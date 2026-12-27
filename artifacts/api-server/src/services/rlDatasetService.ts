@@ -8,8 +8,7 @@
  * CSV, or JSON for offline RL / supervised ML decision models.
  */
 
-import { CALL_WINDOW_MS } from "./certificationEngine";
-import { inPriorCallWindow, isPriorCheckpoint } from "./priorCallEvidence";
+import { priorCallEvidence, HIT_THRESHOLD_MULTIPLIER } from "./priorCallEvidence";
 import { asc, desc, eq, gte, lte, and } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
@@ -36,7 +35,6 @@ import {
 } from "./tradingWalletWatcher";
 import { calculateSmartMoneyConfluence, getConfiguredSmartMoneyWallets } from "./smartMoneyWatcher";
 
-const HIT_THRESHOLD_MULTIPLIER = 1.5;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 // The old and new API replicas briefly overlapped during the feed change.
@@ -56,7 +54,7 @@ export function entryPriceSource(scan: Pick<TokenScan, "mint" | "guildId" | "pri
 // existing CSV offsets and raw observed return multiples keep their meaning.
 // Missing, unverified and uncalled observations have no snapshot to timestamp.
 function checkpointTiming(s5m?: CallOutcomeSnapshot, s15m?: CallOutcomeSnapshot,
-                          s1h?: CallOutcomeSnapshot, s4h?: CallOutcomeSnapshot) {
+                          s1h?: CallOutcomeSnapshot, s4h?: CallOutcomeSnapshot, s24h?: CallOutcomeSnapshot) {
   return {
     dataset_schema_version: 2 as const,
     outcome_5m_target_at: s5m?.targetAt.toISOString() ?? null,
@@ -71,6 +69,13 @@ function checkpointTiming(s5m?: CallOutcomeSnapshot, s15m?: CallOutcomeSnapshot,
     outcome_4h_target_at: s4h?.targetAt.toISOString() ?? null,
     outcome_4h_captured_at: s4h?.capturedAt.toISOString() ?? null,
     outcome_4h_capture_lag_sec: s4h?.captureLagSec ?? null,
+    outcome_5m_quality: s5m?.quoteQuality ?? null,
+    outcome_15m_quality: s15m?.quoteQuality ?? null,
+    outcome_1h_quality: s1h?.quoteQuality ?? null,
+    outcome_4h_quality: s4h?.quoteQuality ?? null,
+    outcome_24h_target_at: s24h?.targetAt.toISOString() ?? null,
+    outcome_24h_capture_lag_sec: s24h?.captureLagSec ?? null,
+    outcome_24h_quality: s24h?.quoteQuality ?? null,
   };
 }
 
@@ -86,7 +91,7 @@ export function returnWithinLag(
   const target = row[`outcome_${horizon}_target_at`];
   const captured = row[`outcome_${horizon}_captured_at`];
   const lag = row[`outcome_${horizon}_capture_lag_sec`];
-  if (row.dataset_schema_version !== 2 || row.record_type !== "call" ||
+  if (row[`outcome_${horizon}_quality`] !== "verified" || row.dataset_schema_version !== 2 || row.record_type !== "call" ||
       !row.called_at || !target || !captured || lag == null || !Number.isFinite(lag) ||
       !Number.isFinite(maxLagSec) || lag < 0 || lag > maxLagSec ||
       multiple == null || !Number.isFinite(multiple) || multiple <= 0) return null;
@@ -229,7 +234,7 @@ function boolToInt(value: boolean | null | undefined): number | null {
 export function buildRlDecisionDataset(input: {
   calls: Array<Call & { callerUsername: string | null }>;
   allCallsForHistory: Array<
-    Pick<Call, "id" | "callerId" | "guildId" | "calledAt" | "athMultiplier" | "mint" | "entryPriceUsd">
+    Pick<Call, "id" | "callerId" | "guildId" | "calledAt" | "athMultiplier" | "mint" | "entryPriceUsd" | "entryMarketCapUsd">
   >;
   scans: TokenScan[];
   theses: CallThesis[];
@@ -240,7 +245,9 @@ export function buildRlDecisionDataset(input: {
   certificationEvents?: CertificationAuditLog[];
   positions: WalletPositionSummary[];
   includeUncalled?: boolean;
+  now?: Date;
 }): RlDecisionRow[] {
+  const nowMs = input.now?.getTime() ?? Date.now();
   // Index scans by mint sorted descending by scannedAt for fast point-in-time lookup
   const scansByMint = new Map<string, TokenScan[]>();
   const entryByCall = new Map<number, TokenScan>();
@@ -280,7 +287,7 @@ export function buildRlDecisionDataset(input: {
   for (const snap of input.snapshots) {
     // Older polls recorded a failed price lookup as a dead pool and a
     // -100% return. Keep that row in storage, but never train on the outage.
-    if (!(Number(snap.priceUsd) > 0) || !(Number(snap.liquidityUsd) > 0) || snap.returnMultiple == null) continue;
+    if (snap.pairDead || !(Number(snap.priceUsd) > 0) || !(Number(snap.liquidityUsd) > 0) || snap.returnMultiple == null) continue;
     snapByKey.set(`${snap.callId}:${snap.horizon}`, snap);
     const list = snapshotsByCallId.get(snap.callId) ?? [];
     list.push(snap);
@@ -311,7 +318,7 @@ export function buildRlDecisionDataset(input: {
   // Index full call history per caller sorted ascending by calledAt for leak-free stats
   const historyByCaller = new Map<
     string,
-    Array<Pick<Call, "id" | "callerId" | "guildId" | "calledAt" | "athMultiplier" | "mint" | "entryPriceUsd">>
+    Array<Pick<Call, "id" | "callerId" | "guildId" | "calledAt" | "athMultiplier" | "mint" | "entryPriceUsd" | "entryMarketCapUsd">>
   >();
   for (const c of input.allCallsForHistory) {
     const key = `${c.callerId}:${c.guildId}`;
@@ -352,10 +359,11 @@ export function buildRlDecisionDataset(input: {
     return !(call.entryPriceUsd > 0) || !!(review && review.guildId === call.guildId &&
       review.mint === call.mint && +review.scannedAt <= +call.calledAt && +review.scannedAt >= +call.calledAt - 30_000);
   }
-  const sourcedIds = new Set(input.allCallsForHistory
-    .filter(call => entryPriceSource(findPointInTimeScan(call.mint, call.calledAt, call), call))
-    .map(call => call.id));
   const rows: RlDecisionRow[] = [];
+  // Diagnostic marks survive in the snapshot table. Never supply an unknown
+  // or mismatched pool as a counterfactual price return for training.
+  const mark = (snap?: CallOutcomeSnapshot) =>
+    snap?.quoteQuality === "verified" || snap?.quoteQuality === "late" ? snap.returnMultiple : null;
 
   for (const call of input.calls) {
     const calledMs = call.calledAt.getTime();
@@ -384,19 +392,15 @@ export function buildRlDecisionDataset(input: {
       const prevMs = prev.calledAt.getTime();
       if (prevMs >= calledMs) break; // Sorted ascending; stop at current call time
       if (prev.id === call.id) continue;
-      if (calledMs >= SOURCE_CUTOVER && !sourcedIds.has(prev.id)) continue;
       if (invalid(prev)) continue;
       // calls.athMultiplier is continually updated. Reading it here would
       // expose a later ATH to an earlier decision. Only captured observations
       // available before this call may contribute to caller history.
-      const knownSnapshots = (snapshotsByCallId.get(prev.id) ?? [])
-        .filter((snap) => isPriorCheckpoint(prev, snap, calledMs));
-      const observedAth = knownSnapshots.reduce((max, snap) => Math.max(max, snap.athMultipleSoFar ?? 1), 1);
-      const observedPeak = (peaksByCallId.get(prev.id) ?? [])
-        .filter((peak) => inPriorCallWindow(prev, peak.observedAt, calledMs))
-        .reduce((max, peak) => Math.max(max, peak.athMultiplier), observedAth);
+      const evidence = priorCallEvidence(prev, snapshotsByCallId.get(prev.id) ?? [],
+        peaksByCallId.get(prev.id) ?? [], calledMs);
+      if (!evidence) continue;
+      const observedPeak = evidence.best;
       const isHit = observedPeak >= HIT_THRESHOLD_MULTIPLIER;
-      if (!isHit && calledMs - prevMs >= CALL_WINDOW_MS && !knownSnapshots.length) continue;
       priorCalls += 1;
       if (isHit) priorHits += 1;
       priorAthSum += observedPeak;
@@ -427,21 +431,12 @@ export function buildRlDecisionDataset(input: {
     const s4h = unverifiedEntry ? undefined : snapByKey.get(`${call.id}:4h`);
     const s24h = unverifiedEntry ? undefined : snapByKey.get(`${call.id}:24h`);
 
-    // A witnessed high is evidence immediately. An unobserved threshold
-    // stays unknown until we have an actual 24h checkpoint.
-    const covered = (snapshotsByCallId.get(call.id) ?? []).some(
-      s => +s.capturedAt > calledMs && +s.capturedAt <= calledMs + 86_400_000,
-    );
-    const hit = (threshold: number) =>
-      unverifiedEntry ? null : call.athMultiplier >= threshold ? 1 : s24h && covered ? 0 : null;
-    const exitEfficiency =
-      !unverifiedEntry && pos?.realizedMultiple !== null &&
-      pos?.realizedMultiple !== undefined &&
-      call.athMultiplier > 0
-        ? pos.realizedMultiple / call.athMultiplier
-        : null;
-    const recordedPeak = unverifiedEntry ? undefined : (peaksByCallId.get(call.id) ?? [])
-      .sort((a, b) => b.athMultiplier - a.athMultiplier)[0];
+    const evidence = unverifiedEntry ? null : priorCallEvidence(call, snapshotsByCallId.get(call.id) ?? [],
+      peaksByCallId.get(call.id) ?? [], nowMs);
+    const hit = (threshold: number) => evidence?.hit(threshold) ?? null;
+    const exitEfficiency = evidence && pos?.realizedMultiple != null
+      ? pos.realizedMultiple / evidence.best : null;
+    const observedAt = evidence?.observedAt;
 
     rows.push({
       record_type: "call",
@@ -457,7 +452,9 @@ export function buildRlDecisionDataset(input: {
       is_first_call: call.isFirstCall ? 1 : 0,
 
       entry_price_usd: unverifiedEntry ? null : call.entryPriceUsd,
-      entry_price_source: unverifiedEntry ? null : entryPriceSource(scan, call),
+      entry_price_source: unverifiedEntry || scan !== entryByCall.get(call.id) ||
+        scan.scannedAt.getTime() !== calledMs || scan.marketCapUsd !== call.entryMarketCapUsd
+        ? null : entryPriceSource(scan, call),
       entry_mcap_usd: unverifiedEntry ? null : call.entryMarketCapUsd,
       liquidity_usd: scan?.liquidityUsd ?? null,
       mcap_to_liq_ratio: mcapToLiq,
@@ -545,27 +542,27 @@ export function buildRlDecisionDataset(input: {
       realized_multiple: pos?.realizedMultiple ?? null,
       total_fee_lamports: pos?.totalFeeLamports ?? null,
 
-      ret_5m_mult: s5m?.returnMultiple ?? null,
-      ret_15m_mult: s15m?.returnMultiple ?? null,
-      ret_1h_mult: s1h?.returnMultiple ?? null,
-      ret_4h_mult: s4h?.returnMultiple ?? null,
-      ret_24h_mult: s24h?.returnMultiple ?? null,
+      ret_5m_mult: mark(s5m),
+      ret_15m_mult: mark(s15m),
+      ret_1h_mult: mark(s1h),
+      ret_4h_mult: mark(s4h),
+      ret_24h_mult: mark(s24h),
       liq_1h_usd: s1h?.liquidityUsd ?? null,
       liq_24h_usd: s24h?.liquidityUsd ?? null,
       pair_dead_1h: s1h ? (s1h.pairDead ? 1 : 0) : null,
       pair_dead_24h: s24h ? (s24h.pairDead ? 1 : 0) : null,
-      ath_24h_multiplier: s24h?.athMultipleSoFar ?? null,
+      ath_24h_multiplier: evidence?.best ?? null,
       outcome_24h_captured_at: s24h?.capturedAt.toISOString() ?? null,
-      ath_multiplier: unverifiedEntry ? null : call.athMultiplier,
-      ath_observed_at: recordedPeak?.observedAt.toISOString() ?? null,
-      time_to_ath_sec: recordedPeak
-        ? Math.max(0, (recordedPeak.observedAt.getTime() - calledMs) / 1000) : null,
-      current_multiplier: unverifiedEntry ? null : call.currentMultiplier,
+      ath_multiplier: evidence?.best ?? null,
+      ath_observed_at: observedAt?.toISOString() ?? null,
+      time_to_ath_sec: observedAt
+        ? Math.max(0, (observedAt.getTime() - calledMs) / 1000) : null,
+      current_multiplier: !evidence ? null : call.currentMultiplier,
       hit_1_5x: hit(1.5),
       hit_2x: hit(2),
       hit_3x: hit(3),
       exit_efficiency: exitEfficiency,
-      ...checkpointTiming(s5m, s15m, s1h, s4h),
+      ...checkpointTiming(s5m, s15m, s1h, s4h, s24h),
     });
   }
 
@@ -755,6 +752,7 @@ export async function loadTradingCohort(options: DatasetOptions) {
           athMultiplier: callsTable.athMultiplier,
           mint: callsTable.mint,
           entryPriceUsd: callsTable.entryPriceUsd,
+          entryMarketCapUsd: callsTable.entryMarketCapUsd,
         })
         .from(callsTable),
       db.select().from(tokenScansTable),

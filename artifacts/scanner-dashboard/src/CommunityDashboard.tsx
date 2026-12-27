@@ -99,7 +99,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
             Community dashboard
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-scanny-muted">
-            See how Scanny-tracked calls perform where your bot is installed.
+            See how submitted calls performed. Market moves alone do not show realized profit.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -215,7 +215,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
             </div>
             <div className="grid gap-6 p-5 sm:grid-cols-2 sm:p-7 lg:grid-cols-4">
               <Stat
-                label="Tracked calls"
+                label="Counted calls"
                 value={summary ? String(summary.calls) : "—"}
                 hint={range === "all" ? "All recorded time" : `Last ${range}`}
               />
@@ -226,7 +226,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                     ? `${summary.hitRatePct.toFixed(1)}%`
                     : "—"
                 }
-                hint="Calls reaching 1.5× ATH"
+                hint="1.5× market cap within 24 hours"
               />
               <Stat
                 label="Average peak"
@@ -235,16 +235,16 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                     ? `${summary.averageAth.toFixed(2)}×`
                     : "—"
                 }
-                hint="Recorded ATH from entry"
+                hint="24-hour market-cap multiple"
               />
               <Stat
-                label="Average return"
+                label="Average move"
                 value={
                   summary && summary.calls
                     ? formatPct(summary.averageReturnPct)
                     : "—"
                 }
-                hint="Latest recorded call values"
+                hint="Latest scanner readings"
               />
             </div>
           </div>
@@ -257,7 +257,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                     Call activity
                   </h2>
                   <p className="mt-1 text-xs text-scanny-muted">
-                    Daily tracked call volume · last 14 active days
+                    Daily counted calls · last 14 active days
                   </p>
                 </div>
                 <Activity className="h-4 w-4 text-scanny-cyan" />
@@ -276,7 +276,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                 </div>
                 <p className="mt-4 text-sm leading-6 text-scanny-muted">
                   {summary?.calls
-                    ? `${summary.positiveCalls} of ${summary.calls} tracked calls reached the 1.5× outcome threshold.`
+                    ? `${summary.positiveCalls} of ${summary.calls} counted calls reached 1.5× their entry market cap within 24 hours.`
                     : "Your community's Scanny-tracked calls and outcomes will appear here."}
                 </p>
               </div>
@@ -294,10 +294,10 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="scanny-display text-lg font-semibold text-white">
-                  Latest tracked calls
+                  Latest counted calls
                 </h2>
                 <p className="mt-1 text-xs text-scanny-muted">
-                  Scanny call data for the selected community.
+                  Pending and unverified calls are excluded.
                 </p>
               </div>
               <button
@@ -326,7 +326,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
                         {call.callerName ?? "Unknown caller"}
                       </span>
                       <span className="scanny-num font-mono text-sm font-semibold text-scanny-cyan">
-                        {call.athMultiplier.toFixed(2)}× ATH
+                        {call.athMultiplier.toFixed(2)}× peak
                       </span>
                       <span className="w-20 text-xs text-scanny-faint">
                         {new Date(call.calledAt).toLocaleDateString()}
@@ -337,7 +337,7 @@ export default function CommunityDashboard({ account, onNavigate }: Props) {
               </div>
             ) : (
               <p className="mt-5 rounded-xl border border-dashed border-scanny-border p-6 text-center text-sm text-scanny-faint">
-                No tracked calls in this range yet.
+                No counted calls in this range yet.
               </p>
             )}
           </section>

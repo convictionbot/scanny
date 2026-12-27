@@ -1,3 +1,4 @@
+import { peakText, verifiedPeak } from "./callOutcomes";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -616,7 +617,7 @@ export default function AdminPanel() {
             count={recommendations.data?.monetizationCandidates.length ?? 0}
           />
           <p className="mb-4 text-[11px] leading-5 text-scanny-faint">
-            A hit requires a recorded market-cap peak at least 1.5× the entry market cap. Callers need 10 all-time calls and a 60% hit rate to qualify.
+            A hit requires a verified market-cap peak of at least 1.5× the submission entry within 24 hours. Callers need 10 counted calls and a 60% hit rate in their community to qualify.
             You still review and approve each person.
           </p>
           {recommendations.isLoading ? (
@@ -656,7 +657,7 @@ export default function AdminPanel() {
                       @{entry.caller.username} · {entry.allTimeCalls} calls · {pct(entry.certification.hitRatePct)} hit rate
                     </p>
                     <p className="mt-1 text-[10px] text-scanny-faint">
-                      {entry.certification.positiveCallsCount} calls reached 1.5× market cap · {pct(entry.certification.aggregateReturnPct)} total return
+                      {entry.certification.positiveCallsCount} calls reached 1.5× market cap in 24 hours · {pct(entry.certification.aggregateReturnPct)} total return
                     </p>
                   </div>
                   <button
@@ -800,7 +801,7 @@ export default function AdminPanel() {
           count={(callers.data?.entries ?? []).filter((entry) => entry.caller.certificationStatus === "certified" && entry.caller.certifiedBy === "system:auto-certify").length}
         />
         <p className="mb-4 text-[11px] leading-5 text-scanny-faint">
-          Callers monetized automatically when they hit the 10-call / 60% hit-rate gate. Discord team can still revoke or re-review any profile below.
+          Callers certified automatically when they hit the 10-call / 60% hit-rate gate. Discord team can still revoke or re-review any profile below.
         </p>
         {callers.isLoading ? (
           <div className="space-y-2">
@@ -988,9 +989,9 @@ export default function AdminPanel() {
                   </div>
                   <div className="mt-4 grid grid-cols-2 gap-y-4 border-t border-scanny-border pt-4 sm:grid-cols-4">
                     <Metric label="Call count" value={String(evaluation?.totalCallsCount ?? 0)} detail={`${evaluation?.positiveCallsCount ?? 0} reached 1.5×`} />
-                    <Metric label="Hit rate" value={pct(evaluation?.hitRatePct)} detail="1.5× peak, all-time" accent="text-scanny-accent" />
+                    <Metric label="Hit rate" value={pct(evaluation?.hitRatePct)} detail="1.5× market cap in 24 hours" accent="text-scanny-accent" />
                     <Metric label="Aggregate return" value={pct(evaluation?.aggregateReturnPct)} detail={`avg ${pct(evaluation?.avgReturnPct)}`} accent={(evaluation?.aggregateReturnPct ?? 0) >= 0 ? "text-scanny-accent" : "text-scanny-rose"} />
-                    <Metric label="Average / peak ATH" value={`${evaluation?.avgAthMultiplier.toFixed(2) ?? "—"}× / ${evaluation?.bestAthMultiplier.toFixed(2) ?? "—"}×`} detail={`avg entry ${evaluation?.avgMultiplier.toFixed(2) ?? "—"}×`} accent="text-scanny-cyan" />
+                    <Metric label="Average / best 24h peak" value={`${evaluation?.avgAthMultiplier.toFixed(2) ?? "—"}× / ${evaluation?.bestAthMultiplier.toFixed(2) ?? "—"}×`} detail={`avg current multiple ${evaluation?.avgMultiplier.toFixed(2) ?? "—"}×`} accent="text-scanny-cyan" />
                   </div>
                 </div>
 
@@ -1105,7 +1106,7 @@ export default function AdminPanel() {
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[760px] text-left text-[11px]">
                         <thead className="border-y border-scanny-border text-[9px] uppercase tracking-[0.14em] text-scanny-faint">
-                          <tr>{["Asset / mint", "Called", "Entry", "Current", "ATH", "Net return", "Route"].map((heading) => <th key={heading} className="px-3 py-2.5 font-medium">{heading}</th>)}</tr>
+                          <tr>{["Asset / mint", "Called", "Entry", "Current", "24h market-cap peak", "Scanner move", "Outcome"].map((heading) => <th key={heading} className="px-3 py-2.5 font-medium">{heading}</th>)}</tr>
                         </thead>
                         <tbody>
                           {data.calls.map((call) => (
@@ -1129,9 +1130,11 @@ export default function AdminPanel() {
                               <td className="whitespace-nowrap px-3 py-3 text-scanny-muted">{formatDate(call.calledAt)}</td>
                               <td className="px-3 py-3 font-mono text-scanny-muted">{usd(call.entryPriceUsd)}<span className="block text-[9px] text-scanny-faint">{usd(call.entryMarketCapUsd)} cap</span></td>
                               <td className="px-3 py-3 font-mono text-scanny-muted">{usd(call.currentPriceUsd)}<span className="block text-[9px] text-scanny-faint">{call.currentMultiplier.toFixed(2)}×</span></td>
-                              <td className="px-3 py-3 font-mono text-scanny-cyan">{usd(call.athPriceUsd)}<span className="block text-[9px] text-scanny-cyan/70">{call.athMultiplier.toFixed(2)}×</span></td>
+                              <td className="px-3 py-3 font-mono text-scanny-cyan">
+                                {verifiedPeak(call) === null ? "—" : usd(call.athMarketCapUsd)}
+                              </td>
                               <td className={`px-3 py-3 font-mono ${(call.netReturnPct ?? 0) >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}>{pct(call.netReturnPct)}</td>
-                              <td className="px-3 py-3 text-scanny-faint">Tracked</td>
+                              <td className="px-3 py-3 text-scanny-faint">{peakText(call)}</td>
                             </tr>
                           ))}
                         </tbody>

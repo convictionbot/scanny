@@ -1,3 +1,4 @@
+import { insertObservedCalls } from "./callEvidenceFixture";
 import {
   generateKeyPairSync,
   sign as signEd25519,
@@ -239,7 +240,7 @@ describe("Solana admin wallet authentication", () => {
       testCaller!,
       "default-guild",
     );
-    await db.insert(callsTable).values(
+    await insertObservedCalls(
       Array.from({ length: 10 }, (_, index) => ({
         callerId: testCaller!.id,
         mint: `AdminRouteMint${index}11111111111111111111111111`,
@@ -717,7 +718,7 @@ describe("caller certification persistence", () => {
     );
 
     try {
-      await db.insert(callsTable).values(
+      await insertObservedCalls(
         Array.from({ length: 10 }, (_, index) => ({
           callerId: caller!.id,
           mint: `AdminApprovalMint${index}1111111111111111111111111`,

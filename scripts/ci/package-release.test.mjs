@@ -24,6 +24,10 @@ test('the extracted release root is deployable without a checkout', () => {
     assert.equal(read('railway.json'), read('scripts/ci/railway-api.json'));
     assert.ok(read(JSON.parse(read('railway.json')).build.dockerfilePath));
     assert.ok(read('scripts/ci/smoke.mjs'));
+    const runner = read('lib/db/scripts/roles-release.mjs');
+    for (const [, file] of runner.matchAll(/migration\('([a-z0-9_]+\.sql)'\)/g)) {
+      assert.ok(read('lib/db/migrations/' + file), 'Missing release migration ' + file);
+    }
     assert.equal(existsSync(join(release, 'scanny-release.tgz')), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

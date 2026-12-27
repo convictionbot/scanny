@@ -519,6 +519,8 @@ export interface LiveScanOptions {
   webacyApiKey?: string;
   /** Opt in only for initial bot scans, never for price or status polling. */
   includeWebacyDetails?: boolean;
+  /** Submission entries must never join a quote dispatched before the click. */
+  freshEntry?: boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -566,7 +568,7 @@ export async function scanSolanaTokenLive(
     top10RpcPct,
     webacyResult,
   ] = await Promise.all([
-    quotesFor([mint], fetchImpl, "scan"),
+    quotesFor([mint], fetchImpl, options.freshEntry ? "entry" : "scan"),
     scanLinks(mint, fetchImpl),
     fetchJsonWithTimeout<RugCheckSummary>(
       `https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(mint)}/report/summary`,

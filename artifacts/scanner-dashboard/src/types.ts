@@ -38,6 +38,7 @@ export interface LeaderboardEntry {
 }
 
 export interface CalloutFeedEntry {
+  outcomeStatus?: "verified" | "tracking" | "unverified";
   id: number;
   mint: string;
   symbol: string;

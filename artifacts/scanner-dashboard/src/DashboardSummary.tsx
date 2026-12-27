@@ -6,6 +6,7 @@ export interface DashboardSummaryProps {
   lastUpdatedAt: Date | null;
   loading?: boolean;
   error?: string | null;
+  onRetry: () => void;
 }
 
 function countText(value: number | null | undefined): string {
@@ -15,7 +16,7 @@ function countText(value: number | null | undefined): string {
 }
 
 function refreshTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
 
 export default function DashboardSummary({
@@ -23,15 +24,24 @@ export default function DashboardSummary({
   lastUpdatedAt,
   loading = false,
   error = null,
+  onRetry,
 }: DashboardSummaryProps) {
-  const unavailable = overview === null;
-  const freshness = lastUpdatedAt
-    ? `Last successful refresh · ${refreshTime(lastUpdatedAt)}`
-    : loading
-      ? "Loading overview…"
-      : error
-        ? "Overview unavailable"
-        : "Not synced yet";
+  const warning = error && (
+    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-scanny-amber" role="alert">
+      <span>{overview ? "Refresh failed. These caller figures are stale." : "Caller data unavailable."}</span>
+      <button type="button" className="scanny-btn" onClick={onRetry} disabled={loading}>
+        {loading ? "Retrying…" : "Retry"}
+      </button>
+    </div>
+  );
+
+  if (!overview) {
+    return (
+      <section className="scanny-panel rounded-2xl p-4" data-testid="dashboard-summary" aria-busy={loading}>
+        {warning || <p role="status">Loading caller data…</p>}
+      </section>
+    );
+  }
 
   return (
     <section
@@ -43,7 +53,7 @@ export default function DashboardSummary({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="scanny-label">
-            Caller profiles · all connected communities
+            All time · One profile per caller per community
           </p>
           <h2
             id="dashboard-summary-title"
@@ -58,7 +68,7 @@ export default function DashboardSummary({
           data-testid="summary-freshness"
         >
           <Clock3 className="h-3.5 w-3.5" />
-          {freshness}
+          {lastUpdatedAt && <time dateTime={lastUpdatedAt.toISOString()}>Last successful refresh · {refreshTime(lastUpdatedAt)}</time>}
         </p>
       </div>
 
@@ -75,7 +85,7 @@ export default function DashboardSummary({
               className="scanny-num scanny-display mt-0.5 text-2xl font-bold text-scanny-text"
               data-testid="summary-certified"
             >
-              {unavailable ? "—" : countText(overview.counts.certifiedCallers)}
+              {countText(overview.counts?.certifiedCallers)}
             </p>
           </div>
         </div>
@@ -86,26 +96,19 @@ export default function DashboardSummary({
           </span>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-scanny-muted">
-              Awaiting review
+              Eligible profiles
             </p>
             <p
               className="scanny-num scanny-display mt-0.5 text-2xl font-bold text-scanny-text"
-              data-testid="summary-awaiting-review"
+              data-testid="summary-eligible"
             >
-              {unavailable ? "—" : countText(overview.counts.eligibleCallers)}
+              {countText(overview.counts?.eligibleCallers)}
             </p>
           </div>
         </div>
       </div>
 
-      {error && lastUpdatedAt && (
-        <p
-          className="mt-3 text-xs font-semibold text-scanny-amber"
-          role="status"
-        >
-          Refresh failed; showing the last successful overview.
-        </p>
-      )}
+      {warning && <div className="mt-3">{warning}</div>}
     </section>
   );
 }

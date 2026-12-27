@@ -1,3 +1,4 @@
+import { scoredCallFields, isResolvedCall, isNetPositiveCall, callPeakMultiplier, evaluateCallerCertification } from "./certificationEngine";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gte, gt, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
@@ -207,54 +208,43 @@ export async function getCommunityTradingAnalytics(
   const conditions = [eq(callsTable.guildId, communityId)];
   if (since) conditions.push(gte(callsTable.calledAt, since));
   const where = and(...conditions);
-  const dayBucket = sql`date_trunc('day', ${callsTable.calledAt})`;
-  // Telegram authorization may hold a row lock on this transaction. Do not
-  // submit concurrent queries to its single PostgreSQL client.
-  const [summaryRow] = await conn.select({
-    calls: sql<number>`count(*)::int`,
-    positiveCalls: sql<number>`count(*) filter (where ${callsTable.athMultiplier} >= 1.5)::int`,
-    averageAth: sql<number>`coalesce(avg(${callsTable.athMultiplier}), 0)::float`,
-    bestAth: sql<number>`coalesce(max(${callsTable.athMultiplier}), 0)::float`,
-    averageReturnPct: sql<number>`coalesce(avg(${callsTable.netReturnPct}), 0)::float`,
-  }).from(callsTable).where(where);
-  const daily = await conn.select({
-    day: sql<string>`to_char(${dayBucket}, 'YYYY-MM-DD')`,
-    calls: sql<number>`count(*)::int`,
-    positiveCalls: sql<number>`count(*) filter (where ${callsTable.athMultiplier} >= 1.5)::int`,
-  }).from(callsTable).where(where).groupBy(dayBucket).orderBy(dayBucket);
-  const recent = await conn.select({
-    id: callsTable.id,
-    mint: callsTable.mint,
-    symbol: callsTable.symbol,
-    name: callsTable.name,
-    calledAt: callsTable.calledAt,
-    entryMarketCapUsd: callsTable.entryMarketCapUsd,
-    currentMarketCapUsd: callsTable.currentMarketCapUsd,
-    athMultiplier: callsTable.athMultiplier,
-    currentMultiplier: callsTable.currentMultiplier,
-    netReturnPct: callsTable.netReturnPct,
+  // One consistent read, including during Telegram's authorization transaction.
+  // Reuse the certification evaluator so dashboard rates cannot drift.
+  const now = Date.now();
+  const rows = await conn.select({
+    ...scoredCallFields,
     callerName: callersTable.displayName,
     callerUsername: callersTable.username,
   }).from(callsTable)
     .leftJoin(callersTable, eq(callsTable.callerId, callersTable.id))
     .where(where)
-    .orderBy(desc(callsTable.calledAt))
-    .limit(30);
-  const summary = summaryRow ?? { calls: 0, positiveCalls: 0, averageAth: 0, bestAth: 0, averageReturnPct: 0 };
-  const calls = Number(summary.calls ?? 0);
-  const positiveCalls = Number(summary.positiveCalls ?? 0);
+    .orderBy(desc(callsTable.calledAt));
+  const scored = rows.filter(call => isResolvedCall(call, now));
+  const summary = evaluateCallerCertification(scored, now);
+  const days = new Map<string, { day: string; calls: number; positiveCalls: number }>();
+  for (const call of scored) {
+    const day = call.calledAt.toISOString().slice(0, 10);
+    const bucket = days.get(day) ?? { day, calls: 0, positiveCalls: 0 };
+    bucket.calls++;
+    if (isNetPositiveCall(call)) bucket.positiveCalls++;
+    days.set(day, bucket);
+  }
   return {
-    communityId,
-    range,
+    communityId, range,
     summary: {
-      calls,
-      positiveCalls,
-      hitRatePct: calls ? positiveCalls / calls * 100 : 0,
-      averageAth: Number(summary.averageAth ?? 0),
-      bestAth: Number(summary.bestAth ?? 0),
-      averageReturnPct: Number(summary.averageReturnPct ?? 0),
+      calls: summary.totalCallsCount,
+      positiveCalls: summary.positiveCallsCount,
+      hitRatePct: summary.hitRatePct,
+      averageAth: summary.avgAthMultiplier,
+      bestAth: summary.bestAthMultiplier,
+      averageReturnPct: summary.avgReturnPct,
     },
-    daily,
-    recent,
+    daily: [...days.values()].reverse(),
+    recent: scored.slice(0, 30).map(call => ({
+      id: call.id, mint: call.mint, symbol: call.symbol, name: call.name, calledAt: call.calledAt,
+      entryMarketCapUsd: call.entryMarketCapUsd, currentMarketCapUsd: call.currentMarketCapUsd,
+      athMultiplier: callPeakMultiplier(call), currentMultiplier: call.currentMultiplier,
+      netReturnPct: call.netReturnPct, callerName: call.callerName, callerUsername: call.callerUsername,
+    })),
   };
 }

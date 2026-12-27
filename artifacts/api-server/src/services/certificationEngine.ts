@@ -1,3 +1,4 @@
+import { CALL_WINDOW_MS, HIT_THRESHOLD_MULTIPLIER, positive } from "./priorCallEvidence";
 import { invalidEntry } from "./entryReview";
 import { db } from "@workspace/db";
 import {
@@ -7,41 +8,67 @@ import {
   certificationAuditLogTable,
   type Call,
 } from "@workspace/db/schema";
-import { and, desc, eq, inArray, ne, sql, getTableColumns } from "drizzle-orm";
+import { and, desc, eq, sql, getTableColumns } from "drizzle-orm";
 import {
   getGroupCallerByProfileId,
-  getOrCreateCallerGroupProfile,
+  combineCallerAndProfile,
   type GroupCaller,
 } from "./callerGroupService";
+
+export { CALL_WINDOW_MS };
 
 export const CERTIFICATION_RULES = {
   MIN_QUALIFYING_CALLS: 10,
   MIN_HIT_RATE_PCT: 60,
-  MIN_NET_POSITIVE_MULTIPLIER: 1.5,
+  MIN_NET_POSITIVE_MULTIPLIER: HIT_THRESHOLD_MULTIPLIER,
 } as const;
 
 export function canApproveCertificationException(status: string): boolean {
   return ["unqualified", "eligible", "revoked"].includes(status);
 }
 
-export const CALL_WINDOW_MS = 24 * 60 * 60 * 1000;
+// The mutable calls row may contain an old price high, inferred cap or
+// lifetime chart. Official reads are projections from verified observations.
+// Aliased SQL works both for a single table and joins with caller profiles.
+const verifiedCheckpoint = sql`
+  s.call_id = "calls"."id" and s.mint = "calls"."mint"
+  and s.quote_quality = 'verified' and s.market_cap_basis = 'market_cap'
+  and s.source in ('jupiter','geckoterminal') and s.pair_address ~ '^[1-9A-HJ-NP-Za-km-z]{32,44}$'
+  and s.price_usd > 0 and s.price_usd < 'Infinity'::float8
+  and s.liquidity_usd > 0 and s.liquidity_usd < 'Infinity'::float8
+  and s.return_multiple > 0 and s.return_multiple < 'Infinity'::float8
+  and s.market_cap_usd > 0 and s.market_cap_usd < 'Infinity'::float8
+  and s.captured_at >= s.target_at and s.pair_dead = false
+  and s.target_at > "calls"."called_at"
+  and s.captured_at <= "calls"."called_at" + interval '24 hours'
+  and s.captured_at <= (now() at time zone 'UTC')`;
 
-// Use the existing unique (call_id, horizon) index. Old, unpriced poll
-// attempts must not turn a gap in coverage into a losing call.
+export const verifiedPeakCap = sql<number>`greatest("calls"."entry_market_cap_usd",
+  (select max(s.market_cap_usd) from call_outcome_snapshots s where ${verifiedCheckpoint}),
+  (select max(p.market_cap_usd) from call_peak_observations p
+    where p.call_id = "calls"."id" and p.quote_quality = 'verified'
+      and p.market_cap_basis = 'market_cap' and p.source in ('jupiter','geckoterminal')
+      and p.pair_address ~ '^[1-9A-HJ-NP-Za-km-z]{32,44}$'
+      and p.price_usd > 0 and p.price_usd < 'Infinity'::float8
+      and p.market_cap_usd > 0 and p.market_cap_usd < 'Infinity'::float8
+      and p.observed_at > "calls"."called_at"
+      and p.observed_at <= "calls"."called_at" + interval '24 hours'
+      and p.observed_at <= (now() at time zone 'UTC'))
+)`;
+
 export const scoredCallFields = {
   ...getTableColumns(callsTable),
+  athMarketCapUsd: verifiedPeakCap.as("ath_market_cap_usd"),
+  athMultiplier: sql<number>`coalesce(${verifiedPeakCap} / nullif("calls"."entry_market_cap_usd", 0), 0)`.as("ath_multiplier"),
+  legacyCall: sql<boolean>`not exists (select 1 from call_previews p where p.call_id = "calls"."id")`.as("legacy_call"),
   invalidEntry: invalidEntry.as("invalid_entry"),
   hasPricedCheckpoint: sql<boolean>`exists (
-    select 1 from call_outcome_snapshots s
-    where s.call_id = "calls"."id" and s.mint = "calls"."mint"
-      and s.price_usd > 0 and s.liquidity_usd > 0 and s.return_multiple is not null
-      and s.captured_at >= s.target_at and s.pair_dead = false
-      and s.captured_at > "calls"."called_at"
-      and s.captured_at <= "calls"."called_at" + interval '24 hours'
+    select 1 from call_outcome_snapshots s where ${verifiedCheckpoint}
   )`.as("has_priced_checkpoint"),
 };
 
 export interface CallMetricInput {
+  legacyCall?: boolean;
   invalidEntry?: boolean;
   entryPriceUsd?: number;
   calledAt?: Date;
@@ -59,17 +86,13 @@ type CallPeakInput = Pick<
   "athMultiplier" | "entryMarketCapUsd" | "athMarketCapUsd"
 >;
 
-/** Peak multiple since the call: market-cap based when both caps are known. */
+/** No price, generic ATH or FDV fallback. */
 export function callPeakMultiplier(call: CallPeakInput): number {
   const entryMarketCapUsd = call.entryMarketCapUsd;
   const athMarketCapUsd = call.athMarketCapUsd;
-  return typeof entryMarketCapUsd === "number" &&
-    Number.isFinite(entryMarketCapUsd) &&
-    entryMarketCapUsd > 0 &&
-    typeof athMarketCapUsd === "number" &&
-    Number.isFinite(athMarketCapUsd)
+  return positive(entryMarketCapUsd) && positive(athMarketCapUsd)
     ? athMarketCapUsd / entryMarketCapUsd
-    : call.athMultiplier;
+    : Number.NaN;
 }
 
 export function isNetPositiveCall(call: CallPeakInput): boolean {
@@ -82,14 +105,22 @@ export function isNetPositiveCall(call: CallPeakInput): boolean {
 }
 
 export function isUnverifiedCall(call: CallMetricInput, nowMs: number, windowMs = CALL_WINDOW_MS) {
-  if (call.invalidEntry) return true;
+  if (call.invalidEntry || !positive(callPeakMultiplier(call))) return true;
+  if (call.legacyCall && !call.hasPricedCheckpoint && !isNetPositiveCall(call)) return true;
+  if (call.calledAt && !(+call.calledAt <= nowMs)) return true;
   if (call.entryPriceUsd !== undefined &&
       (!Number.isFinite(call.entryPriceUsd) || call.entryPriceUsd <= 0)) return true;
   return call.hasPricedCheckpoint === false && call.calledAt !== undefined &&
     nowMs - call.calledAt.getTime() >= windowMs && !isNetPositiveCall(call);
 }
 
+export function isResolvedCall(call: CallMetricInput, nowMs: number) {
+  return !isUnverifiedCall(call, nowMs) && (isNetPositiveCall(call) ||
+    (call.hasPricedCheckpoint !== false && (!call.calledAt || nowMs - +call.calledAt >= CALL_WINDOW_MS)));
+}
+
 export interface CallerCertificationEvaluation {
+  legacyReviewCount?: number;
   unverifiedCallsCount?: number;
   totalCallsCount: number;
   positiveCallsCount: number;
@@ -109,7 +140,7 @@ export function evaluateCallerCertification(
   history: CallMetricInput[],
   nowMs = Date.now(),
 ): CallerCertificationEvaluation {
-  const calls = history.filter(call => !isUnverifiedCall(call, nowMs));
+  const calls = history.filter(call => isResolvedCall(call, nowMs));
   const totalCallsCount = calls.length;
   const positiveCallsCount = calls.filter(isNetPositiveCall).length;
 
@@ -141,7 +172,7 @@ export function evaluateCallerCertification(
     totalCallsCount > 0
       ? Number(
           (
-            calls.reduce((acc, c) => acc + c.athMultiplier, 0) /
+            calls.reduce((acc, c) => acc + callPeakMultiplier(c), 0) /
             totalCallsCount
           ).toFixed(2),
         )
@@ -149,12 +180,12 @@ export function evaluateCallerCertification(
 
   const bestAthMultiplier =
     totalCallsCount > 0
-      ? Number(Math.max(...calls.map((c) => c.athMultiplier)).toFixed(2))
+      ? Number(Math.max(...calls.map(callPeakMultiplier)).toFixed(2))
       : 0;
 
   const meetsCallCount =
     totalCallsCount >= CERTIFICATION_RULES.MIN_QUALIFYING_CALLS;
-  const meetsHitRate = hitRatePct >= CERTIFICATION_RULES.MIN_HIT_RATE_PCT;
+  const meetsHitRate = totalCallsCount > 0 && positiveCallsCount * 100 >= totalCallsCount * CERTIFICATION_RULES.MIN_HIT_RATE_PCT;
 
   const failureReasons: string[] = [];
   if (!meetsCallCount) {
@@ -169,7 +200,8 @@ export function evaluateCallerCertification(
   }
 
   return {
-    unverifiedCallsCount: history.length - totalCallsCount,
+    legacyReviewCount: history.filter(call => call.legacyCall && !isResolvedCall(call, nowMs)).length,
+    unverifiedCallsCount: history.filter(call => isUnverifiedCall(call, nowMs)).length,
     totalCallsCount,
     positiveCallsCount,
     hitRatePct,
@@ -227,7 +259,7 @@ export function buildLeaderboard(
     .map(({ caller, calls }) => {
       const certification = evaluateCallerCertification(calls, now.getTime());
       const scopedCalls = calls.filter((c) =>
-        c.calledAt.getTime() >= cutoffMs && !isUnverifiedCall(c, now.getTime()));
+        c.calledAt.getTime() >= cutoffMs && isResolvedCall(c, now.getTime()));
 
       const totalCalls = scopedCalls.length;
       const positive = scopedCalls.filter(isNetPositiveCall).length;
@@ -252,7 +284,7 @@ export function buildLeaderboard(
         totalCalls > 0
           ? Number(
               (
-                scopedCalls.reduce((acc, c) => acc + c.athMultiplier, 0) /
+                scopedCalls.reduce((acc, c) => acc + callPeakMultiplier(c), 0) /
                 totalCalls
               ).toFixed(2),
             )
@@ -260,7 +292,7 @@ export function buildLeaderboard(
       const bestAthMultiplier =
         totalCalls > 0
           ? Number(
-              Math.max(...scopedCalls.map((c) => c.athMultiplier)).toFixed(2),
+              Math.max(...scopedCalls.map(callPeakMultiplier)).toFixed(2),
             )
           : 0;
 
@@ -325,6 +357,12 @@ export async function syncCallerEligibility(
 
   const evaluation = evaluateCallerCertification(calls);
 
+  // An existing standing must not be demoted solely because pre-migration
+  // evidence needs review. A new verified history can still qualify.
+  if (evaluation.legacyReviewCount && !evaluation.meetsAllAutomatedCriteria) {
+    return { caller, evaluation, autoCertified: false };
+  }
+
   // Never auto-certify revoked callers — only admin approve/exception may revive them.
   if (
     autoCertify &&
@@ -388,32 +426,24 @@ export async function syncCallerEligibility(
     return { caller: certifiedCaller, evaluation, autoCertified: true };
   }
 
-  if (
-    !autoCertify &&
-    caller.certificationStatus === "unqualified" &&
-    evaluation.meetsAllAutomatedCriteria
-  ) {
-    await db
+  const nextStatus = !autoCertify && caller.certificationStatus === "unqualified" && evaluation.meetsAllAutomatedCriteria
+    ? "eligible"
+    : caller.certificationStatus === "eligible" && !evaluation.meetsAllAutomatedCriteria
+      ? "unqualified" : null;
+  if (nextStatus) {
+    const [updated] = await db
       .update(callerGroupProfilesTable)
-      .set({ certificationStatus: "eligible", updatedAt: new Date() })
-      .where(eq(callerGroupProfilesTable.id, groupProfileId));
+      .set({ certificationStatus: nextStatus, updatedAt: new Date() })
+      .where(and(
+        eq(callerGroupProfilesTable.id, groupProfileId),
+        eq(callerGroupProfilesTable.certificationStatus, caller.certificationStatus),
+      ))
+      .returning();
+    // Do not let a stale eligibility check overwrite a concurrent admin
+    // action, or let an approval continue using a newly revoked status.
+    if (!updated) throw new Error("Caller certification changed during eligibility review. Refresh and retry.");
     return {
-      caller: (await getGroupCallerByProfileId(groupProfileId))!,
-      evaluation,
-      autoCertified: false,
-    };
-  }
-
-  if (
-    caller.certificationStatus === "eligible" &&
-    !evaluation.meetsAllAutomatedCriteria
-  ) {
-    await db
-      .update(callerGroupProfilesTable)
-      .set({ certificationStatus: "unqualified", updatedAt: new Date() })
-      .where(eq(callerGroupProfilesTable.id, groupProfileId));
-    return {
-      caller: (await getGroupCallerByProfileId(groupProfileId))!,
+      caller: { ...caller, certificationStatus: updated.certificationStatus, updatedAt: updated.updatedAt },
       evaluation,
       autoCertified: false,
     };
@@ -459,7 +489,7 @@ export async function approveCallerCertification(
     .where(
       and(
         eq(callerGroupProfilesTable.id, groupProfileId),
-        ne(callerGroupProfilesTable.certificationStatus, "certified"),
+        eq(callerGroupProfilesTable.certificationStatus, previousStatus),
       ),
     )
     .returning();
@@ -574,14 +604,19 @@ export async function revokeCallerCertification(
   });
   const previousStatus = caller.certificationStatus;
 
-  await db
+  const [revoked] = await db
     .update(callerGroupProfilesTable)
     .set({
       certificationStatus: "revoked",
       certificationNotes: reason,
       updatedAt: new Date(),
     })
-    .where(eq(callerGroupProfilesTable.id, groupProfileId));
+    .where(and(
+      eq(callerGroupProfilesTable.id, groupProfileId),
+      eq(callerGroupProfilesTable.certificationStatus, previousStatus),
+    ))
+    .returning();
+  if (!revoked) throw new Error("Caller certification changed before revocation completed.");
 
   await db.insert(certificationAuditLogTable).values({
     callerId: caller.callerId,
@@ -612,33 +647,11 @@ export async function getFullLeaderboard(options: {
       .where(options.guildId ? eq(callsTable.guildId, options.guildId) : undefined)
       .orderBy(desc(callsTable.calledAt)),
     db
-      .select()
+      .select({ profile: callerGroupProfilesTable, identity: callersTable })
       .from(callerGroupProfilesTable)
-      .where(
-        options.guildId
-          ? eq(callerGroupProfilesTable.guildId, options.guildId)
-          : undefined,
-      ),
+      .innerJoin(callersTable, eq(callerGroupProfilesTable.callerId, callersTable.id))
+      .where(options.guildId ? eq(callerGroupProfilesTable.guildId, options.guildId) : undefined),
   ]);
-  const groupKeys = new Set<string>();
-  for (const call of allCalls) {
-    groupKeys.add(`${call.guildId}\u0000${call.callerId}`);
-  }
-  for (const profile of existingProfiles) {
-    groupKeys.add(`${profile.guildId}\u0000${profile.callerId}`);
-  }
-  const groupPairs = Array.from(groupKeys, (key) => {
-    const [guildId, callerId] = key.split("\u0000");
-    return { guildId: guildId!, callerId: Number(callerId) };
-  });
-  const callerIds = [...new Set(groupPairs.map((pair) => pair.callerId))];
-  const identities = callerIds.length
-    ? await db
-        .select()
-        .from(callersTable)
-        .where(inArray(callersTable.id, callerIds))
-    : [];
-  const identityById = new Map(identities.map((caller) => [caller.id, caller]));
   const callsByGroupCaller = new Map<string, Call[]>();
   for (const call of allCalls) {
     const key = `${call.guildId}\u0000${call.callerId}`;
@@ -647,39 +660,10 @@ export async function getFullLeaderboard(options: {
     callsByGroupCaller.set(key, arr);
   }
 
-  const currentCallers = await Promise.all(
-    groupPairs.map(async ({ callerId, guildId }) => {
-      const identity = identityById.get(callerId);
-      if (!identity) return null;
-      const caller = await getOrCreateCallerGroupProfile(identity, guildId);
-      const key = `${guildId}\u0000${callerId}`;
-      const calls = callsByGroupCaller.get(key) ?? [];
-      if (
-        caller.certificationStatus !== "unqualified" &&
-        caller.certificationStatus !== "eligible"
-      ) {
-        return { caller, calls };
-      }
-
-      const evaluation = evaluateCallerCertification(calls);
-      const nextStatus = evaluation.meetsAllAutomatedCriteria
-        ? "eligible"
-        : "unqualified";
-      if (nextStatus === caller.certificationStatus) return { caller, calls };
-
-      await db
-        .update(callerGroupProfilesTable)
-        .set({ certificationStatus: nextStatus, updatedAt: new Date() })
-        .where(eq(callerGroupProfilesTable.id, caller.id));
-      return { caller: { ...caller, certificationStatus: nextStatus }, calls };
-    }),
-  );
-
-  return buildLeaderboard(
-    currentCallers.filter(
-      (entry): entry is { caller: GroupCaller; calls: Call[] } =>
-        entry !== null,
-    ),
-    options,
-  );
+  // A ranking refresh is a read. Submission and explicit eligibility checks
+  // own profile creation and transitions. Never infer a missing profile ID.
+  return buildLeaderboard(existingProfiles.map(({ profile, identity }) => ({
+    caller: combineCallerAndProfile(identity, profile),
+    calls: callsByGroupCaller.get(`${profile.guildId}\u0000${profile.callerId}`) ?? [],
+  })), options);
 }

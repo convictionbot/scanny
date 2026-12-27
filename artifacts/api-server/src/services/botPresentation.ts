@@ -3,7 +3,8 @@ export const SCANNY_HELP_TITLE = "Scanny Commands";
 export const SCANNY_HELP_DESCRIPTION =
   "Live Solana scanning and caller analytics.";
 
-export const DISMISS_WINDOW_SECONDS = 15;
+export const CALL_PREVIEW_TEXT = "Preview only. Only the original sender can submit. The entry is set at submission.";
+export const CALL_CONFIRMED_TEXT = "Call submitted. Refresh updates the display only.";
 
 export const BOT_COLORS = {
   scan: 0x4d86c6,
@@ -107,8 +108,9 @@ export function buildHelpSections(discord = false): HelpSection[] {
     {
       name: "Scanning",
       lines: [
-        `\`/scan <mint>\` — Full token scan; counts as caller activity unless removed within ${DISMISS_WINDOW_SECONDS} seconds`,
-        "*Or paste any Solana CA directly in chat*",
+        "`/scan <mint>` or paste a Solana address for a preview.",
+        "Only the sender can press Submit to record a call at the current entry.",
+        "Wait 120 seconds between calls across groups and verified linked accounts. Refresh never submits.",
         ...(discord ? ["`/display` — Choose scan fields for your DMs or a server you own"] : []),
       ],
     },
@@ -117,7 +119,7 @@ export function buildHelpSections(discord = false): HelpSection[] {
       lines: [
         "📝 Add thesis on a call — Submit or update your coin thesis",
         "`/pnl [mint]` — Live coin PnL; mint lookups use the first caller's entry and attribution",
-        "`/status` — Check caller status; a hit requires a 1.5x market-cap peak",
+        "`/status` — Check caller status; a hit requires a verified 1.5x market-cap peak within 24 hours",
         "`/callstatus` — See your last 10 calls, win rate and monetization eligibility",
         "`/wallet [address]` — Privately set or check your payout wallet",
       ],

@@ -140,7 +140,7 @@ export default function CallerPerformancePanel() {
         </table> : <p className="p-6 text-center text-sm text-scanny-muted">No callers match your filters.</p>}
         <div className="space-y-1 border-t border-scanny-border p-4 text-xs leading-5 text-scanny-muted sm:px-6">
           {totals.pending > 0 && <p className="text-scanny-amber">{totals.pending} pending or uncertain trades excluded.</p>}
-          <p>Hit rate counts calls that reached 1.5× within 24 hours. Win rate counts profitable closed trades. Realized P&amp;L includes fees on completed trades.</p>
+          <p>Hit rate counts calls that reached 1.5× the entry market cap within 24 hours. Win rate counts profitable closed trades. Realized P&amp;L includes fees on completed trades.</p>
           <p>Open estimates use sell quotes up to 90 seconds old, before exit fees. A dash means no result or no fresh quote. Unverified means the reward ledger could not confirm standing.</p>
         </div>
       </>}

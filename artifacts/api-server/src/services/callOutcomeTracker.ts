@@ -1,3 +1,4 @@
+import { positive } from "./priorCallEvidence";
 import { invalidEntry } from "./entryReview";
 import { quotesFor } from "./marketData";
 /**
@@ -68,6 +69,9 @@ export interface DueHorizonTask {
 }
 
 export interface TokenMarketQuote {
+  source: "jupiter" | "geckoterminal";
+  pairAddress: string | null;
+  marketCapBasis: "market_cap" | "fdv" | "unknown";
   receivedAt: Date;
   mint: string;
   priceUsd: number;
@@ -129,12 +133,26 @@ export function selectDueCallHorizons(
   return due;
 }
 
-export async function fetchBatchTokenQuotes(mints: string[], fetcher = fetch) {
+type Entry = { source: string; pairAddress: string; marketCapBasis: string };
+
+export function quoteQuality(entry: Entry | null, quote: TokenMarketQuote) {
+  if (!entry || !entry.pairAddress || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(entry.pairAddress)) return "missing_entry";
+  if (entry.marketCapBasis !== "market_cap" || quote.marketCapBasis !== "market_cap" ||
+      !positive(quote.marketCapUsd)) return "unsupported_basis";
+  if (entry.pairAddress !== quote.pairAddress) return "pool_mismatch";
+  if (entry.source !== quote.source) return "source_mismatch";
+  if (!positive(quote.liquidityUsd) || !positive(quote.priceUsd)) return "unexecutable";
+  return "verified";
+}
+
+export async function fetchBatchTokenQuotes(mints: string[], fetcher = fetch, preferGecko = false) {
   const quotes = new Map<string, TokenMarketQuote>();
-  for (const [mint, item] of await quotesFor(mints, fetcher, "outcomes")) {
+  for (const [mint, item] of await quotesFor(mints, fetcher, preferGecko ? "scan" : "outcomes")) {
     if (!item.liquidityUsd) continue;
     quotes.set(mint, {
-      mint, receivedAt: item.receivedAt, priceUsd: item.priceUsd, marketCapUsd: item.marketCap ?? item.fdv ?? null,
+      mint, receivedAt: item.receivedAt, priceUsd: item.priceUsd, marketCapUsd: item.marketCap ?? null,
+      source: item.source, pairAddress: item.pairAddress ?? null,
+      marketCapBasis: item.marketCap ? "market_cap" : item.fdv ? "fdv" : "unknown",
       liquidityUsd: item.liquidityUsd, volume5mUsd: item.volume.m5 ?? null,
       volume1hUsd: item.volume.h1 ?? null,
     });
@@ -168,7 +186,7 @@ async function syncCrossings(targets: Iterable<CallerToSync>) {
             guildId: target.guildId,
             profileId: profile.id,
           },
-          "Background tracker auto-certified caller after call crossed 1.5x",
+          "Background tracker auto-certified caller after a verified outcome",
         );
       }
     } catch (syncErr) {
@@ -213,6 +231,17 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
     const recentCalls = await db
       .select({
         id: callsTable.id,
+        entry: sql<Entry | null>`(
+          select jsonb_build_object('source', e.raw_snapshot #>> '{dataSources,0}',
+            'pairAddress', e.pair_address, 'marketCapBasis', e.raw_snapshot ->> 'marketCapBasis')
+          from token_scans e
+          where e.guild_id = "calls"."guild_id" and e.mint = "calls"."mint"
+            and e.scanned_at = "calls"."called_at"
+            and e.raw_snapshot #>> '{_botContext,entryCallId}' = "calls"."id"::text
+            and e.price_usd = "calls"."entry_price_usd" and e.market_cap_usd = "calls"."entry_market_cap_usd"
+            and e.liquidity_usd > 0 and e.liquidity_usd < 'Infinity'::float8
+          order by e.id limit 1
+        )`.as("entry"),
         callerId: callsTable.callerId,
         guildId: callsTable.guildId,
         mint: callsTable.mint,
@@ -224,7 +253,8 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         athMultiplier: callsTable.athMultiplier,
       })
       .from(callsTable)
-      .where(and(gte(callsTable.calledAt, windowStart), sql`not ${invalidEntry}`))
+      .where(and(gte(callsTable.calledAt, windowStart), sql`not ${invalidEntry}`,
+        sql`exists (select 1 from call_previews p where p.call_id = "calls"."id")`))
       .orderBy(desc(callsTable.calledAt));
 
     if (recentCalls.length === 0) {
@@ -256,12 +286,7 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       (call) => call.calledAt.getTime() >= liveRefreshCutoffMs,
     );
 
-    const mintsToFetch = [
-      ...due.map((task) => task.mint),
-      ...activeAthCalls.map((call) => call.mint),
-    ];
-
-    if (mintsToFetch.length === 0) {
+    if (!due.length && !activeAthCalls.length) {
       recordOperationSignal("callOutcomeTracker", true);
       return {
         snapshotsRecorded: 0,
@@ -270,7 +295,19 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       };
     }
 
-    const quotes = await fetchBatchTokenQuotes(mintsToFetch);
+    // Keep each batch on the entry provider. Provider fallback can inform a
+    // diagnostic mark but cannot silently replace the submitted valuation.
+    const callsById = new Map(recentCalls.map(c => [c.id, c]));
+    const requested = [...due.map(task => callsById.get(task.callId)!), ...activeAthCalls];
+    const bySource = async (gecko: boolean) => {
+      const mints = requested.filter(c => (c.entry?.source === "geckoterminal") === gecko).map(c => c.mint);
+      return mints.length ? fetchBatchTokenQuotes(mints, fetch, gecko) : new Map<string, TokenMarketQuote>();
+    };
+    const [geckoQuotes, jupiterQuotes] = await Promise.allSettled([bySource(true), bySource(false)]);
+    const lookup = (call: (typeof recentCalls)[number]) => {
+      const batch = call.entry?.source === "geckoterminal" ? geckoQuotes : jupiterQuotes;
+      return batch.status === "fulfilled" ? batch.value.get(call.mint) : undefined;
+    };
     // A paced run can span multiple batches. Preserve each batch's receipt time.
     let snapshotsRecorded = 0;
     const refreshedCallIds = new Set<number>();
@@ -278,30 +315,22 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
 
     const updateCallPeak = async (call: (typeof recentCalls)[number]) => {
       if (refreshedCallIds.has(call.id)) return;
-      const quote = quotes.get(call.mint);
-      if (!quote || quote.priceUsd <= 0 || quote.liquidityUsd <= 0) return;
+      const quote = lookup(call);
+      if (!quote || quoteQuality(call.entry, quote) !== "verified" || !positive(quote.marketCapUsd) ||
+          !positive(call.entryMarketCapUsd)) return;
       if (call.entryPriceUsd <= 0 || !inPeakWindow(call.calledAt, quote.receivedAt)) return;
 
       const capturedAt = quote.receivedAt;
       refreshedCallIds.add(call.id);
       const returnMultiple = quote.priceUsd / call.entryPriceUsd;
-      const marketCapUsd =
-        quote.marketCapUsd ??
-        (call.entryMarketCapUsd > 0
-          ? call.entryMarketCapUsd * returnMultiple
-          : 0);
+      const marketCapUsd = quote.marketCapUsd;
       const nextAthPrice = Math.max(call.athPriceUsd, quote.priceUsd);
       const nextAthMcap = Math.max(call.athMarketCapUsd, marketCapUsd);
-      const priceAthMult = nextAthPrice / call.entryPriceUsd;
-      const mcapAthMult =
-        call.entryMarketCapUsd > 0 ? nextAthMcap / call.entryMarketCapUsd : 0;
-      const nextAthMult = Math.max(
-        call.athMultiplier,
-        priceAthMult,
-        mcapAthMult,
-      );
+      const nextAthMult = nextAthMcap / call.entryMarketCapUsd;
 
-      await db
+      // A failed evidence insert must not advance the watermark and make
+      // this peak unrecoverable on retry. Ordinary marks need no transaction.
+      const writeMark = (writer: Pick<typeof db, "update">) => writer
         .update(callsTable)
         .set({
           currentPriceUsd: quote.priceUsd,
@@ -310,16 +339,23 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
           netReturnPct: (returnMultiple - 1) * 100,
           athPriceUsd: sql`greatest(${callsTable.athPriceUsd}, ${nextAthPrice})`,
           athMarketCapUsd: sql`greatest(${callsTable.athMarketCapUsd}, ${nextAthMcap})`,
-          athMultiplier: sql`greatest(${callsTable.athMultiplier}, ${nextAthMult})`,
+          athMultiplier: sql`greatest(${callsTable.athMarketCapUsd}, ${nextAthMcap}) / ${callsTable.entryMarketCapUsd}`,
           lastUpdatedAt: capturedAt,
         })
         .where(eq(callsTable.id, call.id));
 
-      if (nextAthMult > call.athMultiplier + 1e-9) {
-        await db.insert(callPeakObservationsTable).values({
-          callId: call.id, observedAt: capturedAt, priceUsd: quote.priceUsd,
-          marketCapUsd, athMultiplier: nextAthMult,
+      if (marketCapUsd > call.athMarketCapUsd) {
+        await db.transaction(async tx => {
+          await writeMark(tx);
+          await tx.insert(callPeakObservationsTable).values({
+            callId: call.id, observedAt: capturedAt, priceUsd: quote.priceUsd,
+            marketCapUsd, athMultiplier: nextAthMult,
+            source: quote.source, pairAddress: quote.pairAddress,
+            marketCapBasis: quote.marketCapBasis, quoteQuality: "verified",
+          });
         });
+      } else {
+        await writeMark(db);
       }
 
       // Trigger background eligibility check whenever a call crosses the 1.5x hit threshold
@@ -338,7 +374,8 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
     };
 
     for (const task of due) {
-      const quote = quotes.get(task.mint);
+      const parentCall = callsById.get(task.callId)!;
+      const quote = lookup(parentCall);
       // A missing market is not a verified loss. Leave it due for a bounded retry.
       if (!quote || task.entryPriceUsd <= 0) continue;
       const capturedAt = quote.receivedAt;
@@ -347,19 +384,19 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
       const priceUsd = quote.priceUsd;
       const returnMultiple = priceUsd / task.entryPriceUsd;
       const returnPct = (returnMultiple - 1) * 100;
-      const marketCapUsd = quote.marketCapUsd ??
-        (task.entryMarketCapUsd > 0 ? task.entryMarketCapUsd * returnMultiple : null);
-      // A delayed checkpoint is still a raw price observation. Freeze the
-      // scored peak at the pre-existing value once the call window has ended.
-      const parentCall = recentCalls.find((c) => c.id === task.callId);
-      const nextAthMult = parentCall && inPeakWindow(parentCall.calledAt, capturedAt)
-        ? Math.max(task.athMultiplier, Math.max(priceUsd, task.athPriceUsd) / task.entryPriceUsd)
-        : task.athMultiplier;
+      const marketCapUsd = quote.marketCapUsd;
+      const quality = quoteQuality(parentCall.entry, quote);
+      const inside = inPeakWindow(parentCall.calledAt, capturedAt);
+      const nextAthMult = quality === "verified" && positive(task.entryMarketCapUsd)
+        ? Math.max(task.athMarketCapUsd, inside ? marketCapUsd! : 0) / task.entryMarketCapUsd
+        : null;
 
       const checkpoint = {
         callId: task.callId,
         mint: task.mint,
         horizon: task.horizon,
+        source: quote.source, pairAddress: quote.pairAddress, marketCapBasis: quote.marketCapBasis,
+        quoteQuality: !inside && quality === "verified" ? "late" : quality,
         targetAt: task.targetAt,
         capturedAt,
         captureLagSec: lag,
@@ -387,9 +424,14 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
         snapshotsRecorded += 1;
       }
 
-      if (parentCall) {
-        await updateCallPeak(parentCall);
+      // A resolved miss can be the tenth qualifying call. Sync once on
+      // terminal capture even if a delayed price cannot change the peak.
+      if (task.horizon === "24h" && inserted.length) {
+        callersToSync.set(`${parentCall.callerId}:${parentCall.guildId}`, {
+          callerId: parentCall.callerId, guildId: parentCall.guildId,
+        });
       }
+      await updateCallPeak(parentCall);
     }
 
     // Also keep live ATH fresh for all calls in the last 24h so newly hitting calls
@@ -399,6 +441,8 @@ export async function pollCallOutcomesOnce(now = new Date()): Promise<{
     }
 
     const synced = await syncCrossings(callersToSync.values());
+    if (geckoQuotes.status === "rejected") throw geckoQuotes.reason;
+    if (jupiterQuotes.status === "rejected") throw jupiterQuotes.reason;
     const callersSynced = recovered.callersSynced + synced.callersSynced;
     const callersAutoCertified = recovered.callersAutoCertified + synced.callersAutoCertified;
     recordOperationSignal("callOutcomeTracker", true);

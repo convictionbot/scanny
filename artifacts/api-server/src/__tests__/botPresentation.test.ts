@@ -48,7 +48,7 @@ describe("botPresentation shared helpers", () => {
       "Help",
     ]);
     expect(joined).toContain("/scan");
-    expect(joined).toContain("within 15 seconds");
+    expect(joined).toContain("120 seconds");
     expect(joined).toContain("/pnl");
     expect(joined).toContain("/status");
     expect(joined).toContain("/callstatus");

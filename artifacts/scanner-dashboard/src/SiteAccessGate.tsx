@@ -61,12 +61,14 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   const permitted = !session.isError && canOpenWorkspace(session.data, connectedWallet);
 
   const clearPrivateCache = useCallback(() => {
-    void client.cancelQueries({
-      predicate: (query) => query.queryKey[0] !== getGetAdminWalletSessionQueryKey()[0],
-    });
-    client.removeQueries({
-      predicate: (query) => query.queryKey[0] !== getGetAdminWalletSessionQueryKey()[0],
-    });
+    // The public meter is independent of sign-in. Keep its last good snapshot
+    // if the guest session resolves during a vault refresh.
+    const filters = {
+      predicate: (query: { queryKey: readonly unknown[] }) =>
+        query.queryKey[0] !== getGetAdminWalletSessionQueryKey()[0] && query.queryKey[0] !== "vault-meter",
+    };
+    void client.cancelQueries(filters);
+    client.removeQueries(filters);
   }, [client]);
 
   const identity = JSON.stringify([

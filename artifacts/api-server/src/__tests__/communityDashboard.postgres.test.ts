@@ -66,9 +66,13 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
 
   it("isolates list, mutations and all analytics queries to managed guilds", async () => {
     const [caller] = await pg.db.insert(pg.callersTable).values({ discordUserId: callerId, username: "fixture", displayName: "Fixture" }).returning();
-    await pg.db.insert(pg.callsTable).values([ownGuild, otherGuild].map(guildId => ({ guildId, callerId: caller!.id, mint: guildId,
+    const fixtureCalls = await pg.db.insert(pg.callsTable).values([ownGuild, otherGuild].map(guildId => ({ guildId, callerId: caller!.id, mint: guildId,
       name: "test", symbol: "T", entryPriceUsd: 1, entryMarketCapUsd: 1, currentPriceUsd: 1, currentMarketCapUsd: 1,
-      athPriceUsd: 2, athMarketCapUsd: 2, athMultiplier: 2 })));
+      athPriceUsd: 2, athMarketCapUsd: 2, athMultiplier: 99, calledAt: new Date(Date.now() - 60_000) }))).returning();
+    await pg.db.insert(pg.callPeakObservationsTable).values(fixtureCalls.map(call => ({
+      callId: call.id, observedAt: new Date(+call.calledAt + 1000), marketCapUsd: 2, priceUsd: 1,
+      athMultiplier: 99, source: "jupiter", marketCapBasis: "market_cap", pairAddress: "P".repeat(32), quoteQuality: "verified",
+    })));
     expect((await request("/communities")).status).toBe(401);
     const list = await request("/communities", owner);
     expect(list.headers.get("cache-control")).toBe("private, no-store");
@@ -91,7 +95,7 @@ describe.skipIf(!testUrl)("scoped community dashboard (PostgreSQL)", () => {
     const analytics = (id: string) => `/trading?platform=discord&communityId=${id}&range=7d`;
     expect((await request(analytics(otherGuild), owner)).status).toBe(403);
     const data = await (await request(analytics(ownGuild), owner)).json();
-    expect(data).toMatchObject({ communityId: ownGuild, summary: { calls: 1, positiveCalls: 1 }, daily: [{ calls: 1 }], recent: [{ mint: ownGuild }] });
+    expect(data).toMatchObject({ communityId: ownGuild, summary: { calls: 1, positiveCalls: 1, bestAth: 2, averageAth: 2 }, daily: [{ calls: 1 }], recent: [{ mint: ownGuild }] });
     expect(JSON.stringify(data)).not.toContain(otherGuild);
   });
 

@@ -27,7 +27,7 @@ import { SCAN_FIELDS, isScanFieldList } from "../../../../shared/scanDisplay.mjs
 import { db } from "@workspace/db";
 import { isCommunityFeatureEnabled, type CommunityFeature } from "./communityDashboard";
 import { postMonetizedCallWebhook } from "./monetizationWebhook";
-import { sendNewCallPrivateSignal } from "./privateTraderSignal";
+import { checkCallPreview, createCallPreview, getPreviewFeature, submitCall } from "./callSubmission";
 import { createCardShareRedirectUrl } from "./cardShareLinks";
 import {
   callerGroupProfilesTable,
@@ -100,7 +100,6 @@ import {
   resetScanDisplayPreference,
   saveScanDisplayPreference,
 } from "./scanDisplay";
-import { mergeByWallet } from "./accountMerge";
 import { FEE_COLLECTION_SOLSCAN_URL } from "./treasuryConstants";
 import { getAttributedTelegramAvatarDataUri } from "./telegramAvatar";
 import {
@@ -125,6 +124,9 @@ import {
 } from "./botPresentation";
 
 export interface BotCommandContext {
+  /** Stable platform event ID. Anonymous channel messages can only be viewed. */
+  sourceEventId?: string;
+  receivedAt?: Date;
   discordUserId: string;
   username: string;
   displayName?: string;
@@ -177,15 +179,6 @@ export function createPnlShareActionRow(
 }
 
 let activeDiscordClient: Client | null = null;
-export const SCAN_DISMISS_WINDOW_MS = 15_000;
-
-export function canDismissScan(
-  messageCreatedAt: number,
-  now = Date.now(),
-): boolean {
-  const ageMs = now - messageCreatedAt;
-  return ageMs >= 0 && ageMs <= SCAN_DISMISS_WINDOW_MS;
-}
 
 async function fetchDiscordAvatarUrl(
   discordUserId: string,
@@ -320,8 +313,11 @@ async function getOrCreateCaller(ctx: BotCommandContext): Promise<GroupCaller> {
         guildId,
         certificationStatus: "unqualified",
       })
+      .onConflictDoNothing({ target: callersTable.discordUserId })
       .returning();
-    identity = created!;
+    identity = created ?? (await db.select().from(callersTable)
+      .where(eq(callersTable.discordUserId, ctx.discordUserId)).limit(1))[0];
+    if (!identity) throw new Error("Caller registration failed");
   } else {
     const nextDisplayName = ctx.displayName || ctx.username;
     const nextAvatarUrl = ctx.avatarUrl ?? identity.avatarUrl;
@@ -344,16 +340,9 @@ async function getOrCreateCaller(ctx: BotCommandContext): Promise<GroupCaller> {
     }
   }
 
-  // A caller row that is an alias of another platform's account keeps its own
-  // sign-in id but every call/profile belongs to the account.
-  const account = identity.accountId
-    ? (await db
-        .select()
-        .from(callersTable)
-        .where(eq(callersTable.id, identity.accountId))
-        .limit(1))[0] ?? identity
-    : identity;
-  return getOrCreateCallerGroupProfile(account, guildId);
+  // Legacy aliases could be created from a typed wallet. They cannot grant
+  // access to another platform identity's private standing or payout settings.
+  return getOrCreateCallerGroupProfile(identity, guildId);
 }
 
 async function saveTokenScanSnapshot(
@@ -362,6 +351,7 @@ async function saveTokenScanSnapshot(
   source: "chat-ca" | "scan" | "refresh" | "pnl",
   writer: Pick<typeof db, "insert"> = db,
   entryCallId?: number,
+  scannedAt?: Date,
 ): Promise<number> {
   const guildId = resolveGroupId(ctx);
   // Keep group prices for peak calculations without making a card viewer a scanner.
@@ -385,6 +375,7 @@ async function saveTokenScanSnapshot(
       }
     : undefined;
   const [savedScan] = await writer.insert(tokenScansTable).values({
+    scannedAt,
     mint: scan.mint,
     symbol: scan.symbol,
     name: scan.name,
@@ -423,87 +414,6 @@ async function saveTokenScanSnapshot(
     channelId: ctx.channelId ?? "#scanner",
   }).returning({ id: tokenScansTable.id });
   return savedScan!.id;
-}
-
-export async function deleteDismissedScanHistoryEntry(input: {
-  scanId: number;
-  mint: string;
-  discordUserId: string;
-  channelId: string;
-  callId?: number;
-  messageId?: string;
-}): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const [scan] = await tx
-      .select({
-        id: tokenScansTable.id,
-        guildId: tokenScansTable.guildId,
-      })
-      .from(tokenScansTable)
-      .where(
-        and(
-          eq(tokenScansTable.id, input.scanId),
-          eq(tokenScansTable.mint, input.mint),
-          eq(tokenScansTable.scannedByDiscordId, input.discordUserId),
-          eq(tokenScansTable.channelId, input.channelId),
-        ),
-      )
-      .limit(1);
-    if (!scan) return false;
-
-    let callToDelete:
-      | {
-          id: number;
-          callerId: number;
-          guildId: string;
-          messageId: string | null;
-        }
-      | undefined;
-    if (input.callId !== undefined) {
-      if (!scan.guildId) return false;
-      const [call] = await tx
-        .select({
-          id: callsTable.id,
-          callerId: callsTable.callerId,
-          guildId: callsTable.guildId,
-          messageId: callsTable.messageId,
-        })
-        .from(callsTable)
-        .innerJoin(callersTable, eq(callsTable.callerId, callersTable.id))
-        .where(
-          and(
-            eq(callsTable.id, input.callId),
-            eq(callsTable.mint, input.mint),
-            eq(callsTable.guildId, scan.guildId),
-            eq(callsTable.channelId, input.channelId),
-            eq(callersTable.discordUserId, input.discordUserId),
-          ),
-        )
-        .limit(1);
-      if (!call || (call.messageId && call.messageId !== input.messageId)) {
-        return false;
-      }
-      callToDelete = call;
-    }
-
-    const [deletedScan] = await tx
-      .delete(tokenScansTable)
-      .where(eq(tokenScansTable.id, scan.id))
-      .returning({ id: tokenScansTable.id });
-    if (!deletedScan) return false;
-
-    if (callToDelete) {
-      const [deletedCall] = await tx
-        .delete(callsTable)
-        .where(eq(callsTable.id, callToDelete.id))
-        .returning({ id: callsTable.id });
-      if (!deletedCall) {
-        throw new Error("The matching caller record could not be removed.");
-      }
-    }
-
-    return true;
-  });
 }
 
 export async function getPersonalScanTracking(
@@ -727,6 +637,7 @@ async function getFirstPnlScanForMint(mint: string, guildId: string) {
       and(
         eq(tokenScansTable.mint, mint),
         sql`${scanGuildIdExpr} = ${guildId}`,
+        sql`${tokenScansTable.rawSnapshot} #>> '{_botContext,observation}' is null`,
       ),
     )
     .orderBy(asc(tokenScansTable.scannedAt), asc(tokenScansTable.id))
@@ -931,6 +842,7 @@ async function getFirstChatCaPerformanceForMintInGuild(
         eq(tokenScansTable.mint, scan.mint),
         sql`${tokenScansTable.rawSnapshot}->'_botAttribution'->>'kind' = 'chat-ca'`,
         sql`${scanGuildIdExpr} = ${guildId}`,
+        sql`${tokenScansTable.rawSnapshot} #>> '{_botContext,observation}' is null`,
       ),
     )
     .orderBy(asc(tokenScansTable.scannedAt), asc(tokenScansTable.id))
@@ -1001,6 +913,7 @@ async function loadLiveScan(mint: string, guildId: string) {
       and(
         eq(tokenScansTable.mint, scan.mint),
         sql`${scanGuildIdExpr} = ${guildId}`,
+        sql`${tokenScansTable.rawSnapshot} #>> '{_botContext,observation}' is null`,
       ),
     )
     .orderBy(asc(tokenScansTable.scannedAt), asc(tokenScansTable.id))
@@ -1029,93 +942,81 @@ async function buildLiveScanCard(
 }
 
 // Viewing an existing card must never create a call or trigger trading signals.
-export async function refreshLiveScanCard(mint: string, ctx: BotCommandContext) {
-  // Both platforms can refresh an old card without executing a slash command.
-  if (!await isCommunityFeatureEnabled(ctx.guildId, "scan")) {
-    throw new Error(disabledCommunityFeatureMessage("scan"));
+export async function refreshLiveScanCard(mint: string, ctx: BotCommandContext, previewId?: number) {
+  const guildId = resolveGroupId(ctx);
+  const feature = previewId === undefined ? "scan" : await getPreviewFeature({
+    previewId, guildId, channelId: ctx.channelId ?? "", mint,
+  });
+  if (!feature) throw new Error("Preview no longer available");
+  if (!await isCommunityFeatureEnabled(guildId, feature)) {
+    throw new Error(disabledCommunityFeatureMessage(feature));
   }
-  const { scan, initialScan } = await loadLiveScan(mint, resolveGroupId(ctx));
-  if (initialScan) {
-    await saveTokenScanSnapshot(scan, ctx, "refresh");
-  }
+  const { scan, initialScan } = await loadLiveScan(mint, guildId);
+  await saveTokenScanSnapshot(scan, ctx, "refresh");
   return { scan, scanCard: await buildLiveScanCard(scan, ctx, initialScan) };
 }
 
-export async function recordLiveScanAndCall(params: {
+export async function previewLiveScan(params: {
   mint: string;
   ctx: BotCommandContext;
   chatCaAttribution?: boolean;
 }) {
-  const guildId = resolveGroupId(params.ctx);
-  const { scan, initialScan } = await loadLiveScan(params.mint, guildId);
-
-  const caller = await getOrCreateCaller(params.ctx);
-  const existingForMint = await db
-    .select()
-    .from(callsTable)
-    .where(
-      and(
-        eq(callsTable.mint, scan.mint),
-        eq(callsTable.guildId, guildId),
-      ),
-    )
-    .limit(1);
-
-  // Bind the exact entry pool and valuation basis to this call. The two
-  // records share the transaction timestamp, even during concurrent scans.
-  const { call, scanHistoryId } = await db.transaction(async (tx) => {
-    const [call] = await tx
-      .insert(callsTable)
-      .values({
-        callerId: caller.callerId,
-        mint: scan.mint,
-        symbol: scan.symbol,
-        name: scan.name,
-        guildId,
-        channelId: params.ctx.channelId ?? "#alpha-calls",
-        entryPriceUsd: scan.priceUsd,
-        entryMarketCapUsd: scan.marketCapUsd,
-        currentPriceUsd: scan.priceUsd,
-        currentMarketCapUsd: scan.marketCapUsd,
-        athPriceUsd: scan.priceUsd,
-        athMarketCapUsd: scan.marketCapUsd,
-        currentMultiplier: 1,
-        athMultiplier: 1,
-        netReturnPct: 0,
-        isFirstCall: existingForMint.length === 0,
+  const { ctx } = params;
+  const guildId = resolveGroupId(ctx);
+  const receivedAt = ctx.receivedAt ?? new Date();
+  const { scan: live, initialScan } = await loadLiveScan(params.mint, guildId);
+  const preview = ctx.sourceEventId && ctx.channelId
+    ? await createCallPreview({
+        sourceEventId: ctx.sourceEventId, senderId: ctx.discordUserId,
+        channelId: ctx.channelId, guildId, receivedAt, scan: live,
+        chatCaAttribution: params.chatCaAttribution,
       })
-      .returning();
+    : undefined;
+  const scan = preview?.scan ?? live;
+  const scanCard = await buildLiveScanCard(scan, ctx, initialScan);
+  return { scan, scanCard, embed: renderScanCardDiscordEmbed(scanCard), previewId: preview?.id };
+}
 
-    if (!call) throw new Error("Call was not saved");
-    const scanHistoryId = await saveTokenScanSnapshot(
-      scan, params.ctx, params.chatCaAttribution ? "chat-ca" : "scan", tx, call.id,
-    );
-    return { call, scanHistoryId };
+export async function confirmScan(
+  previewId: number, ctx: BotCommandContext, messageId: string,
+) {
+  const guildId = resolveGroupId(ctx);
+  if (!ctx.channelId || !Number.isSafeInteger(previewId) || previewId <= 0)
+    return { status: "missing" as const };
+  const result = await submitCall({
+    previewId, receivedAt: ctx.receivedAt, senderId: ctx.discordUserId, guildId, channelId: ctx.channelId, messageId,
+    getCaller: () => getOrCreateCaller(ctx),
+    loadScan: mint => scanSolanaTokenLive(mint, { includeWebacyDetails: true, freshEntry: true }),
+    saveSnapshot: (scan, tx, callId, pasted, submittedAt) =>
+      saveTokenScanSnapshot(scan, ctx, pasted ? "chat-ca" : "scan", tx, callId, submittedAt),
   });
-
-  if (process.env["PRIVATE_TRADER_WEBHOOK_URL"]) {
-    try { await sendNewCallPrivateSignal(call, caller, scan); }
-    catch { logger.warn("Private trader signal could not be queued."); }
+  if (result.status === "submitted") {
+    const { call, scan, caller } = result;
+    // A notification failure cannot undo an already committed confirmation.
+    try {
+      const synced = await syncCallerEligibility(caller.id);
+      if (synced.caller.certificationStatus === "certified") {
+        void postMonetizedCallWebhook({
+          callId: call.id, isFirstCall: call.isFirstCall, guildId, channelId: call.channelId,
+          caller: synced.caller, evaluation: synced.evaluation, scan,
+        }, { warn: message => logger.warn(message) });
+      }
+    } catch (err) {
+      logger.warn({ err, callId: call.id }, "Could not sync caller status after submission");
+    }
   }
-  const syncResult = await syncCallerEligibility(caller.id);
-  if (syncResult.caller.certificationStatus === "certified") {
-    void postMonetizedCallWebhook(
-      {
-        callId: call.id,
-        isFirstCall: call.isFirstCall,
-        guildId,
-        channelId: call.channelId,
-        caller: syncResult.caller,
-        evaluation: syncResult.evaluation,
-        scan,
-      },
-      { warn: (message) => logger.warn(message) },
-    );
-  }
-  const scanCard = await buildLiveScanCard(scan, params.ctx, initialScan);
-  const embed = renderScanCardDiscordEmbed(scanCard);
+  return result;
+}
 
-  return { scan, scanCard, embed, call, scanHistoryId };
+export function submissionMessage(result: Awaited<ReturnType<typeof confirmScan>>): string {
+  switch (result.status) {
+    case "submitted": return "Call submitted at the current entry. Wait 120 seconds before your next call.";
+    case "cooldown": return `Wait ${result.remainingSeconds}s before submitting another call. Nothing was queued.`;
+    case "duplicate": return "This call has already been submitted.";
+    case "forbidden": return "Only the original sender can submit this preview.";
+    case "disabled": return disabledCommunityFeatureMessage(result.feature);
+    default: return "This preview is unavailable. Scan again for a new preview.";
+  }
 }
 
 export async function executeDiscordCommand(
@@ -1134,7 +1035,7 @@ export async function executeDiscordCommand(
       if (!await isCommunityFeatureEnabled(ctx.guildId, "autoScan")) {
         return { command: "auto_scan", content: "Automatic address scans are disabled in this community." };
       }
-      const result = await recordLiveScanAndCall({
+      const result = await previewLiveScan({
         mint: addresses[0]!,
         ctx,
         chatCaAttribution: true,
@@ -1145,7 +1046,7 @@ export async function executeDiscordCommand(
         scan: result.scan,
         scanCard: result.scanCard,
         embed: result.embed,
-        data: { callId: result.call.id, scanId: result.scanHistoryId },
+        data: { previewId: result.previewId },
       };
     }
   }
@@ -1163,7 +1064,7 @@ export async function executeDiscordCommand(
         content: `Usage: \`/${cmd} <solana_mint_address>\` (e.g. \`/${cmd} DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\`)`,
       };
     }
-    const result = await recordLiveScanAndCall({
+    const result = await previewLiveScan({
       mint: arg1,
       ctx,
     });
@@ -1173,7 +1074,7 @@ export async function executeDiscordCommand(
       scan: result.scan,
       scanCard: result.scanCard,
       embed: result.embed,
-      data: { callId: result.call.id, scanId: result.scanHistoryId },
+      data: { previewId: result.previewId },
     };
   }
 
@@ -1290,12 +1191,12 @@ export async function executeDiscordCommand(
       };
     }
 
-    const [{ marketCapHistory, chartReceivedMs }, observedPeakMarketCapRows] = await Promise.all([
+    const [marketCapHistory, observedPeakMarketCapRows] = await Promise.all([
       getPnlMarketCapCandles(
         selectedMint,
         trackedAt.toISOString(),
         scan.bondingCurvePool,
-      ).then(marketCapHistory => ({ marketCapHistory, chartReceivedMs: Date.now() })),
+      ),
       call
         ? db
             .select({ marketCapUsd: tokenScansTable.marketCapUsd })
@@ -1338,47 +1239,9 @@ export async function executeDiscordCommand(
         ? Math.max(currentMarketCapMultiplier, peakMarketCapUsd / entryMarketCapUsd)
         : pnl.athMultiplier;
     const marketCapReturnPct = (currentMarketCapMultiplier - 1) * 100;
-    // The card can show lifetime performance. Only evidence received within
-    // (calledAt, calledAt + 24h] may change official peaks or caller standing.
-    const scanMs = Date.parse(scan.fetchedAt);
-    const cutoffMs = trackedAt.getTime() + LIVE_ATH_REFRESH_WINDOW_MS;
-    if (call && scanMs > trackedAt.getTime() && scanMs <= cutoffMs) {
-      // The chart may have arrived after the scan crossed the deadline.
-      const scoredChartPeak = marketCapHistory && chartReceivedMs <= cutoffMs &&
-        marketCapHistory.endTimeSec * 1000 <= cutoffMs ? historicalPeakMarketCapUsd ?? 0 : 0;
-      await db
-        .update(callsTable)
-        .set({
-          currentPriceUsd: scan.priceUsd,
-          currentMarketCapUsd: scan.marketCapUsd,
-          currentMultiplier: pnl.currentMultiplier,
-          // The chart may show saved scan history. Only the tracker can
-          // promote a past scan after verifying its entry and pool.
-          athMultiplier: sql`greatest(${callsTable.athMultiplier}, ${pnl.athMultiplier})`,
-          athPriceUsd: sql`greatest(${callsTable.athPriceUsd}, ${scan.priceUsd})`,
-          athMarketCapUsd: sql`greatest(${callsTable.athMarketCapUsd}, ${scoredChartPeak}, ${scan.marketCapUsd})`,
-          netReturnPct: pnl.netReturnPct,
-          lastUpdatedAt: new Date(),
-        })
-        .where(eq(callsTable.id, call.id));
-      const [callIdentity] = await db
-        .select()
-        .from(callersTable)
-        .where(eq(callersTable.id, call.callerId))
-        .limit(1);
-      if (callIdentity) {
-        const callGroupCaller = await getOrCreateCallerGroupProfile(
-          callIdentity,
-          call.guildId,
-        );
-        await syncCallerEligibility(callGroupCaller.id);
-      }
-    }
-    await saveTokenScanSnapshot(
-      scan,
-      ctx,
-      guildId.startsWith("telegram:") ? "pnl" : "scan",
-    );
+    // A display request is only an observation. The tracker independently
+    // checks timing, pool and valuation provenance before crediting a hit.
+    await saveTokenScanSnapshot(scan, ctx, "pnl");
 
     const trackedAge = formatCallAge(Date.now() - trackedAt.getTime());
     const trackingLabel = call ? "Called" : "First scanned";
@@ -1542,35 +1405,22 @@ export async function executeDiscordCommand(
     const caller = await getOrCreateCaller(ctx);
     if (arg1) {
       const now = new Date();
-      if (isPrivateGroupId(guildId)) {
-        await Promise.all([
-          db
-            .update(callersTable)
+      await db.transaction(async tx => {
+        if (isPrivateGroupId(guildId)) {
+          await tx.update(callersTable)
             .set({ payoutWallet: arg1, updatedAt: now })
-            .where(eq(callersTable.id, caller.callerId)),
-          db
-            .update(callerGroupProfilesTable)
-            .set({ payoutWallet: arg1, updatedAt: now })
-            .where(eq(callerGroupProfilesTable.callerId, caller.callerId)),
-        ]);
-      } else {
-        await db
-          .update(callerGroupProfilesTable)
+            .where(eq(callersTable.id, caller.callerId));
+        }
+        await tx.update(callerGroupProfilesTable)
           .set({ payoutWallet: arg1, updatedAt: now })
           .where(eq(callerGroupProfilesTable.id, caller.id));
-      }
-      const linked = await mergeByWallet(caller.callerId, arg1).catch(() => ({
-        callerId: caller.callerId,
-        merged: false,
-      }));
+      });
       const maskedWallet = maskPayoutWalletAddress(arg1);
       return {
         command: "wallet",
         ephemeral: true,
-        content: linked.merged
-          ? `Payout wallet saved as \`${maskedWallet}\`. That wallet is already on another platform, so both accounts are now one.`
-          : `Payout wallet saved as \`${maskedWallet}\`. Future payouts will be recorded to this address; no on-chain transfer is sent.`,
-        data: { updated: true, maskedWallet, linked: linked.merged },
+        content: `Payout address saved as \`${maskedWallet}\`. Verify the same wallet in your dashboard before payout. Accounts remain separate.`,
+        data: { updated: true, maskedWallet, linked: false },
       };
     }
 
@@ -1609,7 +1459,7 @@ export async function executeDiscordCommand(
         color: statusEmbedColor(caller.certificationStatus),
         fields: [
           {
-            name: "All-Time Calls",
+            name: "Verified calls",
             value: `**${evalRes.totalCallsCount} / 10**`,
             inline: true,
           },
@@ -1619,12 +1469,15 @@ export async function executeDiscordCommand(
             inline: true,
           },
           {
-            name: "Net-Positive Calls",
+            name: "24h market-cap hits",
             value: `**${evalRes.positiveCallsCount} / ${evalRes.totalCallsCount}** (≥1.5x market-cap peak)`,
             inline: true,
           },
         ],
-        footerText: `Best ATH: ${formatMultiplier(evalRes.bestAthMultiplier)} • Avg ATH: ${formatMultiplier(evalRes.avgAthMultiplier)}`,
+        footerText: [
+          `Best verified peak: ${formatMultiplier(evalRes.bestAthMultiplier)} • Average: ${formatMultiplier(evalRes.avgAthMultiplier)}`,
+          evalRes.legacyReviewCount ? `Older calls awaiting evidence review: ${evalRes.legacyReviewCount}` : "",
+        ].filter(Boolean).join(" · "),
         timestamp: new Date().toISOString(),
       },
       data: { caller, evaluation: evalRes },
@@ -1738,8 +1591,7 @@ function toDiscordJsEmbed(
 export function createDiscordScanActionRows(
   scan: LiveTokenAnalytics,
   callId?: number,
-  // Kept for signature compatibility; dismissal is no longer a button.
-  _scanHistoryId?: number,
+  previewId?: number,
 ): ActionRowBuilder<ButtonBuilder>[] {
   const actionRow = new ActionRowBuilder<ButtonBuilder>();
   actionRow.addComponents(
@@ -1769,6 +1621,10 @@ export function createDiscordScanActionRows(
       .setStyle(ButtonStyle.Secondary),
   );
 
+  if (previewId && !callId) {
+    actionRow.addComponents(new ButtonBuilder().setCustomId(`scan:submit:${previewId}`)
+      .setLabel("Submit").setStyle(ButtonStyle.Primary));
+  }
   return [actionRow];
 }
 
@@ -1784,7 +1640,7 @@ export const SLASH_COMMANDS = [
     ),
   new SlashCommandBuilder()
     .setName("scan")
-    .setDescription("Scan a token; counts as caller activity unless dismissed")
+    .setDescription("Preview a token. Only you can submit it as a call.")
     .addStringOption((opt) =>
       opt.setName("mint").setDescription("Solana token mint address").setRequired(true),
     ),
@@ -1914,7 +1770,7 @@ export async function sendDiscordMonetizationWelcome(
   const user = await activeDiscordClient.users.fetch(discordUserId);
   await user.send({
     content:
-      `🎉 Congratulations <@${discordUserId}>, you've been monetized!\n\nTo link your payout wallet, send \`/wallet <Solana address>\` in this private chat. The bot will confirm with a masked address. Never share your seed phrase or private key. Payouts are sent manually after admin confirmation.`,
+      `🎉 Congratulations <@${discordUserId}>, you've been monetized!\n\nTo save your payout address, send \`/wallet <Solana address>\` in this private chat. The bot will confirm with a masked address. Verify ownership in your dashboard. Never share your seed phrase or private key. Payouts are sent manually after admin confirmation.`,
     allowedMentions: { users: [discordUserId], parse: [] },
   });
   if (!image) return { messageSent: true, cardSent: false };
@@ -2118,9 +1974,10 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
     });
 
     client.on("interactionCreate", async (interaction) => {
+      const receivedAt = new Date();
       try {
         if (interaction.isChatInputCommand()) {
-          await handleSlashInteraction(interaction);
+          await handleSlashInteraction(interaction, receivedAt);
         } else if (
           (interaction.isStringSelectMenu() || interaction.isButton()) &&
           interaction.customId.startsWith("display:")
@@ -2128,7 +1985,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
           await handleDisplayChange(interaction);
         } else if (interaction.isButton()) {
           if (await handleSupportTicketButton(interaction)) return;
-          await handleScanButton(interaction);
+          await handleScanButton(interaction, receivedAt);
         } else if (interaction.isModalSubmit()) {
           await handleThesisModalSubmit(interaction);
         }
@@ -2141,6 +1998,7 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
     });
 
     client.on("messageCreate", async (message) => {
+      const receivedAt = new Date();
       if (message.author.bot) return;
       if (message.channel.isDMBased()) {
         const input = message.content.trim();
@@ -2182,6 +2040,8 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
 
       try {
         const res = await executeDiscordCommand(addresses[0]!, {
+          receivedAt,
+          sourceEventId: message.id && `discord:message:${message.id}`,
           discordUserId: message.author.id,
           username: message.author.username,
           displayName: message.author.displayName,
@@ -2190,21 +2050,10 @@ export async function startDiscordBotIfConfigured(): Promise<void> {
           guildId: message.guildId ?? `discord-dm:${message.author.id}`,
         });
         if (res.embed && res.scan) {
-          const callId =
-            typeof res.data?.callId === "number" ? res.data.callId : undefined;
-          const card = await buildScanCardMessage({
-            payload: res.embed,
-            scan: res.scan,
-            callId,
-            guildId: message.guildId ?? undefined,
-          });
-          const replyMessage = await message.reply(card);
-          if (callId !== undefined) {
-            await db
-              .update(callsTable)
-              .set({ messageId: replyMessage.id })
-              .where(eq(callsTable.id, callId));
-          }
+          await message.reply(await buildScanCardMessage({
+            payload: res.embed, scan: res.scan, guildId: message.guildId ?? undefined,
+            previewId: typeof res.data?.previewId === "number" ? res.data.previewId : undefined,
+          }));
         }
       } catch (err) {
         logger.warn({ err }, "Auto-CA scan failed");
@@ -2318,6 +2167,7 @@ async function handleDisplayChange(
 
 async function handleSlashInteraction(
   interaction: ChatInputCommandInteraction,
+  receivedAt: Date,
 ) {
   const cmd = interaction.commandName;
   if (cmd === TICKET_PANEL_COMMAND_NAME) {
@@ -2359,6 +2209,8 @@ async function handleSlashInteraction(
 
   try {
     const res = await executeDiscordCommand(`/${cmd} ${arg}`.trim(), {
+      receivedAt,
+      sourceEventId: interaction.id && `discord:interaction:${interaction.id}`,
       ephemeral,
       discordUserId: interaction.user.id,
       username: interaction.user.username,
@@ -2379,26 +2231,10 @@ async function handleSlashInteraction(
         ...(shareButton ? { components: [shareButton] } : {}),
       });
     } else if (res.embed && res.scan) {
-      const callId =
-        typeof res.data?.callId === "number" ? res.data.callId : undefined;
-      const card = await buildScanCardMessage({
-        payload: res.embed,
-        scan: res.scan,
-        callId,
-        guildId: interaction.guildId ?? undefined,
-      });
-      const replyMessage = await interaction.editReply(card);
-      if (callId !== undefined && interaction.guildId) {
-        await db
-          .update(callsTable)
-          .set({ messageId: replyMessage.id })
-          .where(
-            and(
-              eq(callsTable.id, callId),
-              eq(callsTable.guildId, interaction.guildId),
-            ),
-          );
-      }
+      await interaction.editReply(await buildScanCardMessage({
+        payload: res.embed, scan: res.scan, guildId: interaction.guildId ?? undefined,
+        previewId: typeof res.data?.previewId === "number" ? res.data.previewId : undefined,
+      }));
     } else if (res.embed) {
       // Embed-only results (/status, /callstatus, /help, /treasury) have no
       // scan card to build, so send the embed itself.
@@ -2419,7 +2255,7 @@ async function handleSlashInteraction(
 }
 
 // The thesis button identifies this exact call, even if the same mint was called again.
-function scanCardCallId(message: ButtonInteraction["message"]): number | undefined {
+function scanCardId(message: ButtonInteraction["message"], kind: "call" | "preview"): number | undefined {
   for (const component of message.components) {
     const item = component.toJSON();
     const rows = item.type === ComponentType.Container ? item.components : [item];
@@ -2427,7 +2263,7 @@ function scanCardCallId(message: ButtonInteraction["message"]): number | undefin
       if (row.type !== ComponentType.ActionRow) continue;
       for (const button of row.components) {
         if (button.type !== ComponentType.Button || !("custom_id" in button)) continue;
-        const match = /^call:thesis:([1-9]\d*)$/.exec(button.custom_id);
+        const match = (kind === "call" ? /^call:thesis:([1-9]\d*)$/ : /^scan:submit:([1-9]\d*)$/).exec(button.custom_id);
         if (match && Number.isSafeInteger(Number(match[1]))) return Number(match[1]);
       }
     }
@@ -2435,13 +2271,43 @@ function scanCardCallId(message: ButtonInteraction["message"]): number | undefin
   return undefined;
 }
 
-async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
-  const [namespace, action, resourceId, scanHistoryIdText, callIdText] =
+async function handleScanButton(interaction: ButtonInteraction, receivedAt: Date): Promise<void> {
+  const [namespace, action, resourceId] =
     interaction.customId.split(":");
   if (namespace === "call" && action === "thesis") {
     const callId = Number(resourceId);
     if (Number.isInteger(callId) && callId > 0) {
       await openCallThesisModal(interaction, callId);
+    }
+    return;
+  }
+
+  if (namespace === "scan" && action === "submit") {
+    await interaction.deferUpdate();
+    const ctx = {
+      receivedAt,
+      discordUserId: interaction.user.id, username: interaction.user.username,
+      displayName: interaction.user.displayName, avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
+      channelId: interaction.channelId, guildId: interaction.guildId ?? `discord-dm:${interaction.user.id}`,
+      ephemeral: interaction.message.flags.has(MessageFlags.Ephemeral),
+    };
+    try {
+      const result = await confirmScan(Number(resourceId), ctx, interaction.message.id);
+      await interaction.followUp({ flags: MessageFlags.Ephemeral, content: submissionMessage(result) });
+      if (result.status === "submitted") {
+        try {
+          const payload = renderScanCardDiscordEmbed(await buildLiveScanCard(result.scan, ctx));
+          const { components } = await buildScanCardMessage({
+            payload, scan: result.scan, callId: result.call.id, guildId: ctx.guildId,
+          });
+          await interaction.editReply({ components });
+        } catch (err) {
+          logger.warn({ err, callId: result.call.id }, "Could not update submitted scan card");
+        }
+      }
+    } catch (err) {
+      logger.warn({ err }, "Discord submission could not be confirmed");
+      await interaction.followUp({ flags: MessageFlags.Ephemeral, content: "Could not confirm submission. Retry this same preview." });
     }
     return;
   }
@@ -2454,92 +2320,7 @@ async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
   }
 
   if (action === "dismiss") {
-    const historyId = Number(scanHistoryIdText);
-    const callId = Number(callIdText);
-    if (!Number.isInteger(historyId) || historyId <= 0) {
-      await interaction.reply({
-        content: "This scan can no longer be undone.",
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const [scanRecord] = await db
-      .select({
-        id: tokenScansTable.id,
-        mint: tokenScansTable.mint,
-        scannedByDiscordId: tokenScansTable.scannedByDiscordId,
-        channelId: tokenScansTable.channelId,
-        guildId: tokenScansTable.guildId,
-        scannedAt: tokenScansTable.scannedAt,
-      })
-      .from(tokenScansTable)
-      .where(eq(tokenScansTable.id, historyId))
-      .limit(1);
-    if (
-      !scanRecord ||
-      scanRecord.mint !== mint ||
-      scanRecord.scannedByDiscordId !== interaction.user.id ||
-      scanRecord.channelId !== interaction.channelId
-    ) {
-      await interaction.reply({
-        content: "Only the person who started this scan can undo it.",
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (!canDismissScan(scanRecord.scannedAt.getTime())) {
-      await interaction.reply({
-        content: "Scans can only be undone within 15 seconds.",
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const historyRemoved = await deleteDismissedScanHistoryEntry({
-      scanId: scanRecord.id,
-      mint,
-      discordUserId: interaction.user.id,
-      channelId: interaction.channelId,
-      callId:
-        Number.isInteger(callId) && callId > 0 ? callId : undefined,
-      messageId: interaction.message.id,
-    });
-    if (!historyRemoved) {
-      await interaction.reply({
-        content: "This scan or caller record is no longer available.",
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (Number.isInteger(callId) && callId > 0) {
-      try {
-        const [callerIdentity] = await db
-          .select()
-          .from(callersTable)
-          .where(eq(callersTable.discordUserId, interaction.user.id))
-          .limit(1);
-        if (callerIdentity) {
-          const groupCaller = await getOrCreateCallerGroupProfile(
-            callerIdentity,
-            scanRecord.guildId ??
-              interaction.guildId ??
-              `discord-dm:${interaction.user.id}`,
-          );
-          await syncCallerEligibility(groupCaller.id);
-        }
-      } catch (err) {
-        logger.warn({ err, callId }, "Could not refresh caller status after dismissal");
-      }
-    }
-
-    await interaction.reply({
-      content: "Scan removed from caller history.",
-      flags: MessageFlags.Ephemeral,
-    });
-    await interaction.message.delete();
+    await interaction.reply({ content: "Closing a card does not remove a call.", flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -2552,7 +2333,19 @@ async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
   }
 
   if (action === "close") {
-    await interaction.message.delete();
+    const previewId = scanCardId(interaction.message, "preview");
+    if (previewId !== undefined) {
+      const permission = await checkCallPreview({
+        previewId, senderId: interaction.user.id, channelId: interaction.channelId,
+        guildId: interaction.guildId ?? `discord-dm:${interaction.user.id}`,
+      }, "close");
+      if (permission.status !== "allowed") {
+        await interaction.reply({ content: "Only the sender can close a pending preview.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+    }
+    await interaction.deferUpdate();
+    await interaction.deleteReply();
     return;
   }
 
@@ -2608,11 +2401,12 @@ async function handleScanButton(interaction: ButtonInteraction): Promise<void> {
         avatarUrl: interaction.user.displayAvatarURL({ size: 64 }),
         channelId: interaction.channelId,
         guildId: refreshGuildId,
-      });
+      }, scanCardId(interaction.message, "preview"));
       const { components } = await buildScanCardMessage({
         payload: renderScanCardDiscordEmbed(result.scanCard),
         scan: result.scan,
-        callId: scanCardCallId(interaction.message),
+        callId: scanCardId(interaction.message, "call"),
+        previewId: scanCardId(interaction.message, "preview"),
         guildId: refreshGuildId,
       });
       // After deferUpdate, edit the original message. Visibility and call.messageId stay intact.
@@ -2960,6 +2754,7 @@ export async function buildScanCardMessage(params: {
   payload: ScannerEmbedPayload;
   scan: LiveTokenAnalytics;
   callId?: number;
+  previewId?: number;
   guildId?: string;
   ephemeral?: boolean;
 }): Promise<{
@@ -2985,6 +2780,7 @@ export async function buildScanCardMessage(params: {
         payload: params.payload,
         scan: params.scan,
         callId: params.callId,
+        previewId: params.previewId,
         theses,
       }),
     ],

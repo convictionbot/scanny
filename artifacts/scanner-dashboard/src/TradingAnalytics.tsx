@@ -56,10 +56,10 @@ export default function TradingAnalytics({ account }: { account: string }) {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="scanny-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            Trading performance
+            Call performance
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-scanny-muted">
-            Call outcomes for the selected community.
+            Market-cap outcomes for the selected community. These figures do not show realized profit.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -137,36 +137,36 @@ export default function TradingAnalytics({ account }: { account: string }) {
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Metric
-              label="Tracked calls"
+              label="Counted calls"
               value={data ? String(data.summary.calls) : "—"}
               note={range === "all" ? "All recorded time" : `Last ${range}`}
             />
             <Metric
-              label="Positive outcomes"
+              label="Hit rate"
               value={
                 data?.summary.calls
                   ? `${data.summary.hitRatePct.toFixed(1)}%`
                   : "—"
               }
-              note={`${data?.summary.positiveCalls ?? "—"} calls reached 1.5× ATH`}
+              note={`${data?.summary.positiveCalls ?? "—"} hits within 24 hours`}
             />
             <Metric
-              label="Average ATH"
+              label="Average peak"
               value={
                 data?.summary.calls
                   ? `${data.summary.averageAth.toFixed(2)}×`
                   : "—"
               }
-              note="Peak market-cap multiple from entry"
+              note="24-hour market-cap multiple"
             />
             <Metric
-              label="Best ATH"
+              label="Best peak"
               value={
                 data?.summary.calls
                   ? `${data.summary.bestAth.toFixed(2)}×`
                   : "—"
               }
-              note="Highest recorded call outcome"
+              note="Highest 24-hour market-cap multiple"
             />
           </div>
 
@@ -220,14 +220,13 @@ export default function TradingAnalytics({ account }: { account: string }) {
                   </h2>
                 </div>
                 <p className="mt-4 text-sm leading-6 text-scanny-muted">
-                  A positive outcome is a Scanny-tracked call whose recorded
-                  all-time peak reached at least 1.5× its entry market cap.
-                  These are call analytics, not simulated executed trades or
-                  realized wallet PnL.
+                  A hit requires a verified market-cap peak of at least 1.5×
+                  the submission entry within 24 hours. Pending and unverified calls are
+                  excluded from the hit rate. Peaks do not establish a fill price.
                 </p>
               </div>
               <div className="mt-6 border-t border-scanny-border pt-4">
-                <p className="scanny-label">Average recorded return</p>
+                <p className="scanny-label">Average scanner move</p>
                 <p
                   className={`scanny-num scanny-display mt-2 text-3xl font-bold ${(data?.summary.averageReturnPct ?? 0) >= 0 ? "text-scanny-accent" : "text-scanny-rose"}`}
                 >
@@ -261,8 +260,8 @@ export default function TradingAnalytics({ account }: { account: string }) {
                         "Caller",
                         "Entry cap",
                         "Current",
-                        "ATH",
-                        "Return",
+                        "Peak",
+                        "Scanner move",
                         "Called",
                       ].map((heading) => (
                         <th

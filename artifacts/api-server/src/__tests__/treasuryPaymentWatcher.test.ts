@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { sendManualPayoutCard } from "../services/manualPayoutCardNotifications";
 import {
-  callerGroupProfilesTable,
   callersTable,
+  userWalletLinksTable,
   treasuryPaymentNotificationsTable,
   treasuryPaymentWatcherStateTable,
 } from "@workspace/db/schema";
@@ -277,26 +277,28 @@ it("delivers a finalized payout from the dedicated payer privately and advances 
   const payer = "11111111111111111111111111111111";
   const caller = {
     id: 8,
+    discordUserId: "8888",
     guildId: "home",
     certificationStatus: "certified",
     payoutWallet: PAYOUT_WALLET,
   };
   const queued: Record<string, unknown>[] = [];
   const cursors: Record<string, unknown>[] = [];
+  let verified = false;
   mockDb.select.mockImplementation(() => ({
     from(table: unknown) {
       if (table === treasuryPaymentWatcherStateTable)
         return {
           where: () => ({ limit: () => [{ lastSignature: "initial" }] }),
         };
-      if (table === callerGroupProfilesTable)
-        return { innerJoin: () => ({ where: () => [] }) };
       if (table === callersTable)
         return {
-          where: () => [caller],
-          leftJoin: () => ({
-            where: () => ({ limit: () => [{ caller, profile: null }] }),
-          }),
+          innerJoin: (table: unknown) => {
+            expect(table).toBe(userWalletLinksTable);
+            return { leftJoin: () => ({ where: () => ({
+              orderBy: () => verified ? [{ caller, profile: null, verifiedWallet: PAYOUT_WALLET }] : [],
+            }) }) };
+          },
         };
       if (table === treasuryPaymentNotificationsTable)
         return { where: () => ({ orderBy: () => ({ limit: () => queued }) }) };
@@ -359,6 +361,11 @@ it("delivers a finalized payout from the dedicated payer privately and advances 
     });
   });
   try {
+    expect((await rewardRecipient(8)).wallet).toBeNull();
+    await pollTreasuryPaymentsOnce();
+    expect(queued).toHaveLength(0);
+    expect(sendManualPayoutCard).not.toHaveBeenCalled();
+    verified = true;
     expect(await rewardRecipient(8)).toEqual({
       callerId: 8,
       wallet: PAYOUT_WALLET,
@@ -390,6 +397,13 @@ it("delivers a finalized payout from the dedicated payer privately and advances 
     expect(updated).toHaveBeenCalledWith(
       expect.objectContaining({ status: "sent" }),
     );
+    // A pending retry must not trust the link that existed at enqueue time.
+    verified = false;
+    await pollTreasuryPaymentsOnce();
+    expect(sendManualPayoutCard).toHaveBeenCalledTimes(1);
+    expect(updated).toHaveBeenLastCalledWith(expect.objectContaining({
+      lastError: "Payout destination is unavailable or unverified.",
+    }));
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();

@@ -87,6 +87,7 @@ export interface CallStatusSummary {
   /** Recent calls young enough that the tracker can still turn them into wins. */
   recentTracking: number;
   recentUnverified: number;
+  legacyReviewCount: number;
   unverifiedCalls: number;
   recentWinRatePct: number;
 }
@@ -108,7 +109,7 @@ export function winsInARowToQualify(totalCalls: number, wins: number): number {
     const nextTotal = total + extra;
     if (
       nextTotal >= CERTIFICATION_RULES.MIN_QUALIFYING_CALLS &&
-      winRatePct(won + extra, nextTotal) >= CERTIFICATION_RULES.MIN_HIT_RATE_PCT
+      (won + extra) * 100 >= nextTotal * CERTIFICATION_RULES.MIN_HIT_RATE_PCT
     ) {
       return extra;
     }
@@ -139,6 +140,7 @@ export function summarizeCallStatus(input: {
   standing?: RewardStanding | null;
   evaluation: Pick<
     CallerCertificationEvaluation,
+    | "legacyReviewCount"
     | "unverifiedCallsCount"
     | "totalCallsCount"
     | "positiveCallsCount"
@@ -202,8 +204,9 @@ export function summarizeCallStatus(input: {
     recentWins,
     recentTracking: recent.filter((call) => call.outcome === "tracking").length,
     recentUnverified,
+    legacyReviewCount: evaluation.legacyReviewCount ?? 0,
     unverifiedCalls: evaluation.unverifiedCallsCount ?? 0,
-    recentWinRatePct: winRatePct(recentWins, recent.length - recentUnverified),
+    recentWinRatePct: winRatePct(recentWins, recent.length - recentUnverified - recent.filter(call => call.outcome === "tracking").length),
   };
 }
 
@@ -336,9 +339,9 @@ export function buildCallStatusEmbed(input: {
   const recentSummary =
     summary.recent.length === 0
       ? "No calls yet. Paste a Solana CA or use `/scan <mint>` to make your first call."
-      : summary.recentUnverified === summary.recent.length
-        ? "No verified results yet."
-        : `**${plural(summary.recentWins, "win")} in ${plural(summary.recent.length - summary.recentUnverified, "call")}** · **${formatPct(summary.recentWinRatePct)}** win rate${
+      : summary.recentUnverified + summary.recentTracking === summary.recent.length
+        ? `No verified results yet.${summary.recentTracking ? ` · ${summary.recentTracking} still tracking` : ""}`
+        : `**${plural(summary.recentWins, "win")} in ${plural(summary.recent.length - summary.recentUnverified - summary.recentTracking, "call")}** · **${formatPct(summary.recentWinRatePct)}** win rate${
           summary.recentTracking > 0
             ? ` · ${summary.recentTracking} still tracking`
             : ""
@@ -355,6 +358,7 @@ export function buildCallStatusEmbed(input: {
         value: [
           `${check(summary.meetsCallCount)} Calls: **${summary.totalCalls} / ${CERTIFICATION_RULES.MIN_QUALIFYING_CALLS}**`,
           `${check(summary.meetsWinRate)} Win rate: **${formatPct(summary.allTimeWinRatePct)}** of ${CERTIFICATION_RULES.MIN_HIT_RATE_PCT}% needed (${summary.totalWins} of ${plural(summary.totalCalls, "call")} won)`,
+          ...(summary.legacyReviewCount ? [`Earlier calls awaiting evidence review · ${summary.legacyReviewCount}`] : []),
           ...(summary.unverifiedCalls ? [`⚪ Unverified calls excluded · ${summary.unverifiedCalls}`] : []),
         ].join("\n"),
         inline: false,
@@ -368,7 +372,7 @@ export function buildCallStatusEmbed(input: {
         inline: false,
       },
     ],
-    footerText: `A win is a call whose market cap peaked at ${minMultiplier}x or more after you called it. Unverified calls do not affect your win rate or qualification. Only accepted trades affect points.`,
+    footerText: `A win is a call whose market cap peaked at ${minMultiplier}x or more within 24h of your call. Unverified calls do not affect your win rate or qualification. Only accepted trades affect points.`,
     timestamp: (input.now ?? new Date()).toISOString(),
   };
 }

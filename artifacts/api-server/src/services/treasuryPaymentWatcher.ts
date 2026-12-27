@@ -1,15 +1,16 @@
 import { solUsd } from "./marketData";
-import { and, asc, eq, isNotNull, lte } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
   callerGroupProfilesTable,
   callersTable,
+  userWalletLinksTable,
   treasuryPaymentNotificationsTable,
   treasuryPaymentWatcherStateTable,
 } from "@workspace/db/schema";
 import { logger } from "../lib/logger";
 import { recordOperationSignal } from "./operationsHealth";
-import type { GroupCaller } from "./callerGroupService";
+import { requestedPayoutWallet, type GroupCaller } from "./callerGroupService";
 import { sendManualPayoutCard } from "./manualPayoutCardNotifications";
 import { TREASURY_WALLET_ADDRESS } from "./treasuryConstants";
 import { isValidSolanaPublicKey } from "./adminWalletAuth";
@@ -324,68 +325,70 @@ function buildGroupCaller(
   };
 }
 
-async function loadPayoutRecipients(): Promise<Map<string, PayoutRecipient[]>> {
-  const profileRows = await db
-    .select({ caller: callersTable, profile: callerGroupProfilesTable })
-    .from(callerGroupProfilesTable)
-    .innerJoin(
-      callersTable,
-      eq(callerGroupProfilesTable.callerId, callersTable.id),
-    )
-    .where(isNotNull(callerGroupProfilesTable.payoutWallet));
-  const rootCallers = await db
-    .select()
+// Match the platform identity before counting claims. A typed address on
+// another account cannot claim this transfer or block the verified owner.
+async function loadPayoutRecipients(wallet?: string): Promise<Map<string, PayoutRecipient[]>> {
+  const rows = await db
+    .select({
+      caller: callersTable,
+      profile: callerGroupProfilesTable,
+      verifiedWallet: userWalletLinksTable.walletAddress,
+    })
     .from(callersTable)
-    .where(isNotNull(callersTable.payoutWallet));
+    .innerJoin(userWalletLinksTable, and(
+      sql`${userWalletLinksTable.providerUserId} ~ '^[1-9][0-9]*$'`,
+      or(
+        and(eq(userWalletLinksTable.provider, "discord"),
+          eq(userWalletLinksTable.providerUserId, callersTable.discordUserId)),
+        and(eq(userWalletLinksTable.provider, "telegram"),
+          sql`${callersTable.discordUserId} = 'telegram:' || ${userWalletLinksTable.providerUserId}`),
+      ),
+    ))
+    .leftJoin(callerGroupProfilesTable, eq(callerGroupProfilesTable.callerId, callersTable.id))
+    .where(and(
+      wallet ? eq(userWalletLinksTable.walletAddress, wallet) : undefined,
+      or(isNotNull(callerGroupProfilesTable.payoutWallet), isNotNull(callersTable.payoutWallet)),
+    ))
+    .orderBy(asc(callerGroupProfilesTable.id));
 
   const byWallet = new Map<string, Map<number, PayoutRecipient>>();
-  const addRecipient = (recipient: PayoutRecipient) => {
-    const existingByCaller =
-      byWallet.get(recipient.wallet) ?? new Map<number, PayoutRecipient>();
-    const existing = existingByCaller.get(recipient.caller.callerId);
-    if (!existing || (recipient.isHomeGroup && !existing.isHomeGroup)) {
-      existingByCaller.set(recipient.caller.callerId, recipient);
+  const conflicts = new Set<number>();
+  for (const { caller, profile, verifiedWallet } of rows) {
+    const requested = requestedPayoutWallet(caller, profile);
+    if (!requested) continue;
+    if (requested !== verifiedWallet || (caller.payoutWallet && caller.payoutWallet !== verifiedWallet)) {
+      conflicts.add(caller.id);
+      continue;
     }
-    byWallet.set(recipient.wallet, existingByCaller);
-  };
 
-  for (const { caller, profile } of profileRows) {
-    if (!profile.payoutWallet) continue;
-    addRecipient({
-      caller: buildGroupCaller(
-        caller,
-        profile.guildId,
-        profile.payoutWallet,
-        profile,
-      ),
-      wallet: profile.payoutWallet,
-      isHomeGroup: caller.guildId === profile.guildId,
-    });
+    const candidates = byWallet.get(verifiedWallet) ?? new Map<number, PayoutRecipient>();
+    const groupId = profile?.guildId ?? caller.guildId;
+    const candidate = {
+      caller: buildGroupCaller(caller, groupId, verifiedWallet, profile ?? undefined),
+      wallet: verifiedWallet,
+      isHomeGroup: groupId === caller.guildId,
+    };
+    const existing = candidates.get(caller.id);
+    // A private chat may be the first profile. Prefer an actual certification
+    // for this identity, using the home group only to break equivalent ties.
+    const certified = candidate.caller.certificationStatus === "certified";
+    const wasCertified = existing?.caller.certificationStatus === "certified";
+    if (!existing || (certified && !wasCertified) ||
+        (certified === wasCertified && candidate.isHomeGroup && !existing.isHomeGroup)) {
+      candidates.set(caller.id, candidate);
+    }
+    byWallet.set(verifiedWallet, candidates);
   }
 
-  const homeProfiles = new Set(
-    profileRows
-      .filter(
-        ({ caller, profile }) =>
-          caller.guildId === profile.guildId && profile.payoutWallet,
-      )
-      .map(({ caller }) => caller.id),
-  );
-  for (const caller of rootCallers) {
-    if (!caller.payoutWallet || homeProfiles.has(caller.id)) continue;
-    addRecipient({
-      caller: buildGroupCaller(caller, caller.guildId, caller.payoutWallet),
-      wallet: caller.payoutWallet,
-      isHomeGroup: true,
-    });
+  const recipients = new Map<string, PayoutRecipient[]>();
+  for (const [address, candidates] of byWallet) {
+    const [only] = candidates.values();
+    if (candidates.size === 1 && only && !conflicts.has(only.caller.callerId) &&
+        only.caller.certificationStatus === "certified" && isValidSolanaPublicKey(address)) {
+      recipients.set(address, [only]);
+    }
   }
-
-  return new Map(
-    [...byWallet.entries()].map(([wallet, recipients]) => [
-      wallet,
-      [...recipients.values()],
-    ]),
-  );
+  return recipients;
 }
 
 // One account may span groups. Never guess between different saved wallets
@@ -407,7 +410,8 @@ export async function rewardRecipient(callerId: number) {
   const [state] = payer ? await db.select({ id: treasuryPaymentWatcherStateTable.id })
     .from(treasuryPaymentWatcherStateTable)
     .where(eq(treasuryPaymentWatcherStateTable.id, watcherId(payer))).limit(1) : [];
-  const wallet = uniqueRecipient(await loadPayoutRecipients(), callerId);
+  const recipients = await loadPayoutRecipients();
+  const wallet = uniqueRecipient(recipients, callerId);
   return { callerId, wallet, payer, watcherReady: !!state };
 }
 
@@ -422,7 +426,7 @@ async function processTreasuryTransaction(
 
   const matched = transfers.flatMap((transfer) => {
     const recipients = recipientsByWallet.get(transfer.wallet) ?? [];
-    if (payer !== TREASURY_WALLET_ADDRESS && recipients.length !== 1) return [];
+    if (recipients.length !== 1) return [];
     return recipients.map((recipient) => ({
       ...recipient,
       sol: transfer.sol,
@@ -477,25 +481,11 @@ async function getCallerForNotification(input: {
   guildId: string;
   payoutWallet: string;
 }): Promise<GroupCaller | null> {
-  const [row] = await db
-    .select({ caller: callersTable, profile: callerGroupProfilesTable })
-    .from(callersTable)
-    .leftJoin(
-      callerGroupProfilesTable,
-      and(
-        eq(callerGroupProfilesTable.callerId, callersTable.id),
-        eq(callerGroupProfilesTable.guildId, input.guildId),
-      ),
-    )
-    .where(eq(callersTable.id, input.callerId))
-    .limit(1);
-  if (!row) return null;
-  return buildGroupCaller(
-    row.caller,
-    input.guildId,
-    input.payoutWallet,
-    row.profile ?? undefined,
-  );
+  // A queued card can outlive its original ownership or certification.
+  // Recheck the entire wallet, including any newly competing identity.
+  const recipients = await loadPayoutRecipients(input.payoutWallet);
+  const current = recipients.get(input.payoutWallet)?.[0]?.caller;
+  return current?.callerId === input.callerId ? current : null;
 }
 
 async function sendPendingEarningsCards(): Promise<void> {
@@ -518,7 +508,7 @@ async function sendPendingEarningsCards(): Promise<void> {
         .update(treasuryPaymentNotificationsTable)
         .set({
           attempts: payment.attempts + 1,
-          lastError: "Caller account is no longer available.",
+          lastError: "Payout destination is unavailable or unverified.",
           nextAttemptAt: new Date(
             Date.now() +
               Math.min(

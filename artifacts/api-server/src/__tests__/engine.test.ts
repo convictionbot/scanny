@@ -5,6 +5,8 @@ import { describe, it, expect, vi } from "vitest";
 import { db } from "@workspace/db";
 import {
   callerGroupProfilesTable,
+  callPreviewsTable,
+  callPeakObservationsTable,
   callersTable,
   callsTable,
   callThesesTable,
@@ -27,11 +29,10 @@ async function readShareDraft(buttonUrl: string): Promise<URL> {
 }
 import type { GroupCaller } from "../services/callerGroupService";
 import {
-  canDismissScan,
+  confirmScan,
   calculateCallPnl,
   createDiscordScanActionRows,
   createPnlShareActionRow,
-  deleteDismissedScanHistoryEntry,
   executeDiscordCommand,
   formatCallAge,
   formatCopyCaReply,
@@ -39,7 +40,6 @@ import {
   isPrivateSlashCommand,
   maskPayoutWalletAddress,
   parsePrivateWalletReply,
-  SCAN_DISMISS_WINDOW_MS,
   SLASH_COMMANDS,
 } from "../services/discordBot";
 import {
@@ -258,6 +258,9 @@ describe("M1: Caller Stats and Private Payout Wallet Commands", () => {
         .select()
         .from(callersTable)
         .where(eq(callersTable.discordUserId, discordUserId));
+      await executeDiscordCommand("/wallet So11111111111111111111111111111111111111112", {
+        ...ctx, guildId: `discord-dm:${discordUserId}`,
+      });
       const [groupProfile] = await db
         .select()
         .from(callerGroupProfilesTable)
@@ -278,7 +281,7 @@ describe("M1: Caller Stats and Private Payout Wallet Commands", () => {
       const statusFields = Object.fromEntries(
         (status.embed?.fields ?? []).map((field) => [field.name, field.value]),
       );
-      expect(statusFields["All-Time Calls"]).toBe("**0 / 10**");
+      expect(statusFields["Verified calls"]).toBe("**0 / 10**");
       expect(statusFields["Hit Rate"]).toBe("**0%**");
       expect(JSON.stringify(statusFields)).not.toMatch(/NEED MORE|PASS|FAIL/);
 
@@ -333,19 +336,7 @@ describe("private Discord wallet replies", () => {
   });
 });
 
-describe("scan dismissal", () => {
-  it("allows undo through 15 seconds, but not after", () => {
-    const createdAt = 1_000_000;
-    expect(SCAN_DISMISS_WINDOW_MS).toBe(15_000);
-    expect(canDismissScan(createdAt, createdAt + SCAN_DISMISS_WINDOW_MS)).toBe(
-      true,
-    );
-    expect(
-      canDismissScan(createdAt, createdAt + SCAN_DISMISS_WINDOW_MS + 1),
-    ).toBe(false);
-    expect(canDismissScan(createdAt, createdAt - 1)).toBe(false);
-  });
-
+describe("scan card controls", () => {
   it("builds action and Chart/Pump/RugCheck/Solscan link rows", () => {
     const scan = {
       mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
@@ -371,88 +362,40 @@ describe("scan dismissal", () => {
     ]);
   });
 
-  it("removes only the matching user's scan history entry", async () => {
-    const suffix = Date.now().toString().replaceAll("0", "2").replaceAll("1", "3");
-    const mint = `${suffix}${"A".repeat(32 - suffix.length)}`;
-    const discordUserId = `scan-dismiss-${suffix}`;
-    const guildId = `scan-dismiss-guild-${suffix}`;
-    const channelId = `scan-dismiss-channel-${suffix}`;
-    const [caller] = await db
-      .insert(callersTable)
-      .values({
-        discordUserId,
-        username: "dismiss_tester",
-        displayName: "Dismiss Tester",
-        guildId,
-      })
-      .returning();
-    const [scan] = await db
-      .insert(tokenScansTable)
-      .values({
-        mint,
-        symbol: "TEST",
-        name: "Dismiss Test",
-        priceUsd: 0.01,
-        marketCapUsd: 10_000,
-        liquidityUsd: 2_000,
-        guildId,
-        scannedByDiscordId: discordUserId,
-        channelId,
-      })
-      .returning({ id: tokenScansTable.id });
-    const [call] = await db
-      .insert(callsTable)
-      .values({
-        callerId: caller!.id,
-        mint,
-        symbol: "TEST",
-        name: "Dismiss Test",
-        guildId,
-        channelId,
-        entryPriceUsd: 0.01,
-        entryMarketCapUsd: 10_000,
-        currentPriceUsd: 0.01,
-        currentMarketCapUsd: 10_000,
-        athPriceUsd: 0.01,
-        athMarketCapUsd: 10_000,
-      })
-      .returning({ id: callsTable.id });
-
+  it("does not remove historical calls on a legacy Telegram undo callback", async () => {
+    const request = vi.fn(async () => Response.json({ ok: true, result: true }));
+    vi.stubGlobal("fetch", request);
     try {
-      expect(
-        await deleteDismissedScanHistoryEntry({
-          scanId: scan!.id,
-          mint,
-          discordUserId: "someone-else",
-          channelId,
-        }),
-      ).toBe(false);
-      expect(
-        await deleteDismissedScanHistoryEntry({
-          scanId: scan!.id,
-          mint,
-          discordUserId,
-          channelId,
-          callId: call!.id,
-        }),
-      ).toBe(true);
-      const [remainingScan] = await db
-        .select()
-        .from(tokenScansTable)
-        .where(eq(tokenScansTable.id, scan!.id));
-      expect(remainingScan).toBeUndefined();
-      const [remainingCall] = await db
-        .select()
-        .from(callsTable)
-        .where(eq(callsTable.id, call!.id));
-      expect(remainingCall).toBeUndefined();
+      await handleTelegramCallbackQuery("offline", {
+        id: "dismiss", data: "dismiss:11:12", from: { id: 7, first_name: "Test" },
+        message: { chat: { id: -42, type: "group" }, message_id: 5 },
+      });
+      expect(request).toHaveBeenCalledOnce();
+      expect(JSON.stringify(request.mock.calls)).toContain("does not remove a call");
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("payout identity", () => {
+  it("keeps Discord and Telegram accounts separate when they type the same address", async () => {
+    const wallet = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+    const id = String(Date.now());
+    const users = [
+      { discordUserId: id, guildId: "discord-dm:" + id, username: "one" },
+      { discordUserId: "telegram:" + id, guildId: "telegram-private:" + id, username: "two" },
+    ];
+    try {
+      for (const user of users) {
+        const reply = await executeDiscordCommand("/wallet " + wallet, user);
+        expect(reply.data?.linked).toBe(false);
+        expect(reply.content).not.toContain(wallet);
+      }
+      for (const user of users) {
+        const [row] = await db.select().from(callersTable).where(eq(callersTable.discordUserId, user.discordUserId));
+        expect(row?.accountId).toBeNull();
+      }
     } finally {
-      await db
-        .delete(tokenScansTable)
-        .where(eq(tokenScansTable.id, scan!.id));
-      await db
-        .delete(callersTable)
-        .where(eq(callersTable.discordUserId, discordUserId));
+      for (const user of users) await db.delete(callersTable).where(eq(callersTable.discordUserId, user.discordUserId));
     }
   });
 });
@@ -490,7 +433,7 @@ describe("Discord commands list", () => {
     expect(result.embed?.title).toBe("Scanny Commands");
     expect(result.embed?.url).toBe("");
     expect(listedCommands).toContain("/scan");
-    expect(listedCommands).toContain("within 15 seconds");
+    expect(listedCommands).toContain("120 seconds");
     // The removed /call command must stay unlisted; /callstatus is a different command.
     expect(listedCommands).not.toMatch(/\/call(?![a-z])/);
     expect(listedCommands).not.toContain("/profile");
@@ -1084,6 +1027,7 @@ describe("Discord commands list", () => {
     vi.stubEnv("SESSION_SECRET", "local-card-test-secret".repeat(2));
     vi.spyOn(cardShareLinks, "createCardShareRedirectUrl").mockResolvedValue("https://example.test/share");
     vi.spyOn(solanaScanner, "scanSolanaTokenLive")
+      .mockResolvedValueOnce(makeGroupScan(mint, 0.009, 9_000))
       .mockResolvedValueOnce(makeGroupScan(mint, 0.01, 10_000))
       .mockResolvedValueOnce(makeGroupScan(mint, 0.02, 20_000))
       .mockResolvedValue(makeGroupScan(mint, 0.012, 12_000));
@@ -1091,7 +1035,16 @@ describe("Discord commands list", () => {
     vi.spyOn(pnlCard, "generatePnlCardImage").mockResolvedValue(Buffer.from("card"));
     const status = async (ctx: typeof author) => (await executeDiscordCommand("/callstatus", ctx)).data?.summary;
     try {
-      await executeDiscordCommand(mint, author);
+      const preview = await executeDiscordCommand(mint, { ...author, sourceEventId: "message:1" });
+      const submission = { data: `submit:${preview.data?.previewId}`, message: { chat, message_id: 11 } };
+      await handleTelegramCallbackQuery("offline", { ...submission, id: "other", from });
+      expect(JSON.stringify(request.mock.calls)).toContain("original sender");
+      expect(await status(author)).toMatchObject({ totalCalls: 0, recent: [] });
+      const sender = { id: -chat.id, first_name: "Author", username: "author" };
+      await handleTelegramCallbackQuery("offline", { ...submission, id: "author", from: sender });
+      expect(JSON.stringify(request.mock.calls)).toContain("editMessageText");
+      await handleTelegramCallbackQuery("offline", { ...submission, id: "again", from: sender });
+      expect(JSON.stringify(request.mock.calls)).toContain("already been submitted");
       expect(await status(viewer)).toMatchObject({ totalCalls: 0, recent: [] });
       for (const action of ["refresh", "refresh", "pnl"]) {
         await handleTelegramCallbackQuery("offline", {
@@ -1109,14 +1062,17 @@ describe("Discord commands list", () => {
         expect.objectContaining({ referralCode: "author", peakMultiplier: "2.00" }), expect.anything(),
       );
       expect((await executeDiscordCommand("/pnl", viewer)).content).toContain("no scanned coins");
-      expect(await status(author)).toMatchObject({ totalCalls: 1 });
-      await executeDiscordCommand(`/scan ${mint}`, viewer);
-      expect(await status(viewer)).toMatchObject({ totalCalls: 1 });
+      expect(await status(author)).toMatchObject({ recent: [expect.anything()] });
+      const another = await executeDiscordCommand(`/scan ${mint}`, { ...viewer, sourceEventId: "message:2" });
+      expect(await status(viewer)).toMatchObject({ totalCalls: 0, recent: [] });
+      expect((await confirmScan(Number(another.data?.previewId), viewer, "12")).status).toBe("submitted");
+      expect(await status(viewer)).toMatchObject({ recent: [expect.anything()] });
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
       await db.delete(tokenScansTable).where(eq(tokenScansTable.guildId, guildId));
+      await db.delete(callPreviewsTable).where(eq(callPreviewsTable.guildId, guildId));
       for (const ctx of [author, viewer]) {
         await db.delete(callersTable).where(eq(callersTable.discordUserId, ctx.discordUserId));
       }
@@ -1148,59 +1104,33 @@ describe("Discord commands list", () => {
     vi.stubEnv("SOLANA_TRACKER_API_KEY", "");
 
     try {
-      // User scans coin X in Group A; scans now create caller records.
-      scanSpy.mockResolvedValueOnce(makeLiveScan(0.01, 10_000));
-      const scanResult = await executeDiscordCommand(`/scan ${mint}`, {
-        discordUserId: sharedUserDiscordId,
-        username: sharedUsername,
-        displayName: "Multi User",
-        guildId: groupA,
-      });
-      expect(scanResult.data?.callId).toBeTypeOf("number");
+      const author = { discordUserId: sharedUserDiscordId, username: sharedUsername,
+        displayName: "Multi User", guildId: groupA, channelId: "channel-a" };
+      scanSpy.mockResolvedValueOnce(makeLiveScan(0.009, 9_000)).mockResolvedValueOnce(makeLiveScan(0.01, 10_000));
+      const preview = await executeDiscordCommand(`/scan ${mint}`, { ...author, sourceEventId: "interaction:1" });
+      expect(preview.data?.callId).toBeUndefined();
+      const id = Number(preview.data?.previewId);
+      const submitted = await confirmScan(id, author, "1");
+      expect(submitted).toMatchObject({ status: "submitted", call: { entryMarketCapUsd: 10_000 } });
 
-      // A CA posted as ordinary chat text is also recorded until its author dismisses it.
+      // A paste is a preview only. Replaying it or a button cannot replace the entry.
       scanSpy.mockResolvedValueOnce(makeLiveScan(0.012, 12_000));
-      const autoCaResult = await executeDiscordCommand(`Check ${mint}`, {
-        discordUserId: autoCaDiscordId,
-        username: "auto_ca_user",
-        displayName: "Auto CA User",
-        guildId: groupA,
-        channelId: autoCaChannelId,
+      const auto = await executeDiscordCommand(`Check ${mint}`, {
+        discordUserId: autoCaDiscordId, username: "auto_ca_user", guildId: groupA,
+        channelId: autoCaChannelId, sourceEventId: "message:2",
       });
-      expect(autoCaResult.command).toBe("auto_scan");
-      expect(autoCaResult.data?.callId).toBeTypeOf("number");
-      expect(autoCaResult.data?.scanId).toBeTypeOf("number");
-
-      const autoCallId = Number(autoCaResult.data?.callId);
-      const autoScanId = Number(autoCaResult.data?.scanId);
-      const [autoCall] = await db
-        .select()
-        .from(callsTable)
-        .where(eq(callsTable.id, autoCallId));
-      const [autoScan] = await db
-        .select()
-        .from(tokenScansTable)
-        .where(eq(tokenScansTable.id, autoScanId));
-      expect(autoCall?.channelId).toBe(autoCaChannelId);
-      expect(autoScan?.scannedByDiscordId).toBe(autoCaDiscordId);
-      expect(
-        await deleteDismissedScanHistoryEntry({
-          scanId: autoScanId,
-          mint,
-          discordUserId: autoCaDiscordId,
-          channelId: autoCaChannelId,
-          callId: autoCallId,
-        }),
-      ).toBe(true);
-
-      // Same user calls coin X at $15k MC in Group B
-      scanSpy.mockResolvedValueOnce(makeLiveScan(0.015, 15_000));
-      await executeDiscordCommand(`/scan ${mint}`, {
-        discordUserId: sharedUserDiscordId,
-        username: sharedUsername,
-        displayName: "Multi User",
-        guildId: groupB,
-      });
+      expect(auto.command).toBe("auto_scan");
+      expect(auto.data?.previewId).toBeTypeOf("number");
+      expect(auto.data?.callId).toBeUndefined();
+      expect((await confirmScan(id, author, "1")).status).toBe("duplicate");
+      const groupBUser = { ...author, guildId: groupB, channelId: "channel-b" };
+      scanSpy.mockResolvedValueOnce(makeLiveScan(0.014, 14_000)).mockResolvedValueOnce(makeLiveScan(0.015, 15_000));
+      const second = await executeDiscordCommand(`/scan ${mint}`, { ...groupBUser, sourceEventId: "interaction:3" });
+      const secondId = Number(second.data?.previewId);
+      expect((await confirmScan(secondId, groupBUser, "3")).status).toBe("cooldown");
+      await db.update(callPreviewsTable).set({ submittedAt: new Date(Date.now() - 121_000) })
+        .where(eq(callPreviewsTable.id, id));
+      expect((await confirmScan(secondId, groupBUser, "3")).status).toBe("submitted");
 
       // Coin is now at $30k MC — check /pnl in Group A, Group B, and Group C
       scanSpy.mockResolvedValueOnce(makeLiveScan(0.03, 30_000));
@@ -1251,14 +1181,15 @@ describe("Discord commands list", () => {
       });
       expect(walletCheckB.content).toContain("No payout wallet is set");
 
-      // Add 9 more winning calls in Group A so user auto-certifies in Group A only
+      // Ten verified wins in group A qualify, while the new calls remain pending.
       const [identity] = await db
         .select()
         .from(callersTable)
         .where(eq(callersTable.discordUserId, sharedUserDiscordId));
-      await db.insert(callsTable).values(
-        Array.from({ length: 9 }, (_, i) => ({
+      const winners = await db.insert(callsTable).values(
+        Array.from({ length: 10 }, (_, i) => ({
           callerId: identity!.id,
+          calledAt: new Date(Date.now() - 5000),
           mint: `GroupACall${i}${suffix}${"C".repeat(20)}`.slice(0, 32),
           symbol: `GA${i}`,
           name: `Group A Coin ${i}`,
@@ -1276,7 +1207,12 @@ describe("Discord commands list", () => {
           isFirstCall: true,
           triggeredVaultBuy: false,
         })),
-      );
+      ).returning();
+      await db.insert(callPeakObservationsTable).values(winners.map(call => ({
+        callId: call.id, observedAt: new Date(+call.calledAt + 1000),
+        priceUsd: 0.02, marketCapUsd: 20_000, athMultiplier: 2, source: "geckoterminal",
+        pairAddress: "P".repeat(32), marketCapBasis: "market_cap", quoteQuality: "verified",
+      })));
 
       const hitRateA = await executeDiscordCommand("/status", {
         discordUserId: sharedUserDiscordId,
@@ -1299,6 +1235,7 @@ describe("Discord commands list", () => {
       await db
         .delete(tokenScansTable)
         .where(eq(tokenScansTable.mint, mint));
+      await db.delete(callPreviewsTable).where(eq(callPreviewsTable.mint, mint));
       await db.delete(callsTable).where(eq(callsTable.mint, mint));
       await db
         .delete(callersTable)

@@ -19,11 +19,25 @@ The trader and training services are separate targets and are not released by th
 
 - Pull requests, merge groups and `main` run the GitHub required check **Typecheck, Build & Unit Tests**. The original check name is intentional: branch protection uses it. A PR receives no production credentials and does not deploy.
 - Checks regenerate OpenAPI outputs (including detection of unexpected untracked files), typecheck the workspace, build the API and dashboard, and run all discovered API tests against disposable PostgreSQL 18. Optional DB suites must actually run. The separately locked `public-preview` has its own build/tests.
-- For this release, CI applies only `0003_roles_positions.sql` to an empty disposable database twice. It compares the resulting columns, defaults, indexes and constraints against the schema from Drizzle. No production database is used by CI.
+- CI applies migrations 0003 through 0005 twice to a disposable database with historical outcome fixtures. It checks that earlier observations retain unknown provenance and compares the new columns, defaults, indexes and constraints against Drizzle.
 - CI creates an allowlisted archive from the exact Git revision, adds its public revision stamp, the validated schema description, and API-only Railway configuration. CI builds and boots that archive as a linux/amd64 image with workers off, exercises the public and private boundaries, and only then publishes the archive for a main deployment. Untracked files and edits from a developer checkout cannot enter it.
 - Production uses the protected GitHub `production` environment. Only a successful `main` push or a manual run on the **current** `main` can release. The job rejects a missing `RAILWAY_TOKEN`, a stale revision or mismatched artifact digest. It uploads the verified archive, not the deploy runner's checkout. Never use `railway up` from a development worktree.
 - The pre-deploy command first checks the launch origin, required configuration and registered callback against the live Discord application. If any are wrong or unverifiable, it stops before writing to the database. It then runs the reviewed additive SQL transaction against the API's existing database, verifies the tested catalog before committing, and rejects the wrong Railway project, service or environment. It does **not** run `drizzle-kit push`, a whole-schema migration, or a destructive reset. Existing operator tables and earlier migrations must already be present. Roll back application code separately from additive tables.
 - The production job verifies the public revision on `scanny.cash`, health JSON, dashboard/login bundles, anonymous rejection from protected endpoints, the Discord start/callback origin, and card-host isolation. A 200 from an old deployment is not a pass. This smoke does not impersonate users: real Discord sign-in, wallet signatures and Telegram link redemption are separate acceptance checks. Telegram is a private identity-link flow, not a standalone website login.
+
+## Call submission rollout
+
+Before approving the release, verify that the API database contains the existing scanner tables, including `calls`, `token_scans`, `private_trader_signal_outbox`, `call_outcome_snapshots` and `call_peak_observations`. The migration role needs to create the preview table and indexes and add columns on both outcome tables. Check backup availability and schedule the rollout when short schema locks can be acquired. The release transaction has a five-second lock timeout.
+
+The existing pre-deploy command runs these changes together, in order.
+
+1. `0003_roles_positions.sql` establishes verified social links and community settings.
+2. `0004_call_previews.sql` adds one durable preview per platform, group, channel and source event. Only new explicit submissions start the 120-second cooldown. Existing calls keep their original attribution.
+3. `0005_outcome_provenance.sql` adds nullable source, pool, valuation basis and quote quality fields to both observation tables. Earlier rows retain unknown values. Do not infer or backfill evidence from a later quote.
+
+Check the release in a test community with mocked providers and private signal delivery disabled. A pasted address should show a preview and no recorded call. Only its sender may submit. Confirm that a refresh adds no call and that a retry returns the previous result without a second event. Test across two groups and a verified Discord/Telegram link. Use the PostgreSQL suite for the exact 119-second rejection and 120-second acceptance boundaries.
+
+Keep the trader, payout settings and worker credentials unchanged. If an application rollback is needed, leave the additive schema and original observations in place. Older clients and bot code may resume automatic call recording, so verify the active bot version before reopening intake. Never replay previews as historical calls.
 
 ## Launch configuration and access
 

@@ -23,10 +23,10 @@ export function summarizeTradingDay(rows: RlDecisionRow[], manualWallets: Set<st
   positions?: DigestPosition[]) {
   const calls = rows.filter((row) => row.record_type === "call");
   const cohort = (certified: 0 | 1) => {
-    const settled = calls.filter((row) => row.caller_certified_at_call === certified && row.ret_24h_mult !== null);
+    const settled = calls.filter((row) => row.caller_certified_at_call === certified && row.hit_2x !== null);
     return { calls: calls.filter((row) => row.caller_certified_at_call === certified).length,
       settled: settled.length,
-      hit2xRate: settled.length ? settled.filter((row) => (row.ath_24h_multiplier ?? 0) >= 2).length / settled.length : null };
+      hit2xRate: settled.length ? settled.filter((row) => row.hit_2x === 1).length / settled.length : null };
   };
   const taken = rows.filter((row) => row.record_type === "call" && row.action_taken === 1);
   const skipped = rows.filter((row) => row.record_type === "call" && row.action_taken === 0);
@@ -65,7 +65,7 @@ export function summarizeTradingDay(rows: RlDecisionRow[], manualWallets: Set<st
       avgExitEfficiency: mean(closed.map((row) => row.exit_efficiency)),
     };
   }
-  const missed = skipped.filter((row) => row.ret_24h_mult !== null)
+  const missed = skipped.filter((row) => row.ath_24h_multiplier !== null)
     .sort((a, b) => (b.ath_24h_multiplier ?? 0) - (a.ath_24h_multiplier ?? 0))
     .slice(0, 5).map((row) => ({ callId: row.call_id, mint: row.mint,
       observedAth: row.ath_24h_multiplier, ret24h: row.ret_24h_mult }));
@@ -101,7 +101,7 @@ export async function sendTradingDailyDigestOnce(now = new Date(), fetcher = fet
   const missed = summary.missed.map((row) => `#${row.callId} ${row.mint} · observed ATH ${fmt(row.observedAth, "×")} · 24h ${fmt(row.ret24h, "×")}`);
   const payload = { allowed_mentions: { parse: [], users: [], roles: [], replied_user: false },
     embeds: [{ title: `Scanny trading digest · ${day} UTC`, color: 0x00e5ff,
-      description: `${summary.taken} taken / ${summary.skipped} skipped calls\nCertified at call: ${summary.certified.calls} calls · ${summary.certified.settled} settled · ${fmt(summary.certified.hit2xRate === null ? null : summary.certified.hit2xRate * 100, "%")} reached 2×\nOther callers: ${summary.otherCallers.calls} calls · ${summary.otherCallers.settled} settled · ${fmt(summary.otherCallers.hit2xRate === null ? null : summary.otherCallers.hit2xRate * 100, "%")} reached 2×\n\n${lines.join("\n")}\n\nTop missed runners:\n${missed.join("\n") || "None with settled 24h data"}`.slice(0, 4000),
+      description: `${summary.taken} taken / ${summary.skipped} skipped calls\nCertified at call: ${summary.certified.calls} calls · ${summary.certified.settled} verified · ${fmt(summary.certified.hit2xRate === null ? null : summary.certified.hit2xRate * 100, "%")} reached 2×\nOther callers: ${summary.otherCallers.calls} calls · ${summary.otherCallers.settled} verified · ${fmt(summary.otherCallers.hit2xRate === null ? null : summary.otherCallers.hit2xRate * 100, "%")} reached 2×\n\n${lines.join("\n")}\n\nTop missed runners:\n${missed.join("\n") || "None with verified 24h data"}`.slice(0, 4000),
       footer: { text: "Observed 24h peak · Closed SOL trades net of recorded transaction fees" } }] };
   await db.insert(tradingDailyDigestsTable).values({ day }).onConflictDoNothing();
   try {

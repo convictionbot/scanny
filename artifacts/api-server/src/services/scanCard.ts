@@ -10,7 +10,7 @@ import {
   ThumbnailBuilder,
   type APIContainerComponent,
 } from "discord.js";
-import { SCAN_CARD_ACTIONS, type ScanCardActionId } from "./botPresentation";
+import { CALL_PREVIEW_TEXT, CALL_CONFIRMED_TEXT, SCAN_CARD_ACTIONS, type ScanCardActionId } from "./botPresentation";
 import {
   SCAN_CARD_THESIS_PREFIX,
   type ScanCardThesis,
@@ -25,6 +25,7 @@ export interface ScanCardInput {
   payload: ScannerEmbedPayload;
   scan: LiveTokenAnalytics;
   callId?: number;
+  previewId?: number;
   theses?: ScanCardThesis[];
 }
 
@@ -46,7 +47,8 @@ export function buildScanCardContainer(input: ScanCardInput): ContainerBuilder {
   const container = new ContainerBuilder().setAccentColor(payload.color);
 
   const header = new TextDisplayBuilder().setContent(
-    [payload.title, payload.description].filter(Boolean).join("\n"),
+    [callId !== undefined ? CALL_CONFIRMED_TEXT : input.previewId ? CALL_PREVIEW_TEXT : undefined,
+      payload.title, payload.description].filter(Boolean).join("\n"),
   );
   if (payload.thumbnailUrl) {
     container.addSectionComponents((section) =>
@@ -92,6 +94,16 @@ export function buildScanCardContainer(input: ScanCardInput): ContainerBuilder {
   container.addSeparatorComponents(
     new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small),
   );
+
+  if (input.previewId !== undefined && callId === undefined) {
+    container.addActionRowComponents(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId(`scan:submit:${input.previewId}`)
+          .setLabel("Submit").setStyle(ButtonStyle.Primary),
+      ),
+    );
+
+  }
 
   container.addActionRowComponents(
     new ActionRowBuilder<ButtonBuilder>().addComponents(

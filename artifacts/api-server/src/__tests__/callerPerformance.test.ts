@@ -3,7 +3,7 @@ import { buildPerformance, createStandingLoader, loadPilotExport } from "../serv
 
 vi.mock("@workspace/db", () => ({ db: {} }));
 const now = Date.now();
-const call = { id: 11, mint: "token", athMultiplier: 1.6, currentMultiplier: 1.1, netReturnPct: 10 };
+const call = { id: 11, mint: "token", athMultiplier: 1.6, entryMarketCapUsd: 100, athMarketCapUsd: 160, currentMultiplier: 1.1, netReturnPct: 10 };
 const person = { callerId: 1, displayName: "Test", username: "test", groups: 2, history: [call] };
 const trade = { call_id: 11, mint: "token", state: "closed" as const,
   current_value_lamports: "123", updated_at: new Date(now).toISOString(), exit_reason: null };

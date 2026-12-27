@@ -1,3 +1,4 @@
+import { peakText, verifiedPeak } from "./callOutcomes";
 import { useState } from "react";
 import { workspaceAccess } from "./workspaceAccess";
 import { useGetAdminRecommendations, useGetAdminWalletSession } from "@workspace/api-client-react";
@@ -178,16 +179,14 @@ export default function LiveDesk({
                       Move <b className="mt-0.5 block font-mono text-scanny-cyan">{callout.currentMultiplier.toFixed(2)}×</b>
                     </span>
                     <span className="col-span-2 mt-1">
-                      <span className="scanny-meter block">
-                        <span
-                          style={{
-                            width: `${Math.min(100, Math.max(6, (callout.athMultiplier / 5) * 100))}%`,
-                          }}
-                        />
-                      </span>
+                      {verifiedPeak(callout) !== null && (
+                        <span className="scanny-meter block">
+                          <span style={{ width: `${Math.min(100, callout.athMultiplier * 20)}%` }} />
+                        </span>
+                      )}
                     </span>
                     <span className="text-right text-[9px] text-scanny-faint">
-                      ATH <b className="font-mono text-scanny-cyan">{callout.athMultiplier.toFixed(2)}×</b>
+                      24h peak <b className="font-mono text-scanny-cyan">{peakText(callout)}</b>
                     </span>
                   </div>
                   <div className="mt-1.5 flex items-center justify-between gap-2">

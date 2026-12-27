@@ -161,10 +161,10 @@ describe("summarizeCallStatus", () => {
     });
     expect(summary.recentWins).toBe(2);
     expect(summary.recentTracking).toBe(1);
-    expect(summary.recentWinRatePct).toBe(40);
+    expect(summary.recentWinRatePct).toBe(50);
   });
 
-  it("uses the market-cap peak, falling back to the stored multiplier", () => {
+  it("uses only the market-cap peak, rejecting a generic stored multiplier", () => {
     const summary = summarize([
       call({
         symbol: "CAP",
@@ -185,8 +185,8 @@ describe("summarizeCallStatus", () => {
     expect(summary.recent[0]!.peakMultiplier).toBeCloseTo(1.2);
     expect(summary.recent[1]).toMatchObject({
       symbol: "FALLBACK",
-      outcome: "win",
-      peakMultiplier: 3,
+      outcome: "unverified",
+      peakMultiplier: Number.NaN,
     });
   });
 
@@ -246,8 +246,8 @@ describe("buildCallStatusEmbed", () => {
       call({ symbol: "OPEN", hoursAgo: 23, hasPricedCheckpoint: false }),
     ];
     const summary = summarize(rows);
-    expect(summary).toMatchObject({ totalCalls: 3, totalWins: 1, allTimeWinRatePct: 33.33,
-      recentUnverified: 2, recentWinRatePct: 33.33, recentTracking: 1 });
+    expect(summary).toMatchObject({ totalCalls: 2, totalWins: 1, allTimeWinRatePct: 50,
+      recentUnverified: 2, recentWinRatePct: 50, recentTracking: 1 });
     const embed = embedFor(rows);
     expect(embed.fields[1]!.value).toContain("$GAP** · Unverified");
     expect(embed.fields[1]!.value).toContain("$BAD** · Unverified");

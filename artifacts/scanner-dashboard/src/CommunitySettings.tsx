@@ -24,7 +24,7 @@ const FEATURES: Array<{
   {
     key: "autoScan",
     label: "Pasted-address scans",
-    description: "Automatically scan pasted Solana addresses",
+    description: "Preview pasted Solana addresses without recording calls",
   },
   {
     key: "pnl",

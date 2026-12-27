@@ -30,6 +30,8 @@ import {
   approveCallerCertification,
   approveOneTimeCertificationException,
   evaluateCallerCertification,
+  isUnverifiedCall,
+  isResolvedCall,
   scoredCallFields,
   getFullLeaderboard,
   revokeCallerCertification,
@@ -294,7 +296,7 @@ router.post(
 router.get("/calls", requireAdminRole("team"), async (_req, res, next) => {
   try {
     const [calls, callers, profiles] = await Promise.all([
-      db.select().from(callsTable).orderBy(desc(callsTable.calledAt)).limit(50),
+      db.select(scoredCallFields).from(callsTable).orderBy(desc(callsTable.calledAt)).limit(50),
       db.select().from(callersTable),
       db.select().from(callerGroupProfilesTable),
     ]);
@@ -321,6 +323,8 @@ router.get("/calls", requireAdminRole("team"), async (_req, res, next) => {
           currentPriceUsd: call.currentPriceUsd,
           currentMarketCapUsd: call.currentMarketCapUsd,
           athMultiplier: call.athMultiplier,
+          outcomeStatus: isUnverifiedCall(call, Date.now()) ? "unverified"
+            : isResolvedCall(call, Date.now()) ? "verified" : "tracking",
           currentMultiplier: call.currentMultiplier,
           netReturnPct: call.netReturnPct,
           calledAt: call.calledAt,

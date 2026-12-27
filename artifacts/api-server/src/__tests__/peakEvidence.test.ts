@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchBatchTokenQuotes, pollCallOutcomesOnce } from "../services/callOutcomeTracker";
+import { fetchBatchTokenQuotes, pollCallOutcomesOnce, quoteQuality } from "../services/callOutcomeTracker";
 import { parseMarkets, tradedPoolMinutes } from "../services/geckoMarket";
 import * as marketData from "../services/marketData";
 import { marketFixture } from "./marketFixture";
 import { callOutcomeSnapshotsTable, callPeakObservationsTable } from "@workspace/db/schema";
 
 const db = vi.hoisted(() => ({
-  execute: vi.fn(), select: vi.fn(), insert: vi.fn(), update: vi.fn(),
+  transaction: vi.fn(), execute: vi.fn(), select: vi.fn(), insert: vi.fn(), update: vi.fn(),
 }));
 vi.mock("@workspace/db", () => ({ db }));
 
@@ -114,6 +114,7 @@ describe("official call peak deadline", () => {
     const call = {
       id: 1, mint, callerId: 7, guildId: "g", calledAt: new Date("2026-01-01T00:00:00Z"),
       entryPriceUsd: 1, entryMarketCapUsd: 50_000,
+      entry: { source: "geckoterminal", pairAddress: "A".repeat(32), marketCapBasis: "market_cap" },
       athMultiplier: 1.1, athMarketCapUsd: 55_000, athPriceUsd: 1.1,
     };
     const market = parseMarkets(marketFixture(mint, 2, 500), [mint]).get(mint)!;
@@ -122,6 +123,7 @@ describe("official call peak deadline", () => {
     );
     const eligibilityLookup = vi.fn(async () => []);
     const checkpoint = vi.fn(() => ({ onConflictDoUpdate: () => ({ returning: async () => [{ id: 1 }] }) }));
+    db.transaction.mockImplementation(async work => work(db));
     db.execute.mockResolvedValue({ rows: [] }); // No independent scan evidence.
     db.select
       .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: async () => [call] }) }) })
@@ -136,16 +138,33 @@ describe("official call peak deadline", () => {
       expect(result.snapshotsRecorded).toBe(pollMs >= 0 ? 1 : 0);
       if (pollMs >= 0) {
         expect(checkpoint).toHaveBeenCalledWith(expect.objectContaining({
+          source: "geckoterminal", pairAddress: "A".repeat(32), marketCapBasis: "market_cap",
+          quoteQuality: score ? "verified" : "late",
           horizon: "24h", capturedAt: receivedAt, captureLagSec: receivedMs / 1000,
           returnMultiple: 2, priceUsd: 2, athMultipleSoFar: score ? 2 : 1.1,
         }));
       }
       expect(db.update).toHaveBeenCalledTimes(Number(score));
       expect(db.insert.mock.calls.filter(([table]) => table === callPeakObservationsTable)).toHaveLength(Number(score));
-      expect(eligibilityLookup).toHaveBeenCalledTimes(Number(score));
+      expect(eligibilityLookup).toHaveBeenCalledTimes(Number(score || pollMs >= 0));
     } finally {
       quotes.mockRestore();
       vi.resetAllMocks();
     }
   });
+});
+
+
+it("does not score a changed pool, basis, unsupported price or fallback provider", () => {
+  const entry = { source: "geckoterminal", pairAddress: pool, marketCapBasis: "market_cap" } as const;
+  const quote = { ...entry, mint, marketCapUsd: 100, priceUsd: 5, liquidityUsd: 1,
+    volume5mUsd: null, volume1hUsd: null, receivedAt: new Date() };
+  expect(quoteQuality(entry, quote)).toBe("verified");
+  expect(quoteQuality(null, quote)).toBe("missing_entry");
+  expect(quoteQuality(entry, { ...quote, pairAddress: other })).toBe("pool_mismatch");
+  expect(quoteQuality(entry, { ...quote, marketCapUsd: null })).toBe("unsupported_basis");
+  expect(quoteQuality(entry, { ...quote, marketCapBasis: "fdv" })).toBe("unsupported_basis");
+  expect(quoteQuality({ ...entry, marketCapBasis: "fdv" }, quote)).toBe("unsupported_basis");
+  expect(quoteQuality(entry, { ...quote, source: "jupiter" })).toBe("source_mismatch");
+  expect(quoteQuality(entry, { ...quote, liquidityUsd: 0 })).toBe("unexecutable");
 });

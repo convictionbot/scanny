@@ -33,8 +33,8 @@ export function calculateSmartMoneyConfluence(
   return { walletsInMint5m: buyers5m.size, walletsInMint1h: buyers1h.size, netSol1h };
 }
 
-export async function getSmartMoneyConfluence(mint: string, at: Date) {
-  const rows = await db.select().from(smartMoneySwapsTable).where(and(
+export async function getSmartMoneyConfluence(mint: string, at: Date, reader: Pick<typeof db, "select"> = db) {
+  const rows = await reader.select().from(smartMoneySwapsTable).where(and(
     eq(smartMoneySwapsTable.mint, mint),
     gte(smartMoneySwapsTable.blockTime, new Date(at.getTime() - 3600_000)),
     lte(smartMoneySwapsTable.blockTime, at),

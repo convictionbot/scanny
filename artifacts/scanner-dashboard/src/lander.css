@@ -557,44 +557,27 @@
   pointer-events: none;
 }
 
-.timer {
+.scan-demo {
   width: 100%;
-  max-width: 390px;
-  margin-top: 24px !important;
-}
-
-.timer-bar {
-  display: grid;
-  grid-template-columns: 2fr 3fr;
-}
-
-.timer-bar span {
-  height: 18px;
-  border: 2.5px solid hsl(var(--guide-fg));
-}
-
-.timer-bar span:first-child {
-  border-right: 0;
-  border-radius: 12px 0 0 11px;
-  background: hsl(var(--guide-card));
-}
-
-.timer-bar span:last-child {
-  border-radius: 0 11px 12px 0;
+  margin-top: 12px;
+  min-height: 44px;
+  color: hsl(250 18% 14%);
   background: hsl(var(--guide-orange));
-}
-
-.timer-labels {
-  display: grid;
-  grid-template-columns: 2fr 3fr;
-  margin-top: 8px;
-  font-size: 0.9rem;
-  line-height: 1.35;
-}
-
-.timer-labels strong {
-  display: block;
+  border-radius: 10px;
   font-weight: 700;
+  cursor: pointer;
+}
+
+.scan-demo:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+
+.scan .scan-demo-status {
+  margin: 8px 0 0;
+  color: hsl(255 18% 88%);
+  font-size: 0.875rem;
+  text-align: center;
 }
 
 .peak {
