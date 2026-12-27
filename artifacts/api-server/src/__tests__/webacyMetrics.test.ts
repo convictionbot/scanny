@@ -2,6 +2,7 @@ import { marketFixture } from "./marketFixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildPrivateTraderSignal, calculatePriorCallerStats } from "../services/privateTraderSignal";
 import { scanSolanaTokenLive } from "../services/solanaScanner";
+import { buildCanonicalScanCard } from "../services/scanCardModel";
 import {
   fetchWebacyScanMetrics,
   mapWebacyTradingLiteToMetrics,
@@ -167,9 +168,9 @@ describe("Webacy bot-scan details", () => {
     const quick = scan();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const full = Promise.all([scan(true), scan(true)]);
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect((await quick).metrics?.webacyRisk).toBeUndefined();
     expect((await full)[0]?.metrics).toMatchObject(fields);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
     const root = "https://api.webacy.com";
     expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
       root + "/trading-lite/" + mint + "?chain=sol",
@@ -185,6 +186,8 @@ describe("Webacy bot-scan details", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(4);
     vi.advanceTimersByTime(240_000);
     await scan(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(5);
+    await fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true, true);
     expect(fetchImpl).toHaveBeenCalledTimes(7);
   });
 
@@ -203,7 +206,7 @@ describe("Webacy bot-scan details", () => {
     const options = { fetchImpl, webacyApiKey: "fixture", rpcUrl: "http://localhost:8899" };
     const base = await scanSolanaTokenLive(mint, options);
     const scan = await scanSolanaTokenLive(mint, { ...options, includeWebacyDetails: true });
-    expect(scan).toEqual({ ...base, solanaTrackerMetrics: { ...base.solanaTrackerMetrics, ...fields } });
+    expect(scan).toEqual({ ...base, webacyEvidence: { ...base.webacyEvidence, holderAnalysis: scan.webacyEvidence?.holderAnalysis, tokenHistory: scan.webacyEvidence?.tokenHistory }, solanaTrackerMetrics: { ...base.solanaTrackerMetrics, ...fields } });
     expect(scan.solanaTrackerMetrics?.freshWallets.count).toBeNull();
     expect(scan.solanaTrackerMetrics?.insiders.count).toBeNull();
     const calledAt = new Date();
@@ -229,7 +232,7 @@ describe("Webacy bot-scan details", () => {
       return Response.json(path.startsWith("/holder-analysis/") ? holders : lite);
     };
     const result = fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true);
-    await vi.advanceTimersByTimeAsync(2_500);
+    await vi.advanceTimersByTimeAsync(2_501);
     expect(await result).toMatchObject({ error: null, metrics: { ...fields, webacyRisk: null, devPercentage: 3 } });
   });
 
@@ -247,13 +250,13 @@ describe("Webacy bot-scan details", () => {
   it("retains confirmed zero values even if trading-lite is unavailable", async () => {
     const fetchImpl: typeof fetch = async input => {
       const path = new URL(String(input)).pathname;
-      if (path.startsWith("/trading-lite/")) return new Response(null, { status: 429 });
+      if (path.startsWith("/trading-lite/")) return new Response(null, { status: 503 });
       return Response.json(path.startsWith("/tokens/") ? { risk: { overallRisk: 0, analyzed: true } } :
         { first_buyers_analysis: { unique_buyers_count: 0, buyers_still_holding_count: 0, current_holding_percentage: 0 } });
     };
     const result = await fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true);
     expect(result).toMatchObject({
-      error: "HTTP 429", mintable: null, freezable: null, top10HolderPct: null,
+      error: "HTTP 503", mintable: null, freezable: null, top10HolderPct: null,
       metrics: { webacyRisk: 0, earlyBuyers: 0, earlyHoldingPct: 0, earlyRetention: 0, devPercentage: null },
     });
   });
@@ -272,4 +275,141 @@ describe("Webacy bot-scan details", () => {
       expect((await fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true)).metrics).toMatchObject(missing);
     }
   });
+
+  it("uses long display cache on real scan entry path but refreshes five-minute decision enrichment on Submit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-07T00:01:00Z"));
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.host === "api.webacy.com") return Response.json(url.pathname.startsWith("/tokens/") ? history :
+        url.pathname.startsWith("/holder-analysis/") ? holders : lite);
+      if (url.hostname === "api.geckoterminal.com") return Response.json(marketFixture(mint, 0.01, 50000));
+      if (url.host === "api.rugcheck.xyz") return Response.json({ score_normalised: 4, risks: [] });
+      return Response.json({ result: { value: null } });
+    });
+    const scan = (freshEntry = false) => scanSolanaTokenLive(mint, {
+      fetchImpl, webacyApiKey: "fixture", rpcUrl: "http://localhost:8899", includeWebacyDetails: true, freshEntry,
+    });
+    const webacyCount = () => fetchImpl.mock.calls.filter(([url]) => new URL(String(url)).host === "api.webacy.com").length;
+    const first = await scan();
+    expect(webacyCount()).toBe(3);
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    const refresh = await scan();
+    expect(webacyCount()).toBe(4);
+    expect(refresh.webacyEvidence?.holderAnalysis).toBe(first.webacyEvidence?.holderAnalysis);
+    expect(refresh.webacyEvidence?.tokenHistory).toBe(first.webacyEvidence?.tokenHistory);
+    expect(refresh.webacyEvidence?.tradingLite).toBeGreaterThan(first.webacyEvidence?.tradingLite ?? 0);
+    const card = buildCanonicalScanCard(refresh);
+    expect(JSON.stringify(card)).toContain("cached 6m");
+    const submit = await scan(true);
+    expect(webacyCount()).toBe(6);
+    expect(submit.webacyEvidence?.holderAnalysis).toBe(Date.now());
+    expect(submit.webacyEvidence?.tokenHistory).toBe(Date.now());
+    vi.setSystemTime(Date.now() + 30 * 60_000);
+    await scan();
+    expect(webacyCount()).toBe(9);
+  });
+
+  it("uses independent credentials and case-sensitive mint keys", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => Response.json({
+      ...lite, TotalHolders: new Headers(init?.headers).get("x-api-key") === "A" ? 7 : 8,
+    }));
+    expect((await fetchWebacyScanMetrics(mint, "A", fetchImpl)).metrics?.holderCount).toBe(7);
+    expect((await fetchWebacyScanMetrics(mint, "B", fetchImpl)).metrics?.holderCount).toBe(8);
+    await fetchWebacyScanMetrics(mint.toLowerCase(), "A", fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([402, 429])("honors retry-after on HTTP %s across all endpoints/mints without returning expired risk", async status => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let failed = false;
+    const fetchImpl = vi.fn<typeof fetch>(async () => failed
+      ? new Response(null, { status, headers: { "Retry-After": "120" } })
+      : Response.json(lite));
+    await fetchWebacyScanMetrics(mint, "fixture", fetchImpl);
+    vi.setSystemTime(Date.now() + 61_000);
+    failed = true;
+    const current = await fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true);
+    expect(current).toMatchObject({ metrics: null, mintable: null, freezable: null, top10HolderPct: null,
+      evidence: { tradingLite: null, holderAnalysis: null, tokenHistory: null } });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const other = await fetchWebacyScanMetrics("other", "fixture", fetchImpl, true);
+    expect(other.error).toContain("cooling down");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + 121_000);
+    failed = false;
+    expect((await fetchWebacyScanMetrics(mint, "fixture", fetchImpl)).metrics?.holderCount).toBe(lite.TotalHolders);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds an exhausted account one hour absent Retry-After but does not block a different credential", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => new Headers(init?.headers).get("x-api-key") === "bad"
+      ? new Response(null, { status: 402 }) : Response.json(lite));
+    await fetchWebacyScanMetrics(mint, "bad", fetchImpl, true);
+    vi.setSystemTime(Date.now() + 59 * 60_000);
+    await fetchWebacyScanMetrics("other", "bad", fetchImpl, true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await fetchWebacyScanMetrics(mint, "good", fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + 61_000);
+    await fetchWebacyScanMetrics(mint, "bad", fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries unknown responses after brief negative TTL and never admits mismatched mint evidence", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let body = { ...lite, CA: "other" };
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(body));
+    expect((await fetchWebacyScanMetrics(mint, "fixture", fetchImpl)).metrics).toBeNull();
+    await fetchWebacyScanMetrics(mint, "fixture", fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 60_001);
+    body = { ...lite, CA: mint };
+    expect((await fetchWebacyScanMetrics(mint, "fixture", fetchImpl)).metrics?.holderCount).toBe(lite.TotalHolders);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("bounds settled entries without evicting active duplicates or launching unlimited requests", async () => {
+    const resolvers: Array<(r: Response) => void> = [];
+    const fetchImpl = vi.fn<typeof fetch>(() => new Promise<Response>(resolve => resolvers.push(resolve)));
+    const burst = Array.from({ length: 32 }, (_, i) => fetchWebacyScanMetrics(`mint-${i}`, "fixture", fetchImpl));
+    const duplicate = fetchWebacyScanMetrics("mint-0", "fixture", fetchImpl);
+    expect((await fetchWebacyScanMetrics("overflow", "fixture", fetchImpl)).error).toContain("capacity exhausted");
+    expect(fetchImpl).toHaveBeenCalledTimes(32);
+    for (const resolve of resolvers) resolve(Response.json(lite));
+    await Promise.all([...burst, duplicate]);
+    const settled = vi.fn<typeof fetch>(async () => Response.json(lite));
+    for (let i = 0; i < 501; i++) await fetchWebacyScanMetrics(`mint-${i}`, "fixture", settled);
+    await fetchWebacyScanMetrics("mint-500", "fixture", settled);
+    expect(settled).toHaveBeenCalledTimes(501);
+    await fetchWebacyScanMetrics("mint-0", "fixture", settled);
+    expect(settled).toHaveBeenCalledTimes(502);
+  });
+
+
+  it("does not extend lite evidence age while waiting for optional endpoints", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.startsWith("/holder-analysis/")) {
+        vi.setSystemTime(Date.now() + 2_000);
+        return Response.json(holders);
+      }
+      return Response.json(path.startsWith("/tokens/") ? history : lite);
+    });
+    await fetchWebacyScanMetrics(mint, "fixture", fetchImpl);
+    vi.setSystemTime(Date.now() + 59_000);
+    const full = await fetchWebacyScanMetrics(mint, "fixture", fetchImpl, true);
+    expect(full).toMatchObject({ error: "Webacy evidence expired", mintable: null, freezable: null,
+      top10HolderPct: null, evidence: { tradingLite: null }, metrics: { ...fields, holderCount: null } });
+  });
+
+  it("does not treat zero Retry-After as a positive cooldown for another mint", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 429, headers: { "Retry-After": "0" } }));
+    await fetchWebacyScanMetrics(mint, "fixture", fetchImpl);
+    await fetchWebacyScanMetrics("other", "fixture", fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
 });

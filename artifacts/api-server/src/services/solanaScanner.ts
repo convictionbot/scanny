@@ -1,6 +1,6 @@
 import { quotesFor, scanLinks } from "./marketData";
 import { recordOperationSignal } from "./operationsHealth";
-import { fetchWebacyScanMetrics, type WebacyDisplayMetrics } from "./webacyMetrics";
+import { fetchWebacyScanMetrics, type WebacyDisplayMetrics, type WebacyEvidence } from "./webacyMetrics";
 import {
   buildCanonicalScanCard,
   renderScanCardDiscordEmbed,
@@ -33,6 +33,8 @@ export interface LiveTokenAnalytics {
   top10HolderPct: number | null;
   solanaTrackerMetrics: SolanaTrackerMetrics | null;
   analyticsWarning: string | null;
+  /** Local dispatch timestamps of actual Webacy observations, including cache hits. */
+  webacyEvidence?: WebacyEvidence;
   riskScore: number | null;
   riskLevel: "low" | "medium" | "high" | "critical";
   riskFlags: string[];
@@ -544,7 +546,7 @@ export async function scanSolanaTokenLive(
     process.env["SOLANA_RPC_URL"] ||
     "https://api.mainnet-beta.solana.com";
   const webacyRequest = webacyKey
-    ? fetchWebacyScanMetrics(mint, webacyKey, fetchImpl, options.includeWebacyDetails)
+    ? fetchWebacyScanMetrics(mint, webacyKey, fetchImpl, options.includeWebacyDetails, options.freshEntry)
     : (recordOperationSignal(
         "webacy",
         false,
@@ -558,6 +560,7 @@ export async function scanSolanaTokenLive(
         deployerAddress: null,
         totalEffectiveFeePct: null,
         error: "API key not configured",
+        evidence: undefined,
       }));
 
   const [
@@ -702,6 +705,7 @@ export async function scanSolanaTokenLive(
     sells24h: Number(topPair.txns?.h24?.sells ?? 0),
     top10HolderPct,
     solanaTrackerMetrics,
+    webacyEvidence: webacyResult.evidence,
     analyticsWarning:
       analyticsWarnings.length > 0
         ? `⚠️ ${analyticsWarnings.join("; ")}.`
