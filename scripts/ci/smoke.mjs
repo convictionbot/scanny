@@ -42,8 +42,21 @@ const to = new URL(login.location ?? '/', origin);
 assert.ok(to.origin === 'https://discord.com' && to.pathname === '/oauth2/authorize', 'Wrong OAuth destination');
 assert.ok(to.searchParams.get('redirect_uri') === 'https://scanny.cash/api/admin/auth/discord/callback', 'Wrong Discord callback host');
 assert.ok(to.searchParams.get('scope')?.split(' ').includes('guilds'), 'Public login must support community owners');
-for (const host of ['scannycards.fun', 'www.scannycards.fun']) {
-  const card = await get('/', local ? origin : `https://${host}`, local ? { 'x-forwarded-host': host } : {});
-  assert.equal(card.status, 404, `${host} must not serve the dashboard`);
+// Exercise the packaged guard regardless of which provider serves the legacy DNS.
+if (local) {
+  for (const host of ['scannycards.fun', 'www.scannycards.fun']) {
+    for (const headers of [{ host }, { 'x-forwarded-host': host }]) {
+      const card = await new Promise((resolve, reject) => {
+        const req = httpGet(new URL('/', origin), { headers, signal: AbortSignal.timeout(8000) }, res => {
+          res.resume();
+          resolve(res);
+        });
+        req.on('error', reject);
+      });
+      assert.equal(card.statusCode, 404, `${host} must not serve the dashboard`);
+      assert.match(card.headers['x-robots-tag'] ?? '', /noindex/, 'Expected the API card guard');
+    }
+  }
+  console.log('Verified the packaged card guard for both Host and X-Forwarded-Host');
 }
-console.log(`Verified ${sha}: revision, health, built assets, guest access, OAuth redirect and card isolation`);
+console.log(`Verified ${sha}: revision, health, built assets, guest access and OAuth redirect`);
