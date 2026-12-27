@@ -234,7 +234,10 @@ export function formatTelegramResult(result: {
     }
   }
   if (result.content) {
-    sections.unshift(discordMarkdownToTelegramHtml(result.content));
+    const content = result.command === "wallet"
+      ? result.content.replace("/wallet address:", "/wallet ")
+      : result.content;
+    sections.unshift(discordMarkdownToTelegramHtml(content));
   }
 
   const htmlText = sections.join("\n\n");
@@ -550,7 +553,7 @@ function telegramRetryDelay(err: unknown, attempt: number): number | null {
   return 1000 * 2 ** attempt;
 }
 
-// Safe for identity reads and idempotent menu operations only. Never rerun
+// Safe for idempotent menu operations only. Never rerun
 // an incoming command, submit a call or retry an ambiguous sendMessage.
 async function telegramSetup<T>(token: string, method: string, body?: Record<string, unknown>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -592,8 +595,12 @@ export async function startTelegramBotIfConfigured(): Promise<void> {
     return;
   }
 
+  return connectTelegram(token, 0);
+}
+
+async function connectTelegram(token: string, attempt: number): Promise<void> {
   try {
-    const me = await telegramSetup<TelegramUser>(token, "getMe");
+    const me = await telegramApi<TelegramUser>(token, "getMe");
     telegramBotStatus = {
       connected: true,
       botTag: me.username ?? null,
@@ -611,6 +618,13 @@ export async function startTelegramBotIfConfigured(): Promise<void> {
       lastError: "Telegram connection could not be established.",
     };
     recordOperationSignal("telegram", false, "Telegram connection could not be established.");
+    // Let the other workers start while Telegram enforces a retry delay.
+    const delay = telegramRetryDelay(err, attempt);
+    if (delay !== null && attempt < 2) {
+      logger.warn({ retryMs: delay }, "Retrying Telegram bot connection");
+      setTimeout(() => { void connectTelegram(token, attempt + 1); }, delay).unref();
+      return;
+    }
     logger.error({ error: message }, "Telegram bot failed to connect");
   }
 }

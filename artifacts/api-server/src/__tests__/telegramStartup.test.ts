@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getTelegramBotStatus, startTelegramBotIfConfigured } from "../services/telegramBot";
+import { formatTelegramResult, getTelegramBotStatus, startTelegramBotIfConfigured } from "../services/telegramBot";
 
 vi.mock("@workspace/db", () => ({ db: {} }));
 
@@ -46,11 +46,11 @@ describe("Telegram command availability", () => {
         default: throw new Error("Unexpected Telegram request");
       }
     });
-    const start = startTelegramBotIfConfigured();
+    // Startup must return before the retry timer. Other workers await it.
+    await startTelegramBotIfConfigured();
     await vi.advanceTimersByTimeAsync(1999);
     expect(calls.getMe).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
-    await start;
     expect(calls.getMe).toBe(2);
     expect(calls.getUpdates).toBe(1);
     expect(getTelegramBotStatus().connected).toBe(false);
@@ -69,6 +69,12 @@ describe("Telegram command availability", () => {
     expect(calls.getUpdates).toBe(4);
     expect(getTelegramBotStatus().connected).toBe(false);
     expect(calls.sendMessage).toBe(2);
+  });
+
+  it("shows valid private wallet syntax for Telegram users", () => {
+    const text = formatTelegramResult({ command: "wallet", content: "Use `/wallet address:<Solana address>` to add one." });
+    expect(text).toContain("<code>/wallet &lt;Solana address&gt;</code>");
+    expect(text).not.toContain("address:");
   });
 
   it("stops on rejected credentials without attempting command registration", async () => {
