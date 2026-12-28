@@ -9,6 +9,7 @@ import "./lander.css";
 import "./login.css";
 
 export interface LoginPageProps {
+  switching?: boolean;
   onWalletSignIn: () => void;
   onTelegramSignedIn: () => Promise<void>;
   onBackToSite: () => void;
@@ -21,6 +22,7 @@ export interface LoginPageProps {
 }
 
 export default function LoginPage({
+  switching,
   onWalletSignIn,
   onTelegramSignedIn,
   onBackToSite,
@@ -101,7 +103,9 @@ export default function LoginPage({
         <main className="sign-in-main" aria-labelledby="login-title">
           <section className="login-card">
             <h1 id="login-title">Scanny dashboard</h1>
-            <p className="note">Sign in to view your workspace and verified positions.</p>
+            <p className="note">{switching
+              ? "Choose another account. To switch wallets, select the new address in your wallet app before signing in. For Telegram, open Positions and choose Link Telegram after signing in with the new wallet."
+              : "Sign in to view your workspace and verified positions."}</p>
             {(error || sessionError) && (
               <div className="guide-auth-alert login-alert" role="alert">
                 {error ?? "Could not check dashboard session status. Try signing in again."}

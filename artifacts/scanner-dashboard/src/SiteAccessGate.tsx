@@ -26,8 +26,10 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
   const { theme, onToggleTheme } = useSiteTheme();
   const [motionPaused, setMotionPaused] = useState(false);
   const client = useQueryClient();
+  const [leaving, setLeaving] = useState<"switch" | "logout" | null>(null);
   const session = useGetAdminWalletSession({
     query: {
+      enabled: !leaving,
       retry: false,
       refetchInterval: 15_000,
       refetchIntervalInBackground: true,
@@ -85,19 +87,20 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
     setPreparedIdentity(identity);
   }, [identity, preparedIdentity, clearPrivateCache]);
 
-  async function signOut() {
+  async function signOut(mode: "switch" | "logout" = "logout") {
     generation.current++;
+    setLeaving(mode);
+    setError(null);
     setConnectedWallet(null);
+    await client.cancelQueries({ queryKey: getGetAdminWalletSessionQueryKey() });
     clearPrivateCache();
     client.setQueryData(getGetAdminWalletSessionQueryKey(), signedOutSession);
     try {
       await logout.mutateAsync();
-      window.history.replaceState(null, "", "/");
-      setWorkspaceRequested(false);
+      // Start the next account with a fresh client and no previous profile hash.
+      window.location.replace(mode === "switch" ? "/login?switch=1" : "/");
     } catch {
-      setError(
-        "Access is locked here. The server could not confirm sign-out; retry before leaving this device.",
-      );
+      setError("Could not confirm sign-out. Retry before switching accounts or leaving this device.");
     }
   }
 
@@ -196,11 +199,20 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
     if (destination) window.history.replaceState(null, "", destination);
   }, [permitted, workspaceRequested]);
 
+  if (leaving) return (
+    <div className="guide-shell" data-theme={theme}>
+      <main className="guide-frame py-8">
+        <p role={error ? "alert" : "status"}>{error ?? "Signing out…"}</p>
+        {error && <button className="guide-pill" onClick={() => void signOut(leaving)}>Retry sign-out</button>}
+      </main>
+    </div>
+  );
   if (!workspaceRequested) return <LandingPage signedIn={permitted} />;
   if (!permitted) {
     return (
       <div className="guide-shell" data-theme={theme} data-testid="site-access-gate">
         <LoginPage
+          switching={new URLSearchParams(window.location.search).get("switch") === "1"}
           theme={theme}
           onToggleTheme={onToggleTheme}
           onWalletSignIn={() => void signIn()}
@@ -248,9 +260,14 @@ export default function SiteAccessGate({ children }: { children: ReactNode }) {
           </div>
           <div className="workspace-account">
             {session.data && <WorkspaceIdentity key={identity} session={session.data} role={ROLE_LABEL[role] ?? role} />}
-            <button type="button" onClick={() => void signOut()} className="guide-pill">
-              <LogOut aria-hidden="true" /> Sign out
-            </button>
+            <div className="flex shrink-0 flex-col items-center gap-1">
+              <button type="button" onClick={() => void signOut("switch")} className="min-h-9 text-scanny-cyan hover:underline">
+                Switch account
+              </button>
+              <button type="button" onClick={() => void signOut()} className="guide-pill">
+                <LogOut aria-hidden="true" /> Sign out
+              </button>
+            </div>
           </div>
         </header>
         <Fragment key={identity}>{children}</Fragment>

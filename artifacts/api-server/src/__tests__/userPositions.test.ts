@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomInt, randomUUID, sign } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { CreateTelegramPositionLinkCodeResponse, CreateUserWalletLinkChallengeResponse, GetUserPositionsResponse } from "@workspace/api-zod";
+import { CreateTelegramPositionLinkCodeResponse, CreateUserWalletLinkChallengeResponse, GetUserWalletIdentityResponse, GetUserPositionsResponse } from "@workspace/api-zod";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ADMIN_SESSION_COOKIE, createAdminSessionToken, getAdminSessionFromToken, type AdminSessionInput } from "../services/adminWalletAuth";
@@ -122,6 +122,29 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     const expired = await issue();
     await pg.db.update(pg.userWalletLinkChallengesTable).set({ expiresAt: new Date(0) }).where(eq(pg.userWalletLinkChallengesTable.nonce, expired.nonce));
     expect((await verify(owner, { ...payload, nonce: expired.nonce, signature: key.signature(expired.message) })).status).toBe(401);
+  });
+
+  it("changes only the signing Discord user's wallet and rejects stale Telegram links", async () => {
+    const first = wallet(), replacement = wallet();
+    const owner = { discordUserId: randomUUID(), role: "viewer" as const };
+    const other = { ...owner, discordUserId: randomUUID() };
+    await pg.db.insert(pg.userWalletLinksTable).values([owner, other].map(user => ({
+      provider: "discord", providerUserId: user.discordUserId, walletAddress: first.address,
+    })));
+    const oldLink = CreateTelegramPositionLinkCodeResponse.parse(await (await request("/api/user/positions/telegram-link-code", owner, {})).json());
+    const challenge = CreateUserWalletLinkChallengeResponse.parse(await (await request("/api/user/positions/wallet-link/challenge", owner,
+      { walletAddress: replacement.address })).json());
+    const verify = (key: ReturnType<typeof wallet>) => request("/api/user/positions/wallet-link/verify", owner, {
+      nonce: challenge.nonce, walletAddress: replacement.address, signature: key.signature(challenge.message),
+    });
+    const address = async (user: typeof owner) => GetUserWalletIdentityResponse.parse(await (await request("/api/user/positions/identity", user)).json()).walletAddress;
+    expect((await verify(first)).status).toBe(401);
+    expect(await address(owner)).toBe(first.address);
+    expect((await verify(replacement)).status).toBe(200);
+    expect(await address(owner)).toBe(replacement.address);
+    expect(await address(other)).toBe(first.address);
+    expect(oldLink.code).toBeTruthy();
+    expect(await service.claimTelegramPositionLink({ code: oldLink.code, telegramUserId: "84213567" })).toBe(false);
   });
 
   it("limits manual refreshes per signed identity and rate-limits all wallet linking operations separately", async () => {

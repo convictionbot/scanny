@@ -154,12 +154,14 @@ function PositionTable({ positions }: { positions: UserPositionView[] }) {
 }
 
 export default function MyPositions({
+  discordUserId,
   signedWallet,
   account,
   isTeam,
   hasDiscordSession,
   hasTelegramSession,
 }: {
+  discordUserId?: string | null;
   signedWallet?: string | null;
   account: string;
   isTeam: boolean;
@@ -210,9 +212,22 @@ export default function MyPositions({
       const address =
         connection.publicKey?.toString() ?? provider.publicKey?.toString();
       if (!address) throw new Error("The wallet did not provide an address.");
+      if (linkedWallet) {
+        if (address === linkedWallet) throw new Error("Select a different address in your wallet app, then try again.");
+        if (!window.confirm([
+          "Change the wallet linked to your Discord account?",
+          "Current wallet: " + linkedWallet,
+          "New wallet: " + address,
+          "Your positions will reflect the new wallet. Telegram links and payout requests stay unchanged.",
+        ].join("\n\n"))) return;
+      }
       const challenge = await linkChallenge.mutateAsync({
         data: { walletAddress: address },
       });
+      if (!discordUserId || !challenge.message.split("\n").includes("Discord User: " + discordUserId)
+          || provider.publicKey?.toString() !== address) {
+        throw new Error("The account or wallet changed. Reload and check both before signing.");
+      }
       const signed = await provider.signMessage(
         new TextEncoder().encode(challenge.message),
         "utf8",
@@ -227,6 +242,11 @@ export default function MyPositions({
           signature: Array.from(signed.signature),
         },
       });
+      if (linkedWallet) {
+        // Drop cached positions, community data and any old Telegram link.
+        window.location.reload();
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: getGetUserWalletIdentityQueryKey() });
       await positions.refetch();
       setFeedback("Wallet linked to your Discord account.");
@@ -321,7 +341,7 @@ export default function MyPositions({
           <button
             type="button"
             onClick={() => void refreshPositions()}
-            disabled={refresh.isPending}
+            disabled={isBusy || refresh.isPending}
             className="scanny-btn scanny-btn-primary min-h-10"
           >
             <RefreshCw
@@ -332,25 +352,26 @@ export default function MyPositions({
         )}
       </div>
 
-      {linkRequired && hasDiscordSession && (
+      {(linkedWallet || linkRequired) && hasDiscordSession && (
         <div className="scanny-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
           <div>
             <h2 className="scanny-display text-base font-semibold text-scanny-text">
-              Connect your Solana wallet
+              {linkedWallet ? "Change your Solana wallet" : "Connect your Solana wallet"}
             </h2>
             <p className="mt-1 max-w-2xl text-sm text-scanny-muted">
-              Sign a one-time message to link the wallet that owns your
-              positions. No transaction is sent.
+              {linkedWallet
+                ? "Select the new address in your wallet app, then confirm and sign. This changes only your Discord link. Check your payout request separately with /wallet."
+                : "Sign a one-time message to link the wallet that owns your positions. No transaction is sent."}
             </p>
           </div>
           <button
             type="button"
             onClick={() => void connectDiscordWallet()}
-            disabled={isBusy}
+            disabled={isBusy || refresh.isPending || telegramLink.isPending}
             className="scanny-btn scanny-btn-primary min-h-10"
           >
             <Wallet className="h-4 w-4" />
-            {isBusy ? "Verifying…" : "Link wallet"}
+            {isBusy ? "Verifying…" : linkedWallet ? "Change wallet" : "Link wallet"}
           </button>
         </div>
       )}
@@ -370,6 +391,15 @@ export default function MyPositions({
       )}
       {snapshot && <PositionTable positions={snapshot.positions} />}
 
+      {linkedWallet && (hasTelegramSession || signedWallet) && (
+        <div className="scanny-panel rounded-2xl p-5">
+          <h2 className="font-semibold text-scanny-text">Change wallet</h2>
+          <p className="mt-1 text-sm text-scanny-muted">
+            Choose Switch account above. Select the new wallet in your wallet app and sign in with Solana.
+            {hasTelegramSession && " Then go to Positions → Link Telegram and open the link with this same Telegram account to replace its wallet."}
+          </p>
+        </div>
+      )}
       {linkRequired && hasTelegramSession && (
         <div className="scanny-panel rounded-2xl p-5">
           <h2 className="scanny-display text-base font-semibold text-scanny-text">Connect your Solana wallet</h2>
@@ -402,7 +432,7 @@ export default function MyPositions({
           <button
             type="button"
             onClick={() => void connectTelegram()}
-            disabled={telegramLink.isPending}
+            disabled={isBusy || telegramLink.isPending}
             className="scanny-btn min-h-10"
           >
             <ExternalLink className="h-4 w-4" />

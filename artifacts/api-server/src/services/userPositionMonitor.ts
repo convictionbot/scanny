@@ -245,8 +245,17 @@ export async function claimTelegramPositionLink(input: {
           gt(telegramPositionLinkChallengesTable.expiresAt, now),
         ),
       )
-      .returning({ walletAddress: telegramPositionLinkChallengesTable.walletAddress });
+      .returning({ walletAddress: telegramPositionLinkChallengesTable.walletAddress,
+        createdBy: telegramPositionLinkChallengesTable.createdByPrincipal });
     if (!challenge) return false;
+    // A pending Discord-issued link must not grant access to a previous wallet.
+    if (challenge.createdBy.startsWith("discord:")) {
+      const [current] = await transaction.select({ address: userWalletLinksTable.walletAddress })
+        .from(userWalletLinksTable).where(and(eq(userWalletLinksTable.provider, "discord"),
+          eq(userWalletLinksTable.providerUserId, challenge.createdBy.slice("discord:".length))))
+        .for("share");
+      if (current?.address !== challenge.walletAddress) return false;
+    }
     await transaction
       .insert(userWalletLinksTable)
       .values({
