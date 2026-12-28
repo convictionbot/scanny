@@ -1,3 +1,4 @@
+import { recordWalletProof } from "./walletChanges";
 import { scannyAccess } from "./scannyAccess";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
@@ -133,7 +134,7 @@ export async function verifyDiscordWalletLink(input: {
   nonce: string;
   signature: number[];
   origin: string;
-}): Promise<boolean> {
+}): Promise<boolean | "pending"> {
   const { session, walletAddress, nonce, signature } = input;
   const discordUserId = session.discordUserId;
   if (!discordUserId || !isValidSolanaPublicKey(walletAddress)) return false;
@@ -177,14 +178,7 @@ export async function verifyDiscordWalletLink(input: {
       )
       .returning({ nonce: userWalletLinkChallengesTable.nonce });
     if (!consumed) return false;
-    await tx.insert(userWalletLinksTable).values({
-      provider: "discord", providerUserId: discordUserId,
-      providerUsername: session.discordUsername, walletAddress,
-    }).onConflictDoUpdate({
-      target: [userWalletLinksTable.provider, userWalletLinksTable.providerUserId],
-      set: { providerUsername: session.discordUsername, walletAddress, verifiedAt: now },
-    });
-    return true;
+    return recordWalletProof(tx, "discord", discordUserId, session.discordUsername ?? null, walletAddress);
   });
 }
 
@@ -229,7 +223,7 @@ export async function claimTelegramPositionLink(input: {
   code: string;
   telegramUserId: string;
   telegramUsername?: string | null;
-}): Promise<boolean> {
+}): Promise<boolean | "pending"> {
   if (!/^[A-F0-9]{24}$/i.test(input.code) || !isValidTelegramUserId(input.telegramUserId)) {
     return false;
   }
@@ -256,24 +250,8 @@ export async function claimTelegramPositionLink(input: {
         .for("share");
       if (current?.address !== challenge.walletAddress) return false;
     }
-    await transaction
-      .insert(userWalletLinksTable)
-      .values({
-        provider: "telegram",
-        providerUserId: input.telegramUserId,
-        providerUsername: input.telegramUsername ?? null,
-        walletAddress: challenge.walletAddress,
-        verifiedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [userWalletLinksTable.provider, userWalletLinksTable.providerUserId],
-        set: {
-          providerUsername: input.telegramUsername ?? null,
-          walletAddress: challenge.walletAddress,
-          verifiedAt: now,
-        },
-      });
-    return true;
+    return recordWalletProof(transaction, "telegram", input.telegramUserId,
+      input.telegramUsername ?? null, challenge.walletAddress, challenge.createdBy === "wallet:" + challenge.walletAddress);
   });
 }
 

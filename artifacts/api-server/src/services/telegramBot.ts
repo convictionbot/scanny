@@ -1157,9 +1157,11 @@ export async function handleTelegramDashboardCommand(token: string, update: Pick
         const linked = await claimTelegramPositionLink({
           code, telegramUserId: String(from.id), telegramUsername: from.username ?? null,
         });
-        await reply(linked
+        await reply(linked === "pending"
+          ? "Wallet change requested. Your existing wallet stays linked until a Scanny admin approves the change."
+          : linked
           ? "Telegram is linked to your Solana positions. Use /positions here to monitor them privately."
-          : "That position link is invalid or expired. Generate a fresh link from your Scanny dashboard.");
+          : "That position link is invalid or expired. For a replacement, sign in with the new Solana wallet and generate a fresh link.");
       } else {
         const walletAddress = await getWalletForTelegramUser(String(from.id));
         if (!walletAddress) {

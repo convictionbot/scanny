@@ -104,7 +104,7 @@ export default function LoginPage({
           <section className="login-card">
             <h1 id="login-title">Scanny dashboard</h1>
             <p className="note">{switching
-              ? "Choose another account. To switch wallets, select the new address in your wallet app before signing in. For Telegram, open Positions and choose Link Telegram after signing in with the new wallet."
+              ? "Choose another account. Signing in with a different wallet does not change your linked account. Replacements require admin approval."
               : "Sign in to view your workspace and verified positions."}</p>
             {(error || sessionError) && (
               <div className="guide-auth-alert login-alert" role="alert">

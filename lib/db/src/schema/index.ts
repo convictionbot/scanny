@@ -913,3 +913,19 @@ export const heliusSwapsTable = pgTable("helius_swaps", {
   uniqueIndex("helius_swap_key").on(t.mint, t.slot, t.txIndex, t.logIndex),
   index("helius_swap_time").on(t.mint, t.blockTime),
 ]);
+
+export const walletChangeRequests = pgTable("wallet_change_requests", {
+  id: serial("id").primaryKey(),
+  provider: text("provider").notNull(),
+  subject: text("subject").notNull(),
+  previous: text("previous").notNull(),
+  replacement: text("replacement").notNull(),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  decision: text("decision"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  actor: text("actor"),
+  reason: text("reason"),
+}, table => [
+  index("wallet_change_account_idx").on(table.provider, table.subject, table.id),
+  index("wallet_change_queue_idx").on(table.decision, table.requestedAt),
+]);

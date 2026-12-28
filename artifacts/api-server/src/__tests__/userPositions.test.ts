@@ -68,6 +68,7 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     if (server) await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
     if (pg) {
       try {
+        await pg.db.delete(pg.walletChangeRequests).where(inArray(pg.walletChangeRequests.replacement, testWallets));
         for (const table of [pg.userWalletLinksTable, pg.userWalletTradesTable, pg.userWalletWatcherStateTable,
           pg.telegramPositionLinkChallengesTable, pg.userWalletLinkChallengesTable]) {
           await pg.db.delete(table).where(inArray(table.walletAddress, testWallets));
@@ -140,11 +141,56 @@ describe.skipIf(!testUrl)("user positions (PostgreSQL)", () => {
     const address = async (user: typeof owner) => GetUserWalletIdentityResponse.parse(await (await request("/api/user/positions/identity", user)).json()).walletAddress;
     expect((await verify(first)).status).toBe(401);
     expect(await address(owner)).toBe(first.address);
-    expect((await verify(replacement)).status).toBe(200);
+    expect(await (await verify(replacement)).json()).toMatchObject({ linked: false });
+    expect(await address(owner)).toBe(first.address);
+    const queue = "/api/admin/wallet-changes";
+    const team = { discordUserId: teamId, role: "team" as const };
+    const [pending] = await pg.db.select().from(pg.walletChangeRequests).where(eq(pg.walletChangeRequests.subject, owner.discordUserId));
+    const approve = { id: pending!.id, decision: "approve", reason: "Verified recovery ticket", walletAddress: wallet().address };
+    expect((await request(queue)).status).toBe(401);
+    for (const denied of [owner, { ...owner, role: "owner" as const }, { ...owner, role: "team" as const }, { walletAddress: first.address }]) {
+      expect((await request(queue, denied)).status).toBe(403);
+      expect((await request(queue, denied, approve)).status).toBe(403);
+    }
+    expect((await request(queue, team, approve, "https://unrelated.invalid")).status).toBe(403);
+    expect((await request(queue, team, { ...approve, reason: " " })).status).toBe(400);
+    expect(await address(owner)).toBe(first.address);
+    expect(await (await request(queue, team)).json()).toContainEqual(expect.objectContaining({
+      subject: owner.discordUserId, previous: first.address, replacement: replacement.address,
+    }));
+    const attempts = await Promise.all([request(queue, team, approve), request(queue, team, approve)]);
+    expect(attempts.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(await pg.db.select().from(pg.walletChangeRequests).where(eq(pg.walletChangeRequests.id, pending!.id)))
+      .toMatchObject([{ decision: "approve", actor: "discord:" + teamId, reason: approve.reason }]);
     expect(await address(owner)).toBe(replacement.address);
     expect(await address(other)).toBe(first.address);
     expect(oldLink.code).toBeTruthy();
     expect(await service.claimTelegramPositionLink({ code: oldLink.code, telegramUserId: "84213567" })).toBe(false);
+  });
+
+  it("keeps Telegram replacements pending and blocks stale, denied or expired decisions", async () => {
+    const subject = String(randomInt(100000000, 999999999));
+    const previous = wallet().address;
+    await pg.db.insert(pg.userWalletLinksTable).values({ provider: "telegram", providerUserId: subject, walletAddress: previous });
+    const team = { discordUserId: teamId, role: "team" as const };
+    const queue = "/api/admin/wallet-changes";
+    const issue = async () => {
+      const replacement = wallet().address;
+      const { code } = CreateTelegramPositionLinkCodeResponse.parse(
+        await (await request("/api/user/positions/telegram-link-code", { walletAddress: replacement }, {})).json());
+      expect(await service.claimTelegramPositionLink({ code, telegramUserId: subject })).toBe("pending");
+      expect(await service.getWalletForTelegramUser(subject)).toBe(previous);
+      const [row] = await pg.db.select().from(pg.walletChangeRequests).where(eq(pg.walletChangeRequests.replacement, replacement));
+      return { id: row!.id, decision: "approve", reason: "verified account" };
+    };
+    const stale = await issue(), denied = await issue();
+    expect((await request(queue, team, stale)).status).toBe(409);
+    expect((await request(queue, team, { ...denied, decision: "reject" })).status).toBe(200);
+    expect((await request(queue, team, denied)).status).toBe(409);
+    const expired = await issue();
+    await pg.db.update(pg.walletChangeRequests).set({ requestedAt: new Date(0) }).where(eq(pg.walletChangeRequests.id, expired.id));
+    expect((await request(queue, team, expired)).status).toBe(409);
+    expect(await service.getWalletForTelegramUser(subject)).toBe(previous);
   });
 
   it("limits manual refreshes per signed identity and rate-limits all wallet linking operations separately", async () => {

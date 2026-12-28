@@ -1,3 +1,4 @@
+import WalletChangeReview from "./WalletChangeReview";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import {
@@ -215,10 +216,10 @@ export default function MyPositions({
       if (linkedWallet) {
         if (address === linkedWallet) throw new Error("Select a different address in your wallet app, then try again.");
         if (!window.confirm([
-          "Change the wallet linked to your Discord account?",
+          "Send this wallet change request to Scanny admins?",
           "Current wallet: " + linkedWallet,
           "New wallet: " + address,
-          "Your positions will reflect the new wallet. Telegram links and payout requests stay unchanged.",
+          "Your current wallet stays linked until an admin approves. Payout requests stay unchanged.",
         ].join("\n\n"))) return;
       }
       const challenge = await linkChallenge.mutateAsync({
@@ -235,16 +236,15 @@ export default function MyPositions({
       if (provider.publicKey?.toString() !== address) {
         throw new Error("The connected wallet changed before verification.");
       }
-      await verifyLink.mutateAsync({
+      const result = await verifyLink.mutateAsync({
         data: {
           walletAddress: address,
           nonce: challenge.nonce,
           signature: Array.from(signed.signature),
         },
       });
-      if (linkedWallet) {
-        // Drop cached positions, community data and any old Telegram link.
-        window.location.reload();
+      if (!result.linked) {
+        setFeedback("Request sent for admin review. Your current wallet stays linked until approval. Requests expire after 24 hours.");
         return;
       }
       void queryClient.invalidateQueries({ queryKey: getGetUserWalletIdentityQueryKey() });
@@ -356,11 +356,11 @@ export default function MyPositions({
         <div className="scanny-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
           <div>
             <h2 className="scanny-display text-base font-semibold text-scanny-text">
-              {linkedWallet ? "Change your Solana wallet" : "Connect your Solana wallet"}
+              {linkedWallet ? "Request a wallet change" : "Connect your Solana wallet"}
             </h2>
             <p className="mt-1 max-w-2xl text-sm text-scanny-muted">
               {linkedWallet
-                ? "Select the new address in your wallet app, then confirm and sign. This changes only your Discord link. Check your payout request separately with /wallet."
+                ? "Select the new address and sign to prove ownership. Only a Scanny admin can approve a replacement."
                 : "Sign a one-time message to link the wallet that owns your positions. No transaction is sent."}
             </p>
           </div>
@@ -371,7 +371,7 @@ export default function MyPositions({
             className="scanny-btn scanny-btn-primary min-h-10"
           >
             <Wallet className="h-4 w-4" />
-            {isBusy ? "Verifying…" : linkedWallet ? "Change wallet" : "Link wallet"}
+            {isBusy ? "Verifying…" : linkedWallet ? "Submit request" : "Link wallet"}
           </button>
         </div>
       )}
@@ -391,14 +391,11 @@ export default function MyPositions({
       )}
       {snapshot && <PositionTable positions={snapshot.positions} />}
 
-      {linkedWallet && (hasTelegramSession || signedWallet) && (
-        <div className="scanny-panel rounded-2xl p-5">
-          <h2 className="font-semibold text-scanny-text">Change wallet</h2>
-          <p className="mt-1 text-sm text-scanny-muted">
-            Choose Switch account above. Select the new wallet in your wallet app and sign in with Solana.
-            {hasTelegramSession && " Then go to Positions → Link Telegram and open the link with this same Telegram account to replace its wallet."}
-          </p>
-        </div>
+      {linkedWallet && hasTelegramSession && (
+        <p className="scanny-panel rounded-2xl p-5 text-sm text-scanny-muted">
+          To request a replacement, sign in with the new Solana wallet and open Positions → Link Telegram
+          with this same Telegram account. Only a Scanny admin can approve the change.
+        </p>
       )}
       {linkRequired && hasTelegramSession && (
         <div className="scanny-panel rounded-2xl p-5">
@@ -416,7 +413,7 @@ export default function MyPositions({
               {linkRequired
                 ? "Link your signed wallet to Telegram to unlock your positions."
                 : "Use /positions in Telegram for a private snapshot."}{" "}
-              Open the link in a private chat with Scanny to finish linking.
+              Open the link privately with Scanny. Replacing an existing link requires the new wallet’s sign-in and admin approval.
             </p>
             {telegramDeepLink && (
               <a
@@ -470,6 +467,7 @@ export default function MyPositions({
         </div>
       )}
 
+      {isTeam && <WalletChangeReview account={account} />}
       {isTeam && (
         <section
           className="scanny-panel space-y-4 rounded-2xl p-5"

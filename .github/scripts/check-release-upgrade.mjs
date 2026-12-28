@@ -62,7 +62,10 @@ try {
       await client.query("INSERT INTO scanny_access_events(subject,banned,actor,reason) VALUES ('fixture',false,'test','replay')");
       await client.query("INSERT INTO scanny_requests(delivery,sender,mint,action) VALUES ('fixture','test','test','refresh')");
       await client.query("INSERT INTO scanny_provider_starts(lane,community,principal,started_at) VALUES ('read','test','fixture',now())");
+      await client.query("INSERT INTO wallet_change_requests(provider,subject,previous,replacement,decision,actor,reason) VALUES ('discord','fixture','old','new','reject','discord:team','test')");
       apply();
+      assert.deepEqual((await client.query("SELECT decision,actor,reason FROM wallet_change_requests")).rows,
+        [{ decision: "reject", actor: "discord:team", reason: "test" }]);
       assert.deepEqual((await client.query('SELECT lane,community,principal FROM scanny_provider_starts')).rows,
         [{lane:'read', community:'test', principal:'fixture'}]);
       assert.deepEqual((await client.query('SELECT subject,banned,actor,reason FROM scanny_access_events')).rows,

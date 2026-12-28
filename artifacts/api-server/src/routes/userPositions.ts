@@ -1,3 +1,4 @@
+import { decideWalletChange, pendingWalletChanges } from "../services/walletChanges";
 import { scannyAccess, restricted } from "../services/scannyAccess";
 import { Router, type ErrorRequestHandler, type IRouter, type Response } from "express";
 import { adminAuthRateLimit, positionRefreshRateLimit } from "../lib/rateLimits";
@@ -193,7 +194,7 @@ router.post(
         return;
       }
       res.setHeader("Cache-Control", "private, no-store");
-      res.json({ linked: true, walletAddress });
+      res.json({ linked: linked === true, walletAddress });
     } catch (error) {
       next(error);
     }
@@ -227,6 +228,31 @@ router.post(
     }
   },
 );
+
+const changesPath = "/admin/wallet-changes";
+router.get(changesPath, requireAdminRole("team"), async (_req, res, next) => {
+  try {
+    res.json(await pendingWalletChanges());
+  } catch (error) { next(error); }
+});
+router.post(changesPath, requireSameOrigin, requireAdminRole("team"), adminAuthRateLimit, async (req, res, next) => {
+  try {
+    const actor = getAdminSessionFromLocals(res)?.discordUserId;
+    if (!actor) { res.status(403).end(); return; }
+    const { id, decision, reason } = req.body ?? {};
+    if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647 ||
+        (decision !== "approve" && decision !== "reject") ||
+        typeof reason !== "string" || reason.trim().length < 3 || reason.trim().length > 500) {
+      res.status(400).json({ error: "Choose a request, decision and reason." });
+      return;
+    }
+    if (!await decideWalletChange(id, actor, decision, reason.trim())) {
+      res.status(409).json({ error: "Request unavailable or self-approval blocked." });
+      return;
+    }
+    res.json({ id, decision });
+  } catch (error) { next(error); }
+});
 
 router.get(
   "/admin/user-positions/:walletAddress",
@@ -263,6 +289,6 @@ const handlePositionFailure: ErrorRequestHandler = (_error, _req, res, next) => 
   res.setHeader("Cache-Control", "private, no-store");
   res.status(503).json({ error: "Positions are temporarily unavailable. Try again shortly." });
 };
-router.use(["/user/positions", "/admin/user-positions"], handlePositionFailure);
+router.use([changesPath, "/user/positions", "/admin/user-positions"], handlePositionFailure);
 
 export default router;
