@@ -33,6 +33,7 @@ beforeAll(async () => {
     '<!doctype html><div id="root">scanny-dashboard</div>',
   );
   writeFileSync(path.join(dist, "assets", "app.js"), "console.log('scanny-asset');");
+  for (const marker of ["version.json", "release.txt"]) writeFileSync(path.join(dist, marker), "fixture");
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
@@ -62,6 +63,12 @@ describe("dashboard dist path", () => {
 });
 
 describe("static dashboard mount", () => {
+  it.each(["version.json", "release.txt"])("serves %s without caching an old deployment", async marker => {
+    const response = await fetch(base + "/" + marker, { headers: { Host: "scanny.cash" } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("serves the SPA and built assets on a non-card host", async () => {
     const home = await fetch(base + "/", { headers: { Host: "admin.example" } });
     expect(home.status).toBe(200);
@@ -88,7 +95,7 @@ describe("static dashboard mount", () => {
       { Host: "www.scannycards.fun" },
       { Host: "internal.proxy", "X-Forwarded-Host": "scannycards.fun" },
     ];
-    for (const target of ["/", "/admin", "/assets/app.js", "/index.html"]) {
+    for (const target of ["/", "/admin", "/assets/app.js", "/index.html", "/version.json", "/release.txt"]) {
       for (const headers of cardHeaders) {
         const result = await fetch(base + target, { headers });
         expect(result.status).toBe(404);

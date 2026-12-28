@@ -18,6 +18,7 @@ git archive "$sha" -- Dockerfile .dockerignore package.json pnpm-lock.yaml pnpm-
 # Packaging-only files: never accept an existing, source-supplied revision/schema stamp.
 set -C
 printf '%s\n' "$sha" > "$tmp/artifacts/scanner-dashboard/public/release.txt"
+(cd "$tmp" && node scripts/ci/version.mjs stamp "$sha") > "$tmp/artifacts/scanner-dashboard/public/version.json"
 cat "$schema" > "$tmp/lib/db/scripts/roles-schema.json"
 cp "$tmp/scripts/ci/railway-api.json" "$tmp/railway.json"
 tar -czf "$out" -C "$tmp" .

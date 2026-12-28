@@ -20,6 +20,9 @@ test('the extracted release root is deployable without a checkout', () => {
     execFileSync('tar', ['-xzf', archive, '-C', release]);
     const read = path => readFileSync(join(release, path), 'utf8');
     assert.equal(read('artifacts/scanner-dashboard/public/release.txt').trim(), sha);
+    const pkg = JSON.parse(read('package.json'));
+    assert.deepEqual(JSON.parse(read('artifacts/scanner-dashboard/public/version.json')),
+      { product: pkg.release.product, version: pkg.version, from: pkg.release.from, revision: sha });
     assert.equal(read('lib/db/scripts/roles-schema.json'), '{"tested":true}');
     assert.equal(read('railway.json'), read('scripts/ci/railway-api.json'));
     assert.ok(read(JSON.parse(read('railway.json')).build.dockerfilePath));

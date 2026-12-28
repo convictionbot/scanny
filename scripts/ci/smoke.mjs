@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { marker } from './version.mjs';
 import assert from 'node:assert/strict';
 import { get as httpGet } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,6 +21,10 @@ for (let i = 0; i < (local ? 15 : 36); i++) {
   await delay(local ? 1000 : 5000);
 }
 assert.ok(ready, 'Expected release revision never became live');
+const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+const version = await get('/version.json?rev=' + sha);
+assert.equal(version.status, 200);
+assert.deepEqual(await version.json(), marker(pkg, sha), 'Unexpected live product, version or revision');
 const health = await get('/api/healthz');
 assert.equal(health.status, 200); assert.equal((await health.json()).status, 'ok');
 for (const path of ['/api/overview', '/api/user/positions']) assert.equal((await get(path)).status, 401, path);
