@@ -510,7 +510,7 @@ export default function App() {
           <CommunitySettings onManageServers={discord ? () => selectTab("guilds") : undefined} />
         )}
         {canAccessCommunities && activeTab === "trading" && <TradingAnalytics account={account} />}
-        {activeTab === "positions" && <MyPositions signedWallet={session.data?.walletAddress} account={account} isTeam={isTeam} hasDiscordSession={discord} hasTelegramSession={!!session.data?.telegramUserId} />}
+        {activeTab === "positions" && <MyPositions discordUserId={session.data?.discordUserId} signedWallet={session.data?.walletAddress} account={account} isTeam={isTeam} hasDiscordSession={discord} hasTelegramSession={!!session.data?.telegramUserId} />}
         {isTeam && activeTab === "performance" && <CallerPerformancePanel key={account} profiles={leaderboard.map(entry => entry.caller)} />}
 
         {isTeam && overview && activeTab === "desk" && (

@@ -29,6 +29,10 @@ Register a payout address privately with `/wallet` and verify that wallet for th
 | [`public-preview`](public-preview) | Isolated UI component preview |
 | [`docs`](docs) | Deployment and operational documentation |
 
+## Versioned releases
+
+Use one branch and one pull request per version. [Connie release instructions](docs/RELEASES.md) cover the transition from Scanny 0.2.5, starting a release, testing upgrades and verifying production. Run `pnpm release:check` for a quick version check or `pnpm release:verify` for a local rehearsal with disposable PostgreSQL.
+
 ## Development
 
 This is a TypeScript pnpm workspace. Start with the included documentation before connecting external services or live bot credentials.

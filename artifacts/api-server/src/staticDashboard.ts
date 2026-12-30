@@ -34,6 +34,7 @@ export function mountStaticDashboard(
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader(
           "Cache-Control",
+          /^(release\.txt|version\.json)$/.test(path.basename(filePath)) ? "no-store" :
           path.extname(filePath) === ".html" ? "no-cache" : "public, max-age=3600",
         );
       },
